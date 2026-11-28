@@ -15,7 +15,7 @@ final class LibrarySession {
   private var retryTask: Task<Void, Never>?
   private var retryAttempt = 0
   private let clock = ContinuousClock()
-  private var lastRefresh: ContinuousClock.Instant?
+  private var lastLibraryCheck: ContinuousClock.Instant?
   private var readRetryNotBefore: ContinuousClock.Instant?
   private var passiveNotBefore: ContinuousClock.Instant?
   private var readRetryTask: Task<Void, Never>?
@@ -276,8 +276,11 @@ final class LibrarySession {
     guard trigger.isPassive, active, acceptsChanges, onlineWrites == 0,
       connectionAvailable != false, readRetryNotBefore == nil,
       passiveNotBefore.map({ clock.now >= $0 }) ?? true else { return }
-    if trigger != .connectivity, let lastRefresh, lastRefresh.duration(to: clock.now) < .seconds(30),
-      refreshFailureMessage == nil, !hasQueuedChanges { return }
+    let now = clock.now
+    if trigger != .connectivity, hasSnapshot, !hasQueuedChanges,
+      let lastCheck = lastLibraryCheck,
+      lastCheck.duration(to: now) < .seconds(30) { return }
+    if syncTask == nil { lastLibraryCheck = now }
     try? await refreshFromServer(trigger: trigger)
   }
 
@@ -324,11 +327,12 @@ final class LibrarySession {
       await coordinator.confirmProjection()
       try checkActive()
 
-      lastRefresh = clock.now
+      lastLibraryCheck = clock.now
       passiveNotBefore = nil
       refreshFailureMessage = nil
       mutationSyncMessage = nil
-      if refreshReceipt?.outcome == .waiting { refreshReceipt?.outcome = .recovered }
+      let recovered = refreshReceipt?.outcome == .waiting
+      if recovered { refreshReceipt?.outcome = .recovered }
       clearReadRetry()
       generation &+= 1
 
@@ -355,7 +359,7 @@ final class LibrarySession {
         throw APIError.cancelled
       } catch {
         try checkActive()
-        if refreshReceipt?.outcome != .recovered {
+        if !recovered {
           recordFailure(LibraryRefreshFailure(.artwork, error), trigger: trigger, outcome: .failed)
         }
       }
@@ -414,8 +418,9 @@ final class LibrarySession {
   private func recordFailure(
     _ failure: LibraryRefreshFailure, trigger: LibraryRefreshTrigger, outcome: LibraryRefreshReceipt.Outcome
   ) {
+    let origin = trigger == .recovery ? refreshReceipt?.trigger ?? trigger : trigger
     refreshReceipt = LibraryRefreshReceipt(
-      trigger: trigger, phase: failure.phase, request: failure.request?.request,
+      trigger: origin, phase: failure.phase, request: failure.request?.request,
       status: failure.request?.status, transportCode: failure.request?.transportCode,
       pathAvailable: connectionAvailable, outcome: outcome)
   }
@@ -1609,6 +1614,7 @@ final class LibrarySession {
     } catch {
       onlineWrites -= 1
       resumeWriteWaitersIfIdle()
+      resumeReadRetry()
       throw error
     }
   }
