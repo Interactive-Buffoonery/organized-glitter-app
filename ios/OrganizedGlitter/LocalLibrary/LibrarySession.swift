@@ -74,7 +74,10 @@ final class LibrarySession {
     mutationSyncMessage ?? (refreshGraceTask != nil && pendingCount == 0 ? nil : refreshFailureMessage)
   }
 
-  var syncNotice: String? {
+  var syncNotice: String? { syncNotice(includesPendingCount: true) }
+  var syncAnnouncement: String? { syncNotice(includesPendingCount: false) }
+
+  private func syncNotice(includesPendingCount: Bool) -> String? {
     if !mediumAttempts.isEmpty {
       return "A medium save needs review. Its recovery request is kept on this device."
     }
@@ -82,8 +85,10 @@ final class LibrarySession {
       return "\(conflicts.count) saved item\(conflicts.count == 1 ? "" : "s") need review. Your edits are still on this device."
     }
     if pendingCount > 0 {
-      return "\(pendingCount) item\(pendingCount == 1 ? "" : "s") saved on this device and waiting to sync."
-        + (syncMessage.map { " \($0)" } ?? "")
+      let pending = includesPendingCount
+        ? "\(pendingCount) item\(pendingCount == 1 ? "" : "s") saved on this device and waiting to sync."
+        : "Saved on this device. Waiting to sync."
+      return pending + (syncMessage.map { " \($0)" } ?? "")
     }
     return syncMessage
   }
@@ -274,7 +279,7 @@ final class LibrarySession {
 
   func requestPassiveRefresh(_ trigger: LibraryRefreshTrigger) async {
     guard trigger.isPassive, active, acceptsChanges, onlineWrites == 0,
-      connectionAvailable != false, readRetryNotBefore == nil,
+      connectionAvailable != false || !hasSnapshot, readRetryNotBefore == nil,
       passiveNotBefore.map({ clock.now >= $0 }) ?? true else { return }
     let now = clock.now
     if trigger != .connectivity, hasSnapshot, !hasQueuedChanges,
@@ -318,6 +323,7 @@ final class LibrarySession {
 
   private func performRefresh(_ trigger: LibraryRefreshTrigger) async throws {
     let pending = pendingCount
+    let alreadyShowingFailure = refreshFailureMessage != nil
     do {
       if trigger == .recovery { try await coordinator.refresh() }
       else { try await coordinator.refreshAndSync() }
@@ -331,8 +337,7 @@ final class LibrarySession {
       passiveNotBefore = nil
       refreshFailureMessage = nil
       mutationSyncMessage = nil
-      let recovered = refreshReceipt?.outcome == .waiting
-      if recovered { refreshReceipt?.outcome = .recovered }
+      if refreshReceipt?.phase != .artwork { refreshReceipt?.outcome = .recovered }
       clearReadRetry()
       generation &+= 1
 
@@ -359,7 +364,8 @@ final class LibrarySession {
         throw APIError.cancelled
       } catch {
         try checkActive()
-        if !recovered {
+        // Keep the last refresh failure available for the Debug diagnostic.
+        if refreshReceipt == nil || refreshReceipt?.phase == .artwork {
           recordFailure(LibraryRefreshFailure(.artwork, error), trigger: trigger, outcome: .failed)
         }
       }
@@ -399,10 +405,13 @@ final class LibrarySession {
         if trigger != .recovery, (trigger.isPassive && hasSnapshot || failure.phase == .reconciliation),
           serviceDelay <= 300 {
           let delay = max(readRetryDelay, .seconds(serviceDelay))
+          readRetryTask?.cancel()
+          readRetryTask = nil
           readRetryNotBefore = clock.now.advanced(by: delay)
           refreshReceipt?.outcome = .waiting
           if trigger.isPassive, hasSnapshot, pendingCount == 0, failure.phase == .snapshot,
-            !manualRefreshRequested, connectionAvailable != false, delay <= .seconds(2) {
+            !alreadyShowingFailure, !manualRefreshRequested, connectionAvailable != false,
+            delay <= .seconds(2) {
             beginRefreshGrace()
           }
         } else {
@@ -428,7 +437,8 @@ final class LibrarySession {
   private func beginRefreshGrace() {
     endRefreshGrace()
     refreshGraceTask = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(4)) } catch { return }
+      do { try await Task.sleep(for: .seconds(10)) } catch { return }
+      guard !Task.isCancelled else { return }
       self?.refreshGraceTask = nil
     }
   }
@@ -450,7 +460,7 @@ final class LibrarySession {
       connectionAvailable != false, let due = readRetryNotBefore, readRetryTask == nil else { return }
     readRetryTask = Task { [weak self, clock] in
       do { try await clock.sleep(until: due) } catch { return }
-      guard let self else { return }
+      guard !Task.isCancelled, let self else { return }
       self.readRetryTask = nil
       guard self.active, self.acceptsChanges, self.onlineWrites == 0, self.syncTask == nil,
         self.connectionAvailable != false else { return }

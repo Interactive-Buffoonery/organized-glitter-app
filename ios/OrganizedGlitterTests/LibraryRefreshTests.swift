@@ -40,6 +40,37 @@ struct LibraryRefreshTests {
     try await library.close(removingData: false)
   }
 
+  @Test func aSlowSuccessfulRetryDoesNotFlashTheFailureNotice() async throws {
+    let gate = DispatchSemaphore(value: 0)
+    defer { gate.signal() }
+    let library = try await makeLibrary([.lost, .gatedSnapshot(gate)])
+    await library.requestPassiveRefresh(.initial)
+    try await waitFor { RefreshProtocol.paths.count == 2 }
+    try await Task.sleep(for: .milliseconds(4_100))
+    #expect(library.isSyncing)
+    #expect(library.syncNotice == nil)
+    gate.signal()
+    try await waitFor { library.refreshReceipt?.outcome == .recovered }
+    #expect(library.syncNotice == nil)
+    try await library.close(removingData: false)
+  }
+
+  @Test func retryDoesNotHideAnExistingFailureNotice() async throws {
+    let gate = DispatchSemaphore(value: 0)
+    defer { gate.signal() }
+    let library = try await makeLibrary([.init(500), .lost, .gatedSnapshot(gate)])
+    await library.requestPassiveRefresh(.initial)
+    let notice = try #require(library.syncNotice)
+    library.connectivityChanged(false)
+    library.connectivityChanged(true)
+    try await waitFor { library.refreshReceipt?.outcome == .waiting }
+    #expect(library.syncNotice == notice)
+    gate.signal()
+    try await waitFor { library.refreshReceipt?.outcome == .recovered }
+    #expect(library.syncNotice == nil)
+    try await library.close(removingData: false)
+  }
+
   @Test func onlineWriteCanCompleteDuringBackoffWithoutLosingTheRead() async throws {
     let library = try await makeLibrary([.lost, .init(204), .snapshot], retryDelay: .milliseconds(600))
     await library.requestPassiveRefresh(.initial)
@@ -110,6 +141,30 @@ struct LibraryRefreshTests {
     try await library.close(removingData: false)
   }
 
+  @Test func reconciliationRetryHonorsTheNewerServiceDeadline() async throws {
+    let original = featureProject("one", title: "Original")
+    let updated = featureProject("one", title: "Updated")
+    let before = try Reply.snapshot(projects: [original])
+    let after = try Reply.snapshot(projects: [updated])
+    let library = try await makeLibrary([
+      .http(429, Data(), headers: ["Retry-After": "1"]), before, try Reply.applied(updated),
+      .http(503, Data(), headers: ["Retry-After": " 3 "]), after,
+    ], seed: [original])
+    await library.requestPassiveRefresh(.initial)
+    try await library.store.queueEdit(
+      scope: library.scope, key: LocalRecordKey(kind: .project, id: original.id),
+      patch: ["title": .string(updated.title)])
+    try await library.loadLocal()
+    await #expect(throws: APIError.tryLater) { try await library.refreshFromServer() }
+    #expect(library.refreshReceipt?.phase == .reconciliation)
+    try await Task.sleep(for: .milliseconds(1_250))
+    #expect(RefreshProtocol.paths == [snapshotPath, snapshotPath, applyPath, snapshotPath])
+    try await waitFor { library.refreshReceipt?.outcome == .recovered }
+    #expect(RefreshProtocol.paths == [snapshotPath, snapshotPath, applyPath, snapshotPath, snapshotPath])
+    #expect(library.items.first?.title == "Updated")
+    try await library.close(removingData: false)
+  }
+
   @Test func failedAuthRefreshKeepsTheAuthPhaseWithoutRetryingTheSnapshot() async throws {
     let library = try await makeLibrary([.init(401), .lost])
     await library.requestPassiveRefresh(.initial)
@@ -168,9 +223,24 @@ struct LibraryRefreshTests {
     #expect(library.refreshReceipt == nil)
   }
 
+  @Test func offlineFirstDownloadOffersRetryInsteadOfWaitingIndefinitely() async throws {
+    let library = try await makeLibrary([.lost, .snapshot], seed: nil, connectionAvailable: false)
+    await library.requestPassiveRefresh(.initial)
+    #expect(!library.hasSnapshot)
+    #expect(library.syncNotice == "Couldn’t check for library updates.")
+    #expect(!library.showsSyncProgress)
+    #expect(RefreshProtocol.paths == [snapshotPath])
+    library.connectivityChanged(true)
+    try await waitFor { library.hasSnapshot && !library.isSyncing }
+    #expect(library.syncNotice == nil)
+    #expect(RefreshProtocol.paths == [snapshotPath, snapshotPath])
+    try await library.close(removingData: false)
+  }
+
   private func makeLibrary(
     _ responses: [Reply], retryDelay: Duration = .milliseconds(170),
-    seed: [DiamondProjectRecord] = [], artwork: PrivateArtworkStore = PrivateArtworkStore()
+    seed: [DiamondProjectRecord]? = [], artwork: PrivateArtworkStore = PrivateArtworkStore(),
+    connectionAvailable: Bool = true
   ) async throws -> LibrarySession {
     RefreshProtocol.reset(responses)
     let configuration = URLSessionConfiguration.ephemeral
@@ -182,9 +252,9 @@ struct LibraryRefreshTests {
     await client.prepareOfflineSession(StoredSession(token: "fictional", userID: "feature-user"))
     let store = try LocalLibraryStore.inMemory()
     let library = LibrarySession(
-      client: client, userID: "feature-user", store: store, connectionAvailable: true,
+      client: client, userID: "feature-user", store: store, connectionAvailable: connectionAvailable,
       readRetryDelay: retryDelay)
-    try await store.ingestSnapshot(Reply.library(projects: seed), scope: library.scope)
+    if let seed { try await store.ingestSnapshot(Reply.library(projects: seed), scope: library.scope) }
     try await library.loadLocal()
     return library
   }
@@ -197,16 +267,18 @@ struct LibraryRefreshTests {
 }
 
 private enum Reply: Sendable {
-  case http(Int, Data)
+  case http(Int, Data, headers: [String: String] = [:])
   case lost
   case gatedLoss(DispatchSemaphore)
+  case gatedSnapshot(DispatchSemaphore)
 
   init(_ status: Int) { self = .http(status, Data()) }
 
-  static let snapshot = Reply.http(200, Data("""
+  static let emptySnapshotData = Data("""
     {"version":1,"projects":[],"coloringBooks":[],"coloringPages":[],
     "progressNotes":[],"coloringPageProgressNotes":[]}
-    """.utf8))
+    """.utf8)
+  static let snapshot = Reply.http(200, emptySnapshotData)
 
   static func library(projects: [DiamondProjectRecord]) -> LocalFullSnapshot {
     LocalFullSnapshot(version: 1, projects: projects, coloringBooks: [], coloringPages: [],
@@ -255,12 +327,19 @@ private final class RefreshProtocol: URLProtocol, @unchecked Sendable {
     case .gatedLoss(let gate):
       _ = gate.wait(timeout: .now() + 5)
       client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
-    case .http(let status, let data):
-      let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
-      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-      client?.urlProtocol(self, didLoad: data)
-      client?.urlProtocolDidFinishLoading(self)
+    case .gatedSnapshot(let gate):
+      _ = gate.wait(timeout: .now() + 7)
+      respond(status: 200, data: Reply.emptySnapshotData)
+    case .http(let status, let data, let headers):
+      respond(status: status, data: data, headers: headers)
     }
+  }
+
+  private func respond(status: Int, data: Data, headers: [String: String] = [:]) {
+    let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: data)
+    client?.urlProtocolDidFinishLoading(self)
   }
 
   override func stopLoading() {}

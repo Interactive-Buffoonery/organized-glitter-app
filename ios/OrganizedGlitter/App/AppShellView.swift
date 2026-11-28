@@ -410,5 +410,5 @@ struct AppShellView: View {
       }
   }
 
-  private var syncAnnouncement: String? { library.syncNotice }
+  private var syncAnnouncement: String? { library.syncAnnouncement }
 }
