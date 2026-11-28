@@ -71,6 +71,54 @@ enum APIError: Error, Equatable {
   }
 }
 
+struct LibraryRequestFailure: Error {
+  enum Request: String {
+    case snapshot, apply, authentication
+  }
+
+  let request: Request
+  let error: APIError
+  var status: Int?
+  var transportCode: Int?
+  var retryAfter: Date?
+
+  init(_ request: Request, error: APIError, status: Int? = nil) {
+    self.request = request
+    self.error = error
+    self.status = status
+  }
+
+  init(_ request: Request, transportError: Error) {
+    self.init(request, error: APIError.from(transportError))
+    transportCode = (transportError as? URLError)?.code.rawValue
+  }
+
+  init(_ request: Request, response: HTTPURLResponse, data: Data) {
+    let status = response.statusCode
+    self.init(request, error: APIError.from(statusCode: status, body: data), status: status)
+    guard status == 429 || status == 503,
+      let value = response.value(forHTTPHeaderField: "Retry-After") else { return }
+    if let seconds = Int(value), seconds >= 0 {
+      retryAfter = min(.distantFuture, .now.addingTimeInterval(Double(seconds)))
+    } else {
+      let formatter = DateFormatter()
+      formatter.locale = Locale(identifier: "en_US_POSIX")
+      formatter.timeZone = TimeZone(secondsFromGMT: 0)
+      formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+      retryAfter = formatter.date(from: value)
+    }
+  }
+
+  var allowsSnapshotRetry: Bool {
+    guard request == .snapshot else { return false }
+    if let status { return [429, 502, 503, 504].contains(status) }
+    guard let transportCode else { return false }
+    return [
+      URLError.networkConnectionLost, .notConnectedToInternet, .timedOut, .cannotConnectToHost,
+    ].contains { $0.rawValue == transportCode }
+  }
+}
+
 private struct PocketBaseErrorResponse: Decodable {
   let message: String
 }
