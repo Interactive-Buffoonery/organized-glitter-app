@@ -30,7 +30,7 @@ actor PocketBaseClient {
   nonisolated let baseURL: URL
   private let sessionStore: KeychainSessionStore
   private let urlSession: URLSession
-  private let artworkStore = PrivateArtworkStore()
+  private let artworkStore: PrivateArtworkStore
 
   private var authentication: AuthenticatedSession?
   private var refreshTask: Task<AuthenticatedSession, Error>?
@@ -42,10 +42,12 @@ actor PocketBaseClient {
   init(
     baseURL: URL,
     sessionStore: KeychainSessionStore,
-    urlSession: URLSession? = nil
+    urlSession: URLSession? = nil,
+    artworkStore: PrivateArtworkStore = PrivateArtworkStore()
   ) {
     self.baseURL = baseURL
     self.sessionStore = sessionStore
+    self.artworkStore = artworkStore
     self.urlSession = urlSession ?? Self.makeEphemeralURLSession()
   }
 
@@ -419,9 +421,14 @@ actor PocketBaseClient {
   }
 
   func refreshAuthentication() async throws -> AuthenticatedSession {
+    do { return try await refreshAuthenticationTrackingFailure() }
+    catch let failure as LibraryRequestFailure { throw failure.error }
+  }
+
+  private func refreshAuthenticationTrackingFailure() async throws -> AuthenticatedSession {
     if let refreshTask {
       guard let refreshGeneration else {
-        throw APIError.server
+        throw LibraryRequestFailure(.authentication, error: .server)
       }
       return try acceptRefresh(
         try await refreshTask.value,
@@ -448,21 +455,21 @@ actor PocketBaseClient {
       do {
         (data, response) = try await urlSession.data(for: request)
       } catch {
-        throw APIError.from(error)
+        throw LibraryRequestFailure(.authentication, transportError: error)
       }
 
       guard let httpResponse = response as? HTTPURLResponse else {
-        throw APIError.server
+        throw LibraryRequestFailure(.authentication, error: .server)
       }
       guard 200..<300 ~= httpResponse.statusCode else {
-        throw APIError.from(statusCode: httpResponse.statusCode, body: data)
+        throw LibraryRequestFailure(.authentication, response: httpResponse, data: data)
       }
 
       let authResponse: AuthResponse
       do {
         authResponse = try JSONDecoder().decode(AuthResponse.self, from: data)
       } catch {
-        throw APIError.decoding
+        throw LibraryRequestFailure(.authentication, error: .decoding)
       }
 
       return authResponse.session
@@ -481,7 +488,7 @@ actor PocketBaseClient {
       return try acceptRefresh(try await task.value, generation: generation)
     } catch {
       if generation == sessionGeneration,
-        let apiError = error as? APIError,
+        let apiError = (error as? LibraryRequestFailure)?.error ?? (error as? APIError),
         apiError == .unauthenticated || apiError == .forbidden
       {
         self.authentication = nil
@@ -675,12 +682,16 @@ actor PocketBaseClient {
     }
   }
 
-  func mobileSnapshot(userID: String? = nil) async throws -> LocalFullSnapshot {
+  func mobileSnapshot(userID: String? = nil, tracksFailure: Bool = false) async throws -> LocalFullSnapshot {
     if let userID, !isAuthenticated(as: userID) { throw APIError.cancelled }
-    return try await request(path: "/api/mobile/sync/snapshot")
+    if !tracksFailure { return try await request(path: "/api/mobile/sync/snapshot") }
+    let response = try await sendResponseEncoded(
+      path: "/api/mobile/sync/snapshot", libraryRequest: .snapshot)
+    do { return try JSONDecoder().decode(LocalFullSnapshot.self, from: response.data) }
+    catch { throw LibraryRequestFailure(.snapshot, error: .decoding, status: response.status) }
   }
 
-  func applyLocalOperation(_ operation: LocalPendingOperation) async throws -> LibraryItem {
+  func applyLocalOperation(_ operation: LocalPendingOperation, tracksFailure: Bool = false) async throws -> LibraryItem {
     struct Body: Encodable {
       let operationId: String
       let collection: String
@@ -693,7 +704,8 @@ actor PocketBaseClient {
       recordId: operation.key.id, base: operation.base, patch: operation.patch)
     let result = try await sendResponseEncoded(
       path: "/api/mobile/sync/apply", method: "POST",
-      body: PocketBaseRequestBody(json: body), acceptedStatusCodes: [409])
+      body: PocketBaseRequestBody(json: body), acceptedStatusCodes: [409],
+      libraryRequest: tracksFailure ? .apply : nil)
     let object = try JSONSerialization.jsonObject(with: result.data) as? [String: Any]
     guard let object else { throw APIError.decoding }
     if result.status == 409 {
@@ -995,7 +1007,8 @@ actor PocketBaseClient {
     body: PocketBaseRequestBody? = nil,
     includesAuthentication: Bool = true,
     canRefreshAuthentication: Bool = true,
-    acceptedStatusCodes: Set<Int> = []
+    acceptedStatusCodes: Set<Int> = [],
+    libraryRequest: LibraryRequestFailure.Request? = nil
   ) async throws -> (data: Data, status: Int) {
     let requestGeneration = sessionGeneration
     guard
@@ -1033,6 +1046,7 @@ actor PocketBaseClient {
     do {
       (data, response) = try await urlSession.data(for: request)
     } catch {
+      if let libraryRequest { throw LibraryRequestFailure(libraryRequest, transportError: error) }
       throw APIError.from(error)
     }
 
@@ -1048,7 +1062,14 @@ actor PocketBaseClient {
       includesAuthentication,
       canRefreshAuthentication
     {
-      _ = try await refreshAuthentication()
+      if libraryRequest != nil {
+        do { _ = try await refreshAuthenticationTrackingFailure() }
+        catch let failure as LibraryRequestFailure { throw failure }
+        catch let error as APIError { throw LibraryRequestFailure(.authentication, error: error) }
+        catch { throw LibraryRequestFailure(.authentication, error: .server) }
+      } else {
+        _ = try await refreshAuthentication()
+      }
       return try await sendResponseEncoded(
         path: path,
         queryItems: queryItems,
@@ -1056,13 +1077,17 @@ actor PocketBaseClient {
         body: body,
         includesAuthentication: true,
         canRefreshAuthentication: false,
-        acceptedStatusCodes: acceptedStatusCodes
+        acceptedStatusCodes: acceptedStatusCodes,
+        libraryRequest: libraryRequest
       )
     }
 
     guard 200..<300 ~= httpResponse.statusCode
       || acceptedStatusCodes.contains(httpResponse.statusCode)
     else {
+      if let libraryRequest {
+        throw LibraryRequestFailure(libraryRequest, response: httpResponse, data: data)
+      }
       throw APIError.from(
         statusCode: httpResponse.statusCode,
         body: data,

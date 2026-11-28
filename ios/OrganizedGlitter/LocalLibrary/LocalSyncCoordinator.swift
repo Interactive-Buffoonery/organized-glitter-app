@@ -6,6 +6,7 @@ actor LocalSyncCoordinator {
   private let client: PocketBaseClient
   let scope: LocalAccountScope
   private var generation = 0
+  private(set) var reconciliationOwed = false
 
   init(store: LocalLibraryStore, client: PocketBaseClient, scope: LocalAccountScope, analytics: NativeAnalytics? = nil) {
     self.analytics = analytics
@@ -23,16 +24,28 @@ actor LocalSyncCoordinator {
   }
 
   private func refresh(expectedGeneration: Int) async throws {
-    let snapshot = try await client.mobileSnapshot()
+    let phase: LibraryRefreshFailure.Phase = reconciliationOwed ? .reconciliation : .snapshot
+    let snapshot: LocalFullSnapshot
+    do {
+      snapshot = try await client.mobileSnapshot(userID: scope.userID, tracksFailure: true)
+    } catch {
+      throw LibraryRefreshFailure(phase, error)
+    }
     try checkActive(expectedGeneration)
-    let transitions = try await store.ingestSnapshot(snapshot, scope: scope)
+    let transitions: [LocalConflictTransition]
+    do {
+      transitions = try await store.ingestSnapshot(snapshot, scope: scope)
+    } catch {
+      throw LibraryRefreshFailure(.ingest, error)
+    }
     for transition in transitions {
       await captureConflict(transition)
     }
   }
 
   func syncPending() async throws {
-    _ = try await syncPending(expectedGeneration: generation)
+    do { _ = try await syncPending(expectedGeneration: generation) }
+    catch let failure as LibraryRequestFailure { throw failure.error }
   }
 
   private func syncPending(expectedGeneration: Int) async throws -> Bool {
@@ -46,8 +59,9 @@ actor LocalSyncCoordinator {
       }
       attempted = true
       do {
-        let record = try await client.applyLocalOperation(operation)
+        let record = try await client.applyLocalOperation(operation, tracksFailure: true)
         try checkActive(expectedGeneration)
+        reconciliationOwed = true
         guard record.localRecordKey == operation.key else {
           throw LocalLibraryError.invalidValue
         }
@@ -67,7 +81,7 @@ actor LocalSyncCoordinator {
         await analytics?.capture(.syncConflict, properties: [
           "record_type": operation.key.kind.rawValue, "field_count": operation.patch.count,
         ], accountID: scope.userID)
-      } catch APIError.validation {
+      } catch where isRejectedOperation(error) {
         try checkActive(expectedGeneration)
         try await store.markRejected(
           scope: scope, operationID: operation.id, key: operation.key)
@@ -83,9 +97,28 @@ actor LocalSyncCoordinator {
     let expectedGeneration = generation
     try await refresh(expectedGeneration: expectedGeneration)
     try checkActive(expectedGeneration)
-    let attempted = try await syncPending(expectedGeneration: expectedGeneration)
+    let attempted: Bool
+    do {
+      attempted = try await syncPending(expectedGeneration: expectedGeneration)
+    } catch {
+      throw LibraryRefreshFailure(.apply, error)
+    }
     try checkActive(expectedGeneration)
-    if attempted { try await refresh(expectedGeneration: expectedGeneration) }
+    if attempted {
+      reconciliationOwed = true
+      try await refresh(expectedGeneration: expectedGeneration)
+    }
+  }
+
+  func confirmProjection() {
+    reconciliationOwed = false
+  }
+
+  private func isRejectedOperation(_ error: Error) -> Bool {
+    let request = error as? LibraryRequestFailure
+    guard request == nil || request?.request == .apply else { return false }
+    if case .validation = request?.error ?? (error as? APIError) { return true }
+    return false
   }
 
   private func checkActive(_ expectedGeneration: Int) throws {

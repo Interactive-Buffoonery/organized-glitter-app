@@ -34,6 +34,8 @@ struct ProfileNameView: View {
 }
 
 struct AppInformationView: View {
+  let library: LibrarySession
+
   private var version: String {
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
       ?? "Unknown"
@@ -48,6 +50,13 @@ struct AppInformationView: View {
       LabeledContent("App", value: "Organized Glitter")
       LabeledContent("Version", value: version)
       LabeledContent("Build", value: build)
+      #if DEBUG
+        if let receipt = library.refreshReceipt {
+          ShareLink(item: receipt.report) {
+            Label("Share library refresh diagnostic", systemImage: "square.and.arrow.up")
+          }
+        }
+      #endif
       Text("A private craft-project library for iPhone and iPad.")
         .fixedSize(horizontal: false, vertical: true)
     }

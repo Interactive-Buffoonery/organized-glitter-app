@@ -11,8 +11,19 @@ final class LibrarySession {
   let store: LocalLibraryStore
   private let coordinator: LocalSyncCoordinator
   private var syncTask: Task<Void, Error>?
+  private var isReadRetry = false
   private var retryTask: Task<Void, Never>?
   private var retryAttempt = 0
+  private let clock = ContinuousClock()
+  private var lastLibraryCheck: ContinuousClock.Instant?
+  private var readRetryNotBefore: ContinuousClock.Instant?
+  private var passiveNotBefore: ContinuousClock.Instant?
+  private var readRetryTask: Task<Void, Never>?
+  private var refreshGraceTask: Task<Void, Never>?
+  private var manualRefreshRequested = false
+  private var refreshFailureMessage: String?
+  private var mutationSyncMessage: String?
+  private let readRetryDelay: Duration
   private var loadGeneration = 0
   private var appliedLoadGeneration = 0
   private var historyLoadGeneration = 0
@@ -50,7 +61,33 @@ final class LibrarySession {
   private(set) var pendingCount = 0
   private(set) var mediumAttempts: [PageMediumAttempt] = []
   private(set) var generation = 0
-  private(set) var syncMessage: String?
+  private(set) var refreshReceipt: LibraryRefreshReceipt?
+  var syncMessage: String? {
+    mutationSyncMessage ?? (refreshGraceTask != nil && pendingCount == 0 ? nil : refreshFailureMessage)
+  }
+
+  var syncNotice: String? { syncNotice(includesPendingCount: true) }
+  var syncAnnouncement: String? { syncNotice(includesPendingCount: false) }
+
+  private func syncNotice(includesPendingCount: Bool) -> String? {
+    if !mediumAttempts.isEmpty {
+      return "A medium save needs review. Its recovery request is kept on this device."
+    }
+    if !conflicts.isEmpty {
+      return "\(conflicts.count) saved item\(conflicts.count == 1 ? "" : "s") need review. Your edits are still on this device."
+    }
+    if pendingCount > 0 {
+      let pending = includesPendingCount
+        ? "\(pendingCount) item\(pendingCount == 1 ? "" : "s") saved on this device and waiting to sync."
+        : "Saved on this device. Waiting to sync."
+      return pending + (syncMessage.map { " \($0)" } ?? "")
+    }
+    return syncMessage
+  }
+
+  var showsSyncProgress: Bool {
+    isSyncing && (!hasSnapshot || pendingCount > 0 || manualRefreshRequested)
+  }
   var onAuthenticationFailure: (@MainActor () async -> Void)?
 
   var userID: String { scope.userID }
@@ -58,8 +95,10 @@ final class LibrarySession {
   var conflicts: [LocalLibraryEntry] { entries.filter { $0.conflict != nil } }
 
   init(client: PocketBaseClient, userID: String, store: LocalLibraryStore,
-    analytics: NativeAnalytics? = nil, connectionAvailable: Bool? = nil) {
+    analytics: NativeAnalytics? = nil, connectionAvailable: Bool? = nil,
+    readRetryDelay: Duration = .seconds(1)) {
     self.analytics = analytics
+    self.readRetryDelay = readRetryDelay
     self.connectionAvailable = connectionAvailable
     self.client = client
     self.scope = LocalAccountScope(backendURL: client.baseURL, userID: userID)
@@ -168,60 +207,201 @@ final class LibrarySession {
     }
   }
 
-  func refreshFromServer() async throws {
+  func requestPassiveRefresh(_ trigger: LibraryRefreshTrigger) async {
+    guard trigger.isPassive, active, acceptsChanges, onlineWrites == 0,
+      connectionAvailable != false || !hasSnapshot, readRetryNotBefore == nil,
+      passiveNotBefore.map({ clock.now >= $0 }) ?? true else { return }
+    let now = clock.now
+    if trigger != .connectivity, hasSnapshot, !hasQueuedChanges,
+      let lastCheck = lastLibraryCheck,
+      lastCheck.duration(to: now) < .seconds(30) { return }
+    if syncTask == nil { lastLibraryCheck = now }
+    try? await refreshFromServer(trigger: trigger)
+  }
+
+  func refreshFromServer(trigger: LibraryRefreshTrigger = .manual) async throws {
     try checkWritable()
     guard onlineWrites == 0 else { throw LibrarySessionError.onlineWriteInProgress }
-    if let syncTask { return try await syncTask.value }
+    if trigger == .manual {
+      manualRefreshRequested = true
+      endRefreshGrace()
+    }
+    if let syncTask {
+      if isReadRetry && trigger == .edits {
+        try await syncTask.value
+        return try await refreshFromServer(trigger: trigger)
+      }
+      return try await syncTask.value
+    }
+
+    isReadRetry = trigger == .recovery
     let task = Task { [weak self] in
       guard let self else { throw APIError.cancelled }
-      let pending = self.pendingCount
       self.isSyncing = true
-      defer { self.isSyncing = false }
-      do {
-        try await self.coordinator.refreshAndSync()
-        try self.checkActive()
-        try await self.loadLocal()
-        try await self.client.retainDownloadedArtwork(
-          items: self.entries.filter { $0.conflict != .deletedOnServer }.map(\.item),
-          notes: self.progressNotes, coloringNotes: self.coloringPageProgressNotes, scope: self.scope)
-        try self.checkActive()
-        if pending > 0 {
-          self.analytics?.capture(.syncCompleted,
-            properties: ["pending_count": min(10_000, self.pendingCount)], accountID: self.userID)
-        }
-        self.syncMessage = nil
-        self.generation &+= 1
-        self.retryAttempt = 0
-        self.retryTask?.cancel()
-        self.retryTask = nil
-        if self.hasQueuedChanges { self.scheduleSync(after: .seconds(10)) }
-      } catch {
-        guard self.active else { throw APIError.cancelled }
-        try await self.loadLocal()
-        if error as? APIError == .unauthenticated || error as? APIError == .forbidden {
-          self.syncMessage = "Sign in again to synchronize your saved changes."
-          Task { await self.onAuthenticationFailure?() }
-          throw error
-        }
-        if error as? APIError == .cancelled || error is CancellationError { throw error }
-        if pending > 0 {
-          self.analytics?.capture(.syncFailed,
-            properties: ["pending_count": min(10_000, self.pendingCount)], accountID: self.userID)
-        }
-        self.syncMessage = self.hasSnapshot
-          ? "Showing your downloaded library. Changes will sync when the service is available."
-          : "Connect to download your library."
-        if self.hasQueuedChanges {
-          self.retryAttempt = min(self.retryAttempt + 1, 5)
-          let delay = min(15 * (1 << self.retryAttempt), 300)
-          self.scheduleSync(after: .seconds(delay))
-        }
-        throw error
+      defer {
+        self.isSyncing = false
+        self.isReadRetry = false
+        self.manualRefreshRequested = false
+        self.syncTask = nil
+        self.resumeReadRetry()
       }
+      try await self.performRefresh(trigger)
     }
     syncTask = task
-    defer { syncTask = nil }
     try await task.value
+  }
+
+  private func performRefresh(_ trigger: LibraryRefreshTrigger) async throws {
+    let pending = pendingCount
+    let alreadyShowingFailure = refreshFailureMessage != nil
+    do {
+      if trigger == .recovery { try await coordinator.refresh() }
+      else { try await coordinator.refreshAndSync() }
+      try checkActive()
+      do { try await loadLocal() }
+      catch { throw LibraryRefreshFailure(.projection, error) }
+      await coordinator.confirmProjection()
+      try checkActive()
+
+      lastLibraryCheck = clock.now
+      passiveNotBefore = nil
+      refreshFailureMessage = nil
+      mutationSyncMessage = nil
+      if refreshReceipt?.phase != .artwork { refreshReceipt?.outcome = .recovered }
+      clearReadRetry()
+      generation &+= 1
+
+      if trigger != .recovery {
+        if pending > 0 {
+          analytics?.capture(.syncCompleted,
+            properties: ["pending_count": min(10_000, pendingCount)], accountID: userID)
+        }
+        retryAttempt = 0
+        retryTask?.cancel()
+        retryTask = nil
+        if hasQueuedChanges { scheduleSync(after: .seconds(10)) }
+      }
+
+      do {
+        try await client.retainDownloadedArtwork(
+          items: entries.filter { $0.conflict != .deletedOnServer }.map(\.item),
+          notes: progressNotes, coloringNotes: coloringPageProgressNotes, scope: scope)
+      } catch APIError.unauthenticated {
+        throw LibraryRefreshFailure(.artwork, APIError.unauthenticated)
+      } catch APIError.cancelled {
+        throw APIError.cancelled
+      } catch is CancellationError {
+        throw APIError.cancelled
+      } catch {
+        try checkActive()
+        // Keep the last refresh failure available for the Debug diagnostic.
+        if refreshReceipt == nil || refreshReceipt?.phase == .artwork {
+          recordFailure(LibraryRefreshFailure(.artwork, error), trigger: trigger, outcome: .failed)
+        }
+      }
+      try checkActive()
+    } catch {
+      try checkActive()
+      let failure = error as? LibraryRefreshFailure ?? LibraryRefreshFailure(.snapshot, error)
+      let cause = failure.underlying
+      if cause as? APIError == .cancelled || cause is CancellationError { throw cause }
+      let needsSignIn = cause as? APIError == .unauthenticated || cause as? APIError == .forbidden
+      recordFailure(failure, trigger: trigger, outcome: trigger == .recovery ? .recoveryFailed : .failed)
+      if needsSignIn {
+        clearReadRetry()
+        retryTask?.cancel()
+        retryTask = nil
+        refreshFailureMessage = "Sign in again to refresh your library."
+        Task { await self.onAuthenticationFailure?() }
+        throw cause
+      }
+
+      // The original failure remains authoritative even if reloading the local projection also fails.
+      if failure.phase != .projection { try? await loadLocal() }
+      try checkActive()
+      if pending > 0 {
+        analytics?.capture(.syncFailed,
+          properties: ["pending_count": min(10_000, pendingCount)], accountID: userID)
+      }
+      refreshFailureMessage = failure.message + (hasSnapshot ? " Showing your downloaded library." : "")
+      if hasQueuedChanges {
+        clearReadRetry()
+        retryAttempt = min(retryAttempt + 1, 5)
+        let delay = min(15 * (1 << retryAttempt), 300)
+        scheduleSync(after: .seconds(delay))
+      } else if let request = failure.request, request.allowsSnapshotRetry {
+        let serviceDelay = request.retryAfter.map { max(0, $0.timeIntervalSinceNow) } ?? 0
+        if serviceDelay > 0 { passiveNotBefore = clock.now.advanced(by: .seconds(serviceDelay)) }
+        if trigger != .recovery, (trigger.isPassive && hasSnapshot || failure.phase == .reconciliation),
+          serviceDelay <= 300 {
+          let delay = max(readRetryDelay, .seconds(serviceDelay))
+          readRetryTask?.cancel()
+          readRetryTask = nil
+          readRetryNotBefore = clock.now.advanced(by: delay)
+          refreshReceipt?.outcome = .waiting
+          if trigger.isPassive, hasSnapshot, pendingCount == 0, failure.phase == .snapshot,
+            !alreadyShowingFailure, !manualRefreshRequested, connectionAvailable != false,
+            delay <= .seconds(2) {
+            beginRefreshGrace()
+          }
+        } else {
+          clearReadRetry()
+        }
+      } else {
+        clearReadRetry()
+      }
+      throw cause
+    }
+  }
+
+  private func recordFailure(
+    _ failure: LibraryRefreshFailure, trigger: LibraryRefreshTrigger, outcome: LibraryRefreshReceipt.Outcome
+  ) {
+    let origin = trigger == .recovery ? refreshReceipt?.trigger ?? trigger : trigger
+    refreshReceipt = LibraryRefreshReceipt(
+      trigger: origin, phase: failure.phase, request: failure.request?.request,
+      status: failure.request?.status, transportCode: failure.request?.transportCode,
+      pathAvailable: connectionAvailable, outcome: outcome)
+  }
+
+  private func beginRefreshGrace() {
+    endRefreshGrace()
+    refreshGraceTask = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(10)) } catch { return }
+      guard !Task.isCancelled else { return }
+      self?.refreshGraceTask = nil
+    }
+  }
+
+  private func endRefreshGrace() {
+    refreshGraceTask?.cancel()
+    refreshGraceTask = nil
+  }
+
+  private func clearReadRetry() {
+    readRetryNotBefore = nil
+    readRetryTask?.cancel()
+    readRetryTask = nil
+    endRefreshGrace()
+  }
+
+  private func resumeReadRetry() {
+    guard active, acceptsChanges, onlineWrites == 0, syncTask == nil,
+      connectionAvailable != false, let due = readRetryNotBefore, readRetryTask == nil else { return }
+    readRetryTask = Task { [weak self, clock] in
+      do { try await clock.sleep(until: due) } catch { return }
+      guard !Task.isCancelled, let self else { return }
+      self.readRetryTask = nil
+      guard self.active, self.acceptsChanges, self.onlineWrites == 0, self.syncTask == nil,
+        self.connectionAvailable != false else { return }
+      self.readRetryNotBefore = nil
+      if self.hasQueuedChanges {
+        self.endRefreshGrace()
+        self.scheduleSync()
+      } else {
+        try? await self.refreshFromServer(trigger: .recovery)
+      }
+    }
   }
 
   private var hasQueuedChanges: Bool {
@@ -234,7 +414,7 @@ final class LibrarySession {
       do { try await Task.sleep(for: delay) } catch { return }
       guard let self, self.active, !Task.isCancelled else { return }
       self.retryTask = nil
-      try? await self.refreshFromServer()
+      try? await self.refreshFromServer(trigger: .edits)
     }
   }
 
@@ -246,10 +426,26 @@ final class LibrarySession {
       monitor.start(queue: DispatchQueue(label: "OrganizedGlitter.connectivity"))
     }
     defer { monitor.cancel() }
+    var initial = true
     for await connected in updates {
       guard active, !Task.isCancelled else { return }
-      connectionAvailable = connected
-      if connected { try? await refresh() }
+      connectivityChanged(connected, initial: initial)
+      initial = false
+    }
+  }
+
+  func connectivityChanged(_ connected: Bool, initial: Bool = false) {
+    let wasConnected = connectionAvailable
+    connectionAvailable = connected
+    guard connected else {
+      endRefreshGrace()
+      return
+    }
+    if readRetryNotBefore != nil {
+      resumeReadRetry()
+    } else if wasConnected == false || initial {
+      let trigger: LibraryRefreshTrigger = wasConnected == false ? .connectivity : .initial
+      Task { await requestPassiveRefresh(trigger) }
     }
   }
 
@@ -587,7 +783,7 @@ final class LibrarySession {
       try checkActive()
       do { try await store.acceptMediumAttempt(attempt, record: page, scope: scope) }
       catch {
-        syncMessage = "Saved to your account. Recover the medium save to update this device."
+        mutationSyncMessage = "Saved to your account. Recover the medium save to update this device."
         throw PageMediumSaveError.recoveryRequired
       }
       try await loadLocal()
@@ -720,15 +916,15 @@ final class LibrarySession {
         try await store.removeConfirmed(scope: scope, key: LocalRecordKey(kind: kind, id: id))
         try await loadLocal()
         generation &+= 1
-      } catch { syncMessage = "Removed from your account. Refresh to update this device." }
+      } catch { mutationSyncMessage = "Removed from your account. Refresh to update this device." }
     } else if let noteKind {
       do {
         try await store.removeNote(kind: noteKind, id: id, scope: scope)
         try await loadLocal()
         generation &+= 1
-      } catch { syncMessage = "Removed from your account. Refresh to update this device." }
+      } catch { mutationSyncMessage = "Removed from your account. Refresh to update this device." }
     }
-    Task { try? await refresh(force: true) }
+    Task { try? await refreshFromServer(trigger: .afterWrite) }
   }
 
   func resolve(_ entry: LocalLibraryEntry, retainLocal: Bool) async throws {
@@ -745,7 +941,7 @@ final class LibrarySession {
       "record_type": entry.item.localRecordKey.kind.rawValue,
       "resolution": retainLocal ? "keep_local" : "use_server",
     ], accountID: userID)
-    Task { try? await refresh(force: true) }
+    Task { try? await refreshFromServer(trigger: .afterWrite) }
   }
 
   private func createOperation(_ collection: String) -> AnalyticsOperation {
@@ -1024,7 +1220,12 @@ final class LibrarySession {
   }
 
   func pauseWrites() { acceptsChanges = false }
-  func resumeWrites() { if active { acceptsChanges = true } }
+  func resumeWrites() {
+    if active {
+      acceptsChanges = true
+      resumeReadRetry()
+    }
+  }
 
   func waitForWrites() async {
     guard localWrites > 0 || onlineWrites > 0 else { return }
@@ -1043,6 +1244,8 @@ final class LibrarySession {
     await waitForWrites()
     if removingData { try await store.beginRemoval(scope: scope) }
     active = false
+    clearReadRetry()
+    refreshReceipt = nil
     loadGeneration &+= 1
     retryTask?.cancel()
     retryTask = nil
@@ -1080,6 +1283,7 @@ final class LibrarySession {
     } catch {
       onlineWrites -= 1
       resumeWriteWaitersIfIdle()
+      resumeReadRetry()
       throw error
     }
   }
@@ -1087,7 +1291,11 @@ final class LibrarySession {
   private func endOnlineWrite(refreshLibrary: Bool = true) {
     onlineWrites -= 1
     resumeWriteWaitersIfIdle()
-    if refreshLibrary, onlineWrites == 0, active { Task { try? await refresh(force: true) } }
+    if refreshLibrary, onlineWrites == 0, active {
+      Task { try? await refreshFromServer(trigger: .afterWrite) }
+    } else {
+      resumeReadRetry()
+    }
   }
 
   private func reserveOnlineRecord(
@@ -1134,9 +1342,9 @@ final class LibrarySession {
       generation &+= 1
     } catch {
       // The server accepted the write. Retrying it could duplicate a creation.
-      syncMessage = "Saved to your account. Refresh to update this device."
+      mutationSyncMessage = "Saved to your account. Refresh to update this device."
     }
-    Task { try? await refresh(force: true) }
+    Task { try? await refreshFromServer(trigger: .afterWrite) }
   }
 
   private func checkWritable() throws {

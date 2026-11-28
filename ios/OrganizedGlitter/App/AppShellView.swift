@@ -240,7 +240,7 @@ struct AppShellView: View {
       if phase == .active {
         Task {
           await accountPreferences.refreshAnalyticsPreference()
-          try? await library.refresh(force: true)
+          await library.requestPassiveRefresh(.activation)
         }
       }
     }
@@ -260,7 +260,7 @@ struct AppShellView: View {
       guard shouldPollAnalyticsPreference else { return }
       await accountPreferences.pollAnalyticsPreference(while: { shouldPollAnalyticsPreference })
     }
-    .task { try? await library.refresh() }
+    .task { await library.requestPassiveRefresh(.initial) }
     .task { await library.monitorConnectivity() }
     .task { await connectivity.monitor() }
     .sheet(isPresented: isShowingAccount(in: .compact)) {
@@ -374,10 +374,5 @@ struct AppShellView: View {
       }
   }
 
-  private var syncAnnouncement: String? {
-    if !library.mediumAttempts.isEmpty { return "A medium save needs review. Check its result before saving again." }
-    if !library.conflicts.isEmpty { return "Some saved changes need your attention. Review." }
-    if library.pendingCount > 0 { return "Saved on this device. Waiting to sync." }
-    return library.syncMessage
-  }
+  private var syncAnnouncement: String? { library.syncAnnouncement }
 }
