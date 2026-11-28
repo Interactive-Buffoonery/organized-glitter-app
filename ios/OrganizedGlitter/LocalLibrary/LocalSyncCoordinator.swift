@@ -44,7 +44,8 @@ actor LocalSyncCoordinator {
   }
 
   func syncPending() async throws {
-    _ = try await syncPending(expectedGeneration: generation)
+    do { _ = try await syncPending(expectedGeneration: generation) }
+    catch let failure as LibraryRequestFailure { throw failure.error }
   }
 
   private func syncPending(expectedGeneration: Int) async throws -> Bool {
