@@ -32,7 +32,7 @@ struct LibraryRefreshTests {
   @Test func failedRetryShowsAStaleLibraryAndStops() async throws {
     let library = try await makeLibrary([.lost, .lost])
     await library.requestPassiveRefresh(.initial)
-    try await waitFor { library.refreshReceipt?.outcome == .recoveryFailed }
+    try await waitFor { library.refreshReceipt?.outcome == .recoveryFailed && !library.isSyncing }
     #expect(library.syncNotice == "Couldn’t check for library updates. Showing your downloaded library.")
     #expect(library.refreshReceipt?.trigger == .initial)
     await library.requestPassiveRefresh(.activation)
