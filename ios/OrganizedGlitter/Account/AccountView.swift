@@ -248,7 +248,7 @@ struct AccountView: View {
           Link("Terms", destination: AccountLinks.terms)
             .accessibilityLabel("Open terms of service")
           NavigationLink {
-            AppInformationView()
+            AppInformationView(library: library)
           } label: {
             AccountNavigationRow { Text("App information") }
           }
