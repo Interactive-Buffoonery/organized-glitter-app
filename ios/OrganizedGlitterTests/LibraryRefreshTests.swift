@@ -34,6 +34,8 @@ struct LibraryRefreshTests {
     await library.requestPassiveRefresh(.initial)
     try await waitFor { library.refreshReceipt?.outcome == .recoveryFailed }
     #expect(library.syncNotice == "Couldn’t check for library updates. Showing your downloaded library.")
+    #expect(library.refreshReceipt?.trigger == .initial)
+    await library.requestPassiveRefresh(.activation)
     #expect(RefreshProtocol.paths == [snapshotPath, snapshotPath])
     try await library.close(removingData: false)
   }
@@ -45,6 +47,44 @@ struct LibraryRefreshTests {
     #expect(library.refreshReceipt?.outcome == .waiting)
     try await waitFor { library.refreshReceipt?.outcome == .recovered }
     #expect(RefreshProtocol.paths == [snapshotPath, emailPath, snapshotPath])
+    try await library.close(removingData: false)
+  }
+
+  @Test func manualRefreshJoiningPassiveReadShowsFailureImmediately() async throws {
+    let gate = DispatchSemaphore(value: 0)
+    defer { gate.signal() }
+    let library = try await makeLibrary([.gatedLoss(gate), .snapshot], retryDelay: .seconds(1))
+    let automatic = Task { await library.requestPassiveRefresh(.initial) }
+    try await waitFor { RefreshProtocol.paths == [snapshotPath] }
+    let manual = Task { try await library.refreshFromServer() }
+    try await waitFor { library.showsSyncProgress }
+    gate.signal()
+    await automatic.value
+    await #expect(throws: APIError.offline) { try await manual.value }
+    #expect(library.syncNotice != nil)
+    try await waitFor { library.refreshReceipt?.outcome == .recovered }
+    #expect(library.syncNotice == nil)
+    #expect(RefreshProtocol.paths == [snapshotPath, snapshotPath])
+    try await library.close(removingData: false)
+  }
+
+  @Test func failedWriteAdmissionDoesNotStrandReadRecovery() async throws {
+    let gate = DispatchSemaphore(value: 0)
+    defer { gate.signal() }
+    let library = try await makeLibrary([.gatedLoss(gate), .snapshot])
+    let automatic = Task { await library.requestPassiveRefresh(.initial) }
+    try await waitFor { RefreshProtocol.paths == [snapshotPath] }
+    var writeStarted = false
+    let write = Task {
+      writeStarted = true
+      try await library.requestEmailChange(email: "fixture@example.invalid")
+    }
+    try await waitFor { writeStarted }
+    gate.signal()
+    await automatic.value
+    await #expect(throws: APIError.offline) { try await write.value }
+    try await waitFor { library.refreshReceipt?.outcome == .recovered }
+    #expect(RefreshProtocol.paths == [snapshotPath, snapshotPath])
     try await library.close(removingData: false)
   }
 
@@ -89,7 +129,9 @@ struct LibraryRefreshTests {
     #expect(library.refreshReceipt?.outcome == .failed)
     #expect(library.items.isEmpty)
     #expect(library.generation == 0)
-    await library.requestPassiveRefresh(.activation)
+    library.connectivityChanged(false)
+    library.connectivityChanged(true)
+    try await waitFor { library.generation == 1 }
     #expect(library.generation == 1)
     #expect(library.syncNotice == nil)
     #expect(RefreshProtocol.paths == [snapshotPath, snapshotPath])
@@ -157,6 +199,7 @@ struct LibraryRefreshTests {
 private enum Reply: Sendable {
   case http(Int, Data)
   case lost
+  case gatedLoss(DispatchSemaphore)
 
   init(_ status: Int) { self = .http(status, Data()) }
 
@@ -208,6 +251,9 @@ private final class RefreshProtocol: URLProtocol, @unchecked Sendable {
     }
     switch reply {
     case .lost:
+      client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+    case .gatedLoss(let gate):
+      _ = gate.wait(timeout: .now() + 5)
       client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
     case .http(let status, let data):
       let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
