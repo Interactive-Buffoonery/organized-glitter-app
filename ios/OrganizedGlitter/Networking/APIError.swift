@@ -97,7 +97,8 @@ struct LibraryRequestFailure: Error {
     let status = response.statusCode
     self.init(request, error: APIError.from(statusCode: status, body: data), status: status)
     guard status == 429 || status == 503,
-      let value = response.value(forHTTPHeaderField: "Retry-After") else { return }
+      let header = response.value(forHTTPHeaderField: "Retry-After") else { return }
+    let value = header.trimmingCharacters(in: .whitespaces)
     if let seconds = Int(value), seconds >= 0 {
       retryAfter = min(.distantFuture, .now.addingTimeInterval(Double(seconds)))
     } else {
