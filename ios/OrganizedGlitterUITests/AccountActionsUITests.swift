@@ -64,6 +64,28 @@ final class AccountActionsUITests: XCTestCase {
     capture(app, name: "Change email offline")
   }
 
+  func testAccountDataOpensPhotoImportAndArchive() {
+    let app = launchAccount()
+    let data = app.buttons["account.data"]
+    reveal(data, in: app)
+    data.tap()
+
+    XCTAssertTrue(app.buttons["account.data.csvTemplate"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["account.data.importOrganizedCSV"].exists)
+    XCTAssertTrue(app.buttons["account.data.importDacCSV"].exists)
+    let photos = app.buttons["account.data.importPhotos"]
+    photos.tap()
+    XCTAssertTrue(app.buttons["bulkPhotos.chooseZIP"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["bulkPhotos.chooseFolder"].exists)
+    app.navigationBars.buttons.firstMatch.tap()
+
+    let archive = app.buttons["account.data.archives"]
+    XCTAssertTrue(archive.waitForExistence(timeout: 5))
+    archive.tap()
+    XCTAssertTrue(app.buttons["Create Backup ZIP"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Choose Archive ZIP Files"].exists)
+  }
+
   private func launchAccount(largeText: Bool = false, offline: Bool = false) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["-ui-testing-authenticated", "-overview-fixture", "design"]
