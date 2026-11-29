@@ -84,6 +84,7 @@ final class ColorReferenceModel {
     } catch {
       guard !Task.isCancelled else { return }
       loadError = error.userMessage(
+        permission: "This account cannot view the color reference.",
         offline: APIError.needsConnection("Loading color references"),
         fallback: "Couldn’t load the color reference. Try again.")
     }
