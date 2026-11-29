@@ -83,13 +83,22 @@ enum LibrarySection: String, CaseIterable, Identifiable {
     }
   }
 
+  var defaultSort: LibrarySort {
+    self == .books ? .addedNewest : .recentlyUpdated
+  }
+
   var sortOptions: [LibrarySort] {
     switch self {
     case .diamonds:
-      [.recentlyUpdated, .titleAscending, .titleDescending, .purchasedOldest,
-       .startedNewest, .finishedNewest]
+      [.recentlyUpdated, .leastRecentlyUpdated, .titleAscending, .titleDescending,
+       .purchasedNewest, .purchasedOldest, .receivedNewest, .receivedOldest,
+       .startedNewest, .startedOldest, .finishedNewest, .finishedOldest,
+       .companyAscending, .companyDescending, .artistAscending, .artistDescending,
+       .statusAscending, .statusDescending, .widthAscending, .widthDescending]
     case .books:
-      [.recentlyUpdated, .titleAscending, .titleDescending]
+      [.addedNewest, .addedOldest, .titleAscending, .titleDescending,
+       .publisherAscending, .publisherDescending, .completionDescending, .completionAscending,
+       .activityNewest, .activityOldest, .recentlyUpdated]
     case .pages:
       [.recentlyUpdated, .pageAscending, .pageDescending]
     }
@@ -176,41 +185,119 @@ enum DiamondQuickView: String, CaseIterable {
 }
 
 enum LibrarySort: String, CaseIterable, Identifiable {
-  case recentlyUpdated
-  case titleAscending
-  case titleDescending
-  case purchasedOldest
-  case startedNewest
-  case finishedNewest
-  case pageAscending
-  case pageDescending
+  case recentlyUpdated, leastRecentlyUpdated
+  case titleAscending, titleDescending
+  case purchasedOldest, purchasedNewest
+  case receivedOldest, receivedNewest
+  case startedOldest, startedNewest
+  case finishedOldest, finishedNewest
+  case companyAscending, companyDescending
+  case artistAscending, artistDescending
+  case statusAscending, statusDescending
+  case widthAscending, widthDescending
+  case addedOldest, addedNewest
+  case publisherAscending, publisherDescending
+  case completionAscending, completionDescending
+  case activityOldest, activityNewest
+  case pageAscending, pageDescending
+
+  enum Field {
+    case updated, title, purchase, received, started, finished, company, artist, status, width
+    case added, publisher, completion, activity, page
+
+    var missingDateLabel: String? {
+      switch self {
+      case .purchase: "purchase date"
+      case .received: "received date"
+      case .started: "start date"
+      case .finished: "finish date"
+      default: nil
+      }
+    }
+  }
 
   var id: Self { self }
 
+  var field: Field {
+    switch self {
+    case .recentlyUpdated, .leastRecentlyUpdated: .updated
+    case .titleAscending, .titleDescending: .title
+    case .purchasedOldest, .purchasedNewest: .purchase
+    case .receivedOldest, .receivedNewest: .received
+    case .startedOldest, .startedNewest: .started
+    case .finishedOldest, .finishedNewest: .finished
+    case .companyAscending, .companyDescending: .company
+    case .artistAscending, .artistDescending: .artist
+    case .statusAscending, .statusDescending: .status
+    case .widthAscending, .widthDescending: .width
+    case .addedOldest, .addedNewest: .added
+    case .publisherAscending, .publisherDescending: .publisher
+    case .completionAscending, .completionDescending: .completion
+    case .activityOldest, .activityNewest: .activity
+    case .pageAscending, .pageDescending: .page
+    }
+  }
+
+  var ascending: Bool {
+    switch self {
+    case .leastRecentlyUpdated, .titleAscending, .purchasedOldest, .receivedOldest,
+      .startedOldest, .finishedOldest, .companyAscending, .artistAscending,
+      .statusAscending, .widthAscending, .addedOldest, .publisherAscending,
+      .completionAscending, .activityOldest, .pageAscending: true
+    default: false
+    }
+  }
+
   var title: String {
     switch self {
-    case .purchasedOldest: "Oldest purchase first"
-    case .startedNewest: "Latest start first"
-    case .finishedNewest: "Latest finish first"
     case .recentlyUpdated: "Recently updated"
+    case .leastRecentlyUpdated: "Oldest update first"
     case .titleAscending: "Title A to Z"
     case .titleDescending: "Title Z to A"
+    case .purchasedOldest: "Oldest purchase first"
+    case .purchasedNewest: "Latest purchase first"
+    case .receivedOldest: "Oldest delivery first"
+    case .receivedNewest: "Latest delivery first"
+    case .startedOldest: "Oldest start first"
+    case .startedNewest: "Latest start first"
+    case .finishedOldest: "Oldest finish first"
+    case .finishedNewest: "Latest finish first"
+    case .companyAscending: "Company A to Z"
+    case .companyDescending: "Company Z to A"
+    case .artistAscending: "Artist A to Z"
+    case .artistDescending: "Artist Z to A"
+    case .statusAscending: "Status, wishlist first"
+    case .statusDescending: "Status, destashed first"
+    case .widthAscending: "Width, narrowest first"
+    case .widthDescending: "Width, widest first"
+    case .addedOldest: "Oldest added first"
+    case .addedNewest: "Latest added first"
+    case .publisherAscending: "Publisher ascending"
+    case .publisherDescending: "Publisher descending"
+    case .completionAscending: "Least complete first"
+    case .completionDescending: "Most complete first"
+    case .activityOldest: "Oldest activity first"
+    case .activityNewest: "Latest activity first"
     case .pageAscending: "Page number ascending"
     case .pageDescending: "Page number descending"
     }
   }
 
-  func query(for section: LibrarySection) -> String {
-    switch (self, section) {
-    case (.recentlyUpdated, _): "-updated"
-    case (.titleAscending, .diamonds): "+title_sort"
-    case (.titleDescending, .diamonds): "-title_sort"
-    case (.titleAscending, .books): "+title"
-    case (.titleDescending, .books): "-title"
-    case (.pageAscending, .pages): "+page_number"
-    case (.pageDescending, .pages): "-page_number"
-    default: "-updated"
+  func projectDate(_ project: DiamondProjectRecord) -> String? {
+    let value: String? = switch field {
+    case .purchase: project.datePurchased
+    case .received: project.dateReceived
+    case .started: project.dateStarted
+    case .finished: project.dateCompleted
+    default: nil
     }
+    guard let value, !value.isEmpty else { return nil }
+    return value
+  }
+
+  func isUndated(_ item: LibraryItem) -> Bool {
+    guard field.missingDateLabel != nil, case .diamond(let project) = item else { return false }
+    return projectDate(project) == nil
   }
 }
 
@@ -240,13 +327,23 @@ final class LibraryModel {
   private(set) var committedSearch = ""
   var searchesNotesAndSource = false
   var filters = LibraryFilters()
-  var statusFilter: String? {
+  var selectedStatuses: Set<String> = [] {
     didSet {
-      guard hasLoaded, !adjustingListing, oldValue != statusFilter else { return }
+      guard oldValue != selectedStatuses else { return }
+      if section == .books, !selectedStatuses.isEmpty {
+        filters.includeArchived = false
+        filters.includeDestashed = false
+      }
+      guard hasLoaded, !adjustingListing else { return }
       library.captureAnalytics(section.filterAnalyticsEvent,
-        properties: ["record_type": section.analyticsCollection, "filter_active": statusFilter != nil])
+        properties: ["record_type": section.analyticsCollection, "filter_active": !selectedStatuses.isEmpty])
     }
   }
+  var statusFilter: String? {
+    get { selectedStatuses.count == 1 ? selectedStatuses.first : nil }
+    set { selectedStatuses = Set([newValue].compactMap { $0 }) }
+  }
+  var usesTableLayout = false
   var sort = LibrarySort.recentlyUpdated {
     didSet {
       guard hasLoaded, !adjustingListing, oldValue != sort else { return }
@@ -264,6 +361,7 @@ final class LibraryModel {
   private(set) var shelfCounts: [String: Int] = [:]
   /// Matches for every status under the current filters and search.
   private(set) var statusCounts: [String: Int] = [:]
+  private(set) var undatedCount = 0
   private var currentPage = 0
   private var totalPages = 0
   private var generation = 0
@@ -293,10 +391,11 @@ final class LibraryModel {
     displayedItems
   }
 
-  /// Browsing everything groups the listing into status shelves; a status
-  /// filter or a search lists flat.
+  /// Default galleries group by status. Tables and explicit sorts order the
+  /// complete listing so a shelf boundary cannot split a sort group.
   var isShelved: Bool {
-    statusFilter == nil && committedSearch.isEmpty
+    selectedStatuses.isEmpty && committedSearch.isEmpty && !usesTableLayout
+      && sort == section.defaultSort
   }
 
   /// Loaded items grouped by status. Shelved listings sort by shelf first, so
@@ -313,6 +412,16 @@ final class LibraryModel {
     return shelves
   }
 
+  var allStatusCount: Int {
+    statusCounts.reduce(into: 0) { count, entry in
+      if searchesColoringPages || filters.includesStatus(entry.key) { count += entry.value }
+    }
+  }
+
+  var datedItemCount: Int {
+    displayedItems.firstIndex(where: sort.isUndated) ?? displayedItems.count
+  }
+
   var canLoadMore: Bool {
     currentPage < totalPages
   }
@@ -321,7 +430,7 @@ final class LibraryModel {
   /// search query are included so browsing changes reload; `listingEpoch`
   /// changes when a handoff clears search without changing the other fields.
   var listingIdentity: String {
-    "\(section.rawValue)|\(statusFilter ?? "")|\(sort.rawValue)|\(committedSearch)|\(searchesNotesAndSource)|\(filters.identity)|\(listingEpoch)"
+    "\(section.rawValue)|\(selectedStatuses.sorted().joined(separator: ","))|\(usesTableLayout)|\(sort.rawValue)|\(committedSearch)|\(searchesNotesAndSource)|\(filters.identity)|\(listingEpoch)"
   }
 
   func apply(_ request: LibraryRequest) {
@@ -334,7 +443,7 @@ final class LibraryModel {
     searchText = ""
     committedSearch = ""
     statusFilter = request.status
-    sort = .recentlyUpdated
+    sort = defaultSort
     listingEpoch += 1
   }
 
@@ -379,7 +488,11 @@ final class LibraryModel {
     searchText = ""
     committedSearch = ""
     statusFilter = nil
-    sort = .recentlyUpdated
+    sort = defaultSort
+  }
+
+  private var defaultSort: LibrarySort {
+    searchesColoringPages ? .recentlyUpdated : section.defaultSort
   }
 
   func submitSearch() async {
@@ -474,12 +587,18 @@ final class LibraryModel {
       filterOptions = LibraryFilterOptions(items: library.items, section: section, userID: userID)
       if !library.hasSnapshot && library.items.isEmpty {
         displayedItems = []
+        shelfCounts = [:]
+        statusCounts = [:]
+        undatedCount = 0
+        currentPage = 0
+        totalPages = 0
         discardPendingSearch(section: requestedSection, query: requestedSearch)
         return
       }
       let bookTitles = ownedBookTitles()
       let matching = library.items.filter { matchesCurrentListing($0, bookTitles: bookTitles) }
         .sorted(by: precedes)
+      undatedCount = matching.count { sort.isUndated($0) }
       shelfCounts = matching.reduce(into: [:]) { $0[$1.status, default: 0] += 1 }
       statusCounts = library.items
         .filter { matchesCurrentListing($0, bookTitles: bookTitles, ignoringStatus: true) }
@@ -599,8 +718,12 @@ final class LibraryModel {
 
     guard filters.matches(item) else { return false }
 
-    if !ignoringStatus, let statusFilter, item.status != statusFilter {
-      return false
+    if !ignoringStatus {
+      if !selectedStatuses.isEmpty {
+        guard selectedStatuses.contains(item.status) else { return false }
+      } else if !searchesColoringPages, !filters.includesStatus(item.status) {
+        return false
+      }
     }
 
     let search = committedSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -647,36 +770,88 @@ final class LibraryModel {
       let right = order.firstIndex(of: rhs.status) ?? order.count
       return left == right ? lhs.status < rhs.status : left < right
     }
-    switch sort {
-    case .recentlyUpdated:
-      return lhs.updated == rhs.updated ? lhs.recordID < rhs.recordID : lhs.updated > rhs.updated
-    case .titleAscending, .titleDescending:
-      let comparison = lhs.title.localizedStandardCompare(rhs.title)
-      return comparison == .orderedSame ? lhs.recordID < rhs.recordID
-        : comparison == (sort == .titleAscending ? .orderedAscending : .orderedDescending)
-    case .purchasedOldest, .startedNewest, .finishedNewest:
-      guard case .diamond(let left) = lhs, case .diamond(let right) = rhs else { return false }
-      let field: KeyPath<DiamondProjectRecord, String?> = switch sort {
-      case .purchasedOldest: \.datePurchased
-      case .startedNewest: \.dateStarted
-      default: \.dateCompleted
-      }
-      let leftDay = left[keyPath: field]?.prefix(10) ?? ""
-      let rightDay = right[keyPath: field]?.prefix(10) ?? ""
-      if leftDay != rightDay {
-        if leftDay.isEmpty { return false }
-        if rightDay.isEmpty { return true }
-        return sort == .purchasedOldest ? leftDay < rightDay : leftDay > rightDay
-      }
-      let comparison = lhs.title.localizedStandardCompare(rhs.title)
-      return comparison == .orderedSame ? lhs.recordID < rhs.recordID
-        : comparison == (sort == .purchasedOldest ? .orderedAscending : .orderedDescending)
-    case .pageAscending, .pageDescending:
-      guard case .page(let left) = lhs, case .page(let right) = rhs else { return false }
-      return left.pageNumber == right.pageNumber ? left.id < right.id
-        : (sort == .pageAscending ? left.pageNumber < right.pageNumber
-          : left.pageNumber > right.pageNumber)
+    switch (lhs, rhs) {
+    case (.diamond(let left), .diamond(let right)):
+      return projectPrecedes(left, right)
+    case (.book(let left), .book(let right)):
+      return bookPrecedes(left, right)
+    case (.page(let left), .page(let right)) where sort.field == .page:
+      return ordered(left.pageNumber, right.pageNumber) ?? (left.id < right.id)
+    default:
+      // Search can combine books and pages. It uses a single update order.
+      return ordered(lhs.updated, rhs.updated) ?? (lhs.id < rhs.id)
     }
+  }
+
+  private func projectPrecedes(_ lhs: DiamondProjectRecord, _ rhs: DiamondProjectRecord) -> Bool {
+    let primary: Bool? = switch sort.field {
+    case .updated: ordered(lhs.updated, rhs.updated)
+    case .purchase, .received, .started, .finished:
+      orderedMissingLast(sort.projectDate(lhs), sort.projectDate(rhs), by: ordered)
+    case .company:
+      orderedMissingLast(relationName(lhs.company, lhs.expand?.company),
+        relationName(rhs.company, rhs.expand?.company), by: ordered)
+    case .artist:
+      orderedMissingLast(relationName(lhs.artist, lhs.expand?.artist),
+        relationName(rhs.artist, rhs.expand?.artist), by: ordered)
+    case .status:
+      ordered(Self.projectStatusOrder[lhs.status, default: 0],
+        Self.projectStatusOrder[rhs.status, default: 0])
+    case .width:
+      orderedMissingLast(lhs.width.flatMap { $0 > 0 ? $0 : nil },
+        rhs.width.flatMap { $0 > 0 ? $0 : nil }, by: ordered)
+    default: nil
+    }
+    let leftTitle = lhs.title.drop(while: { $0 == " " || $0 == "'" }).lowercased()
+    let rightTitle = rhs.title.drop(while: { $0 == " " || $0 == "'" }).lowercased()
+    return primary ?? ordered(leftTitle, rightTitle) ?? (lhs.id < rhs.id)
+  }
+
+  private func bookPrecedes(_ lhs: ColoringBookRecord, _ rhs: ColoringBookRecord) -> Bool {
+    let primary: Bool? = switch sort.field {
+    case .added: ordered(lhs.created, rhs.created)
+    case .title: ordered(lhs.title, rhs.title)
+    case .publisher: ordered(lhs.publisher ?? "", rhs.publisher ?? "")
+    case .completion: ordered(lhs.completionPercentage ?? 0, rhs.completionPercentage ?? 0)
+    case .activity: ordered(lhs.lastActivityAt ?? "", rhs.lastActivityAt ?? "")
+    default: ordered(lhs.updated, rhs.updated)
+    }
+    return primary ?? (lhs.id < rhs.id)
+  }
+
+  private static let projectStatusOrder = [
+    "wishlist": 1, "purchased": 2, "stash": 3, "kitted": 4, "progress": 5,
+    "onhold": 6, "completed": 7, "archived": 8, "destashed": 9,
+  ]
+
+  private func relationName(_ id: String?, _ relation: NamedRelationRecord?) -> String? {
+    guard let relation, relation.id == id, !relation.name.isEmpty else { return nil }
+    return relation.name.lowercased()
+  }
+
+  private func orderedMissingLast<Value>(
+    _ lhs: Value?, _ rhs: Value?, by compare: (Value, Value) -> Bool?
+  ) -> Bool? {
+    switch (lhs, rhs) {
+    case (.some(let left), .some(let right)): compare(left, right)
+    case (.some, .none): true
+    case (.none, .some): false
+    case (.none, .none): nil
+    }
+  }
+
+  private func ordered<Value: Comparable>(_ lhs: Value, _ rhs: Value) -> Bool? {
+    guard lhs != rhs else { return nil }
+    return sort.ascending ? lhs < rhs : rhs < lhs
+  }
+
+  // PocketBase's text sort compares bytes. Swift strings equate canonically
+  // equivalent values, which can produce a different order from the web.
+  private func ordered(_ lhs: String, _ rhs: String) -> Bool? {
+    guard !lhs.utf8.elementsEqual(rhs.utf8) else { return nil }
+    return sort.ascending
+      ? lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
+      : rhs.utf8.lexicographicallyPrecedes(lhs.utf8)
   }
 }
 

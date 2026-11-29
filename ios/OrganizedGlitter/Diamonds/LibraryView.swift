@@ -72,7 +72,10 @@ struct LibraryView: View {
     }
     .sheet(isPresented: $showsFilters) {
       LibraryFilterSheet(filters: Bindable(model).filters, section: model.section,
-        options: model.filterOptions)
+        options: model.filterOptions, hasSelectedStatuses: !model.selectedStatuses.isEmpty)
+    }
+    .onChange(of: viewMode, initial: true) { _, mode in
+      model.usesTableLayout = mode == .table
     }
     .progressNoteDrawer(editor: $logEditor) { _ in await model.load() }
     .task(id: model.listingIdentity) {
@@ -111,8 +114,8 @@ struct LibraryView: View {
   private var isEmptyLibrary: Bool {
     presentation != .search && model.library.hasSnapshot && model.hasLoaded
       && !model.isLoading && model.items.isEmpty
-      && model.errorMessage == nil && model.statusFilter == nil
-      && model.committedSearch.isEmpty && model.filters.isEmpty
+      && model.errorMessage == nil && model.selectedStatuses.isEmpty
+      && model.committedSearch.isEmpty && model.filters.isEmpty && model.statusCounts.isEmpty
   }
 
   /// The search tab shows a prompt until something has been searched.
@@ -144,7 +147,7 @@ struct LibraryView: View {
         if presentation != .search, !isEmptyLibrary {
           filterRow
         }
-        if !model.filters.isEmpty {
+        if !activeFacets.isEmpty {
           activeFilterSummary
         }
         libraryBody
@@ -312,7 +315,7 @@ struct LibraryView: View {
   }
 
   private var filtersButton: some View {
-    let count = model.filters.activeFacets.count
+    let count = activeFacets.count
     return Button { showsFilters = true } label: {
       filterLabel(count == 0 ? "Filters" : "Filters (\(count))",
         systemImage: count == 0 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill",
@@ -328,9 +331,13 @@ struct LibraryView: View {
     AccessibilityNotification.Announcement("Filters cleared").post()
   }
 
+  private var activeFacets: [String] {
+    model.filters.activeFacets(showingVisibility: model.selectedStatuses.isEmpty)
+  }
+
   private var activeFilterSummary: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("Filtered: \(model.filters.activeFacets.joined(separator: ", "))")
+      Text("Filtered: \(activeFacets.joined(separator: ", "))")
         .font(.karla(.subheadline))
         .foregroundStyle(theme.pageSecondaryForeground)
         .fixedSize(horizontal: false, vertical: true)
@@ -342,7 +349,9 @@ struct LibraryView: View {
   }
 
   private var viewMode: LibraryViewMode {
-    model.section == .diamonds ? diamondViewMode : coloringViewMode
+    let saved = model.section == .diamonds ? diamondViewMode : coloringViewMode
+    if presentation.isSearchable, saved == .table { return .list }
+    return saved
   }
 
   private var viewModePicker: some View {
@@ -361,17 +370,19 @@ struct LibraryView: View {
       }
     }
     .pickerStyle(.segmented)
-    .frame(width: 132)
+    .frame(width: 176)
     .accessibilityLabel("Library view")
     .accessibilityIdentifier("library.viewMode")
   }
 
   private var statusMenu: some View {
     let counts = model.statusCounts
-    let total = counts.values.reduce(0, +)
+    let total = model.allStatusCount
+    let selections = model.selectedStatuses
     let selection = model.statusFilter
-    let title = selection.map(model.section.statusLabel) ?? "All"
-    let count = selection.map { counts[$0, default: 0] } ?? total
+    let title = selection.map(model.section.statusLabel)
+      ?? (selections.isEmpty ? "All" : "\(selections.count) statuses")
+    let count = selections.isEmpty ? total : selections.reduce(0) { $0 + counts[$1, default: 0] }
     return Menu {
       if model.section == .diamonds {
         Section("Quick views") {
@@ -380,15 +391,29 @@ struct LibraryView: View {
           }
         }
       }
-      Picker("Status", selection: Bindable(model).statusFilter) {
-        statusOption("All", count: total, systemImage: "square.grid.2x2", hue: theme.primary)
-          .tag(String?.none)
+      if model.section == .books {
+        bookStatusOption("All", count: total, selected: selections.isEmpty) {
+          model.selectedStatuses = []
+        }
         ForEach(model.section.statusOptions, id: \.self) { status in
-          statusOption(
-            model.section.statusLabel(status), count: counts[status, default: 0],
-            systemImage: model.section.statusSystemImage(status), hue: statusHue(status)
-          )
-          .tag(Optional(status))
+          bookStatusOption(model.section.statusLabel(status), count: counts[status, default: 0],
+            selected: selections.contains(status))
+          {
+            if selections.contains(status) { model.selectedStatuses.remove(status) }
+            else { model.selectedStatuses.insert(status) }
+          }
+        }
+      } else {
+        Picker("Status", selection: Bindable(model).statusFilter) {
+          statusOption("All", count: total, systemImage: "square.grid.2x2", hue: theme.primary)
+            .tag(String?.none)
+          ForEach(model.section.statusOptions, id: \.self) { status in
+            statusOption(
+              model.section.statusLabel(status), count: counts[status, default: 0],
+              systemImage: model.section.statusSystemImage(status), hue: statusHue(status)
+            )
+            .tag(Optional(status))
+          }
         }
       }
     } label: {
@@ -400,6 +425,16 @@ struct LibraryView: View {
     .accessibilityLabel("Status")
     .accessibilityValue("\(title), \(count)")
     .accessibilityIdentifier("library.status")
+  }
+
+  private func bookStatusOption(_ title: String, count: Int, selected: Bool,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Label("\(title) \(count.formatted())", systemImage: selected ? "checkmark.circle.fill" : "circle")
+    }
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .menuActionDismissBehavior(.disabled)
   }
 
   /// Menus draw template symbols in the label color, so the hue is baked in.
@@ -485,23 +520,40 @@ struct LibraryView: View {
       if model.items.isEmpty {
         emptyState
           .frame(minHeight: 280)
-      } else if model.isShelved {
-        LazyVGrid(columns: galleryColumns, alignment: .leading, spacing: viewMode == .list ? 8 : 14) {
-          ForEach(model.shelves) { shelf in
-            Section {
-              ForEach(shelf.items) { item in
-                galleryItem(item)
-              }
-            } header: {
-              shelfHeader(shelf)
-            }
-          }
-        }
+      } else if viewMode == .table {
+        libraryTable
       } else {
         LazyVGrid(columns: galleryColumns, alignment: .leading, spacing: viewMode == .list ? 8 : 14) {
-          ForEach(model.items) { item in
-            galleryItem(item)
-          }
+          listingRows(content: galleryItem)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func listingRows<Row: View>(@ViewBuilder content: @escaping (LibraryItem) -> Row) -> some View {
+    if model.isShelved {
+      ForEach(model.shelves) { shelf in
+        Section {
+          ForEach(shelf.items, content: content)
+        } header: {
+          shelfHeader(shelf)
+        }
+      }
+    } else {
+      ForEach(model.items.prefix(model.datedItemCount), content: content)
+      if let label = model.sort.field.missingDateLabel, model.datedItemCount < model.items.count {
+        Section {
+          ForEach(model.items.dropFirst(model.datedItemCount), content: content)
+        } header: {
+          let count = model.undatedCount
+          Text("Kits with no \(label) (\(count.formatted()) \(count == 1 ? "kit" : "kits"))")
+            .font(.karla(.headline))
+            .foregroundStyle(theme.foreground)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 12)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("library.undated")
         }
       }
     }
@@ -525,6 +577,22 @@ struct LibraryView: View {
         Text("Try another status.")
       } actions: {
         Button("Show All") { model.statusFilter = nil }
+          .buttonStyle(QuietActionStyle())
+      }
+    } else if !model.selectedStatuses.isEmpty {
+      ContentUnavailableView {
+        Label("No matches", systemImage: "line.3.horizontal.decrease.circle")
+      } description: {
+        Text("Try different statuses.")
+      } actions: {
+        Button("Show All") { model.selectedStatuses = [] }
+          .buttonStyle(QuietActionStyle())
+      }
+    } else if !model.statusCounts.isEmpty {
+      ContentUnavailableView {
+        Label("No items in this view", systemImage: "line.3.horizontal.decrease.circle")
+      } actions: {
+        Button("Change Filters") { showsFilters = true }
           .buttonStyle(QuietActionStyle())
       }
     } else {
@@ -571,6 +639,153 @@ struct LibraryView: View {
     }
   }
 
+  private var tableColumns: [LibraryTableColumn] {
+    model.section == .diamonds
+      ? [.kit, .status, .company, .size, .latest]
+      : [.book, .status, .format, .publisher, .pages, .activity]
+  }
+
+  private var usesWideTable: Bool {
+    horizontalSizeClass == .regular && contentWidth >= 600 && dynamicTypeSize <= .large
+  }
+
+  private var libraryTable: some View {
+    LazyVStack(alignment: .leading, spacing: 0) {
+      if usesWideTable {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+          ForEach(tableColumns) { column in
+            tableHeading(column)
+              .frame(width: tableWidth(column), alignment: .leading)
+          }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+      } else {
+        Menu {
+          ForEach(tableColumns) { column in
+            if let field = column.sortField(for: model.section) {
+              Button { toggleTableSort(field) } label: {
+                tableSortLabel(column, field: field)
+              }
+              .accessibilityValue(tableSortValue(field))
+            }
+          }
+        } label: {
+          Label("Sort table", systemImage: "arrow.up.arrow.down")
+            .font(.karla(.subheadline).weight(.semibold))
+        }
+        .accessibilityIdentifier("library.table.sort")
+        .padding(.vertical, 8)
+      }
+      Divider()
+      listingRows(content: tableRow)
+    }
+    .accessibilityIdentifier("library.table")
+  }
+
+  @ViewBuilder
+  private func tableHeading(_ column: LibraryTableColumn) -> some View {
+    if let field = column.sortField(for: model.section) {
+      Button { toggleTableSort(field) } label: {
+        tableSortLabel(column, field: field)
+          .frame(minHeight: 44, alignment: .leading)
+          .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Sort by \(column.rawValue)")
+      .accessibilityAddTraits(.isHeader)
+      .accessibilityValue(tableSortValue(field))
+      .accessibilityIdentifier("library.table.sort.\(column.rawValue)")
+    } else {
+      Text(column.rawValue)
+        .accessibilityAddTraits(.isHeader)
+    }
+  }
+
+  private func tableSortLabel(_ column: LibraryTableColumn, field: LibrarySort.Field) -> some View {
+    let active = model.sort.field == field
+    return Label(column.rawValue, systemImage: active
+      ? (model.sort.ascending ? "arrow.up" : "arrow.down") : "arrow.up.arrow.down")
+      .font(.karla(.subheadline).weight(.semibold))
+      .foregroundStyle(active ? theme.primary : theme.foreground)
+  }
+
+  private func tableSortValue(_ field: LibrarySort.Field) -> String {
+    guard model.sort.field == field else { return "" }
+    return model.sort.ascending ? "Ascending" : "Descending"
+  }
+
+  private func toggleTableSort(_ field: LibrarySort.Field) {
+    let ascending = model.sort.field != field || !model.sort.ascending
+    if let sort = model.section.sortOptions.first(where: { $0.field == field && $0.ascending == ascending }) {
+      model.sort = sort
+    }
+  }
+
+  private func tableWidth(_ column: LibraryTableColumn) -> CGFloat {
+    let gap: CGFloat = 12
+    let units = CGFloat(tableColumns.count + 1)
+    let unit = (contentWidth - gap * CGFloat(tableColumns.count - 1)) / units
+    return unit * (column.isTitle ? 2 : 1)
+  }
+
+  private func tableRow(_ item: LibraryItem) -> some View {
+    let metadata = LibraryItemMetadata(item: item)
+    return VStack(spacing: 0) {
+      itemLink(item) {
+        Group {
+          if usesWideTable {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+              ForEach(tableColumns) { column in
+                if column.isTitle {
+                  tableTitle(item)
+                    .frame(width: tableWidth(column), alignment: .leading)
+                } else {
+                  Text(column.value(for: item, metadata: metadata))
+                    .font(.karla(.subheadline))
+                    .frame(width: tableWidth(column), alignment: .leading)
+                }
+              }
+            }
+          } else {
+            VStack(alignment: .leading, spacing: 6) {
+              tableTitle(item)
+              ForEach(tableColumns.filter { !$0.isTitle }) { column in
+                let value = column.value(for: item, metadata: metadata)
+                if !value.isEmpty {
+                  Text("\(column.rawValue): \(value)")
+                    .font(.karla(.subheadline))
+                }
+              }
+            }
+          }
+        }
+        .foregroundStyle(theme.foreground)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.vertical, 8)
+        .contentShape(.rect)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(([item.title] + tableColumns.filter { !$0.isTitle }.compactMap { column in
+          let value = column.value(for: item, metadata: metadata)
+          return value.isEmpty ? nil : "\(column.rawValue): \(value)"
+        }).joined(separator: ", "))
+      }
+      Divider()
+    }
+  }
+
+  private func tableTitle(_ item: LibraryItem) -> some View {
+    HStack(spacing: 8) {
+      let url = protectedFiles?.artworkURL(for: item, thumb: ArtworkThumb.gallery)
+      CoverArtwork(item: item, url: url, maxPixelDimension: 96)
+        .frame(width: 32)
+        .accessibilityHidden(true)
+      Text(item.title)
+        .font(.karla(.subheadline).weight(.semibold))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
   private var galleryColumns: [GridItem] {
     viewMode.columns(
       regularWidth: horizontalSizeClass == .regular,
@@ -580,14 +795,18 @@ struct LibraryView: View {
 
   private func galleryItem(_ item: LibraryItem) -> some View {
     let hidesAnswer = model.library.hidesMysteryThumbnail(for: item)
-    return NavigationLink(value: item) {
+    return itemLink(item) {
       LibraryGalleryCard(
         item: item,
         imageURL: hidesAnswer ? nil : protectedFiles?.artworkURL(for: item, thumb: ArtworkThumb.gallery),
         mode: viewMode,
-        showsStatus: !model.isShelved && model.statusFilter == nil,
+        showsStatus: !model.isShelved && model.selectedStatuses.count != 1,
         hidesMysteryAnswer: hidesAnswer)
     }
+  }
+
+  private func itemLink<Content: View>(_ item: LibraryItem, @ViewBuilder content: () -> Content) -> some View {
+    NavigationLink(value: item, label: content)
     .buttonStyle(.plain)
     .contextMenu {
       Button("Open details", systemImage: "arrow.right.circle") { path.append(item) }
@@ -676,6 +895,62 @@ struct LibraryView: View {
   }
 }
 
+private enum LibraryTableColumn: String, Identifiable {
+  case kit = "Kit"
+  case book = "Book"
+  case status = "Status"
+  case company = "Company"
+  case size = "Size and shape"
+  case latest = "Latest"
+  case format = "Format"
+  case publisher = "Publisher"
+  case pages = "Pages"
+  case activity = "Latest activity"
+
+  var id: Self { self }
+  var isTitle: Bool { self == .kit || self == .book }
+
+  func sortField(for section: LibrarySection) -> LibrarySort.Field? {
+    switch self {
+    case .kit, .book: .title
+    case .status: section == .diamonds ? .status : nil
+    case .company: .company
+    case .size: .width
+    case .publisher: .publisher
+    case .pages: .completion
+    case .activity: .activity
+    case .latest, .format: nil
+    }
+  }
+
+  func value(for item: LibraryItem, metadata: LibraryItemMetadata) -> String {
+    switch (self, item) {
+    case (.status, _):
+      item.statusLabel
+    case (.company, .diamond(let project)):
+      project.expand?.company.flatMap { $0.id == project.company ? $0.name : nil } ?? ""
+    case (.size, .diamond(let project)):
+      metadata.specifications.isEmpty
+        ? (project.width.flatMap { $0 > 0 ? $0.formatted() : nil } ?? "")
+        : metadata.specifications
+    case (.latest, .diamond):
+      metadata.lifecycle
+    case (.format, .book(let book)):
+      book.bookFormat.map {
+        $0 == "pdf" ? "PDF" : $0.replacingOccurrences(of: "_", with: " ").capitalized
+      } ?? ""
+    case (.publisher, .book(let book)):
+      book.expand?.publisher.flatMap { $0.id == book.publisher ? $0.name : nil } ?? ""
+    case (.pages, .book):
+      metadata.specifications
+    case (.activity, .book(let book)):
+      book.lastActivityAt.flatMap { DetailDateOnly.formatted($0) } ?? ""
+    default:
+      ""
+    }
+  }
+}
+
 extension LibraryViewMode {
   /// Wide enough for two list rows, too narrow for three.
   static let regularMaxWidth: CGFloat = 1060
@@ -686,6 +961,9 @@ extension LibraryViewMode {
     regularWidth: Bool, dynamicTypeSize: DynamicTypeSize,
     availableWidth: CGFloat = regularMaxWidth
   ) -> [GridItem] {
+    if self == .table {
+      return [GridItem(.flexible(), spacing: 14, alignment: .top)]
+    }
     guard regularWidth else {
       let count = dynamicTypeSize.isAccessibilitySize || self == .list ? 1 : (self == .compact ? 3 : 2)
       return Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: count)
@@ -709,7 +987,7 @@ extension LibraryViewMode {
     let (minimum, maximum): (CGFloat, CGFloat) = switch self {
     case .covers: (160, 220)
     case .compact: (100, 140)
-    case .list: (360, 530)
+    case .list, .table: (360, 530)
     }
     return [GridItem(.adaptive(minimum: minimum, maximum: maximum), spacing: 14, alignment: .top)]
   }

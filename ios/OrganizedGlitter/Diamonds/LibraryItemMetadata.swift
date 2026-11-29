@@ -79,7 +79,7 @@ struct LibraryItemMetadata: Equatable {
 }
 
 enum LibraryViewMode: String, CaseIterable, Identifiable {
-  case covers, compact, list
+  case covers, compact, list, table
 
   var id: String { rawValue }
   var title: String { rawValue.capitalized }
@@ -88,6 +88,7 @@ enum LibraryViewMode: String, CaseIterable, Identifiable {
     case .covers: "square.grid.2x2"
     case .compact: "square.grid.3x3"
     case .list: "list.bullet"
+    case .table: "tablecells"
     }
   }
 }

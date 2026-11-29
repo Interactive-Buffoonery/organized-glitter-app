@@ -7,11 +7,12 @@ struct LibraryFilterSheet: View {
   @Binding var filters: LibraryFilters
   let section: LibrarySection
   let options: LibraryFilterOptions
+  let hasSelectedStatuses: Bool
 
   var body: some View {
     NavigationStack {
       Form {
-        if !filters.isEmpty {
+        if !activeFacets.isEmpty {
           Section { activeSummary }
         }
         if section == .diamonds {
@@ -42,6 +43,20 @@ struct LibraryFilterSheet: View {
             selection: $filters.publisherIDs, unavailable: "Unavailable publisher")
           multipleSelection("Illustrator", options: options.illustrators,
             selection: $filters.illustratorIDs, unavailable: "Unavailable illustrator")
+        }
+        Section("Include in results") {
+          if section == .diamonds {
+            Toggle("Mini kits", isOn: $filters.includeMiniKits)
+              .accessibilityIdentifier("library.filter.miniKits")
+          }
+          if section == .books || !hasSelectedStatuses {
+            Toggle("Archived", isOn: $filters.includeArchived)
+              .disabled(hasSelectedStatuses)
+              .accessibilityIdentifier("library.filter.archived")
+            Toggle("Destashed", isOn: $filters.includeDestashed)
+              .disabled(hasSelectedStatuses)
+              .accessibilityIdentifier("library.filter.destashed")
+          }
         }
         if !options.tags.isEmpty || !filters.tagIDs.isEmpty {
           Section {
@@ -83,7 +98,7 @@ struct LibraryFilterSheet: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
       : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
     return layout {
-      Text("Filtered: \(filters.activeFacets.joined(separator: ", "))")
+      Text("Filtered: \(activeFacets.joined(separator: ", "))")
         .lineLimit(2)
         .truncationMode(.tail)
         .foregroundStyle(theme.pageSecondaryForeground)
@@ -97,6 +112,10 @@ struct LibraryFilterSheet: View {
       .fixedSize()
       .accessibilityIdentifier("library.filters.sheetClear")
     }
+  }
+
+  private var activeFacets: [String] {
+    filters.activeFacets(showingVisibility: !hasSelectedStatuses)
   }
 
   private var title: String {

@@ -9,10 +9,15 @@ struct LibraryFilters: Equatable {
   var publisherIDs: Set<String> = []
   var illustratorIDs: Set<String> = []
   var tagIDs: Set<String> = []
+  var includeArchived = false
+  var includeDestashed = false
+  var includeMiniKits = true
 
   var isEmpty: Bool { self == Self() }
 
-  var activeFacets: [String] {
+  var activeFacets: [String] { activeFacets(showingVisibility: true) }
+
+  func activeFacets(showingVisibility: Bool) -> [String] {
     var names: [String] = []
     if companyID != nil { names.append("Company") }
     if artistID != nil { names.append("Artist") }
@@ -22,12 +27,16 @@ struct LibraryFilters: Equatable {
     if !publisherIDs.isEmpty { names.append("Publisher") }
     if !illustratorIDs.isEmpty { names.append("Illustrator") }
     if !tagIDs.isEmpty { names.append("Tags") }
+    if showingVisibility, includeArchived { names.append("Include archived") }
+    if showingVisibility, includeDestashed { names.append("Include destashed") }
+    if !includeMiniKits { names.append("Hide mini kits") }
     return names
   }
 
   var identity: String {
     let values = [companyID ?? "", artistID ?? "", drillShape ?? "",
-      completionYear.map(String.init) ?? "", mysteryOnly ? "1" : "0"]
+      completionYear.map(String.init) ?? "", mysteryOnly ? "1" : "0",
+      includeArchived ? "1" : "0", includeDestashed ? "1" : "0", includeMiniKits ? "1" : "0"]
       + publisherIDs.sorted() + ["|"] + illustratorIDs.sorted() + ["|"] + tagIDs.sorted()
     return values.map { "\($0.utf8.count):\($0)" }.joined()
   }
@@ -35,7 +44,8 @@ struct LibraryFilters: Equatable {
   func matches(_ item: LibraryItem) -> Bool {
     switch item {
     case .diamond(let project):
-      return (companyID == nil || project.company == companyID)
+      return (includeMiniKits || project.kitCategory != "mini")
+        && (companyID == nil || project.company == companyID)
         && (artistID == nil || project.artist == artistID)
         && (drillShape == nil || project.drillShape == drillShape)
         && (completionYear == nil || Self.year(in: project.dateCompleted) == completionYear)
@@ -47,6 +57,14 @@ struct LibraryFilters: Equatable {
         && (tagIDs.isEmpty || !tagIDs.isDisjoint(with: book.tags.map(\.id)))
     case .page:
       return isEmpty
+    }
+  }
+
+  func includesStatus(_ status: String) -> Bool {
+    switch status {
+    case "archived": includeArchived
+    case "destashed": includeDestashed
+    default: true
     }
   }
 
