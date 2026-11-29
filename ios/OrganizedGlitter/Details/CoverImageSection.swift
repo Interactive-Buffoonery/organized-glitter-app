@@ -304,3 +304,35 @@ struct CoverCropView: View {
     }
   }
 }
+
+struct DraftPhotoCropMenu: View {
+  let original: ProcessedDetailPhoto
+  let isPage: Bool
+  let choose: (ProcessedDetailPhoto) -> Void
+  @State private var crop: Shape?
+
+  private enum Shape: String, Identifiable {
+    case wide, tall, square
+    var id: Self { self }
+    var aspectRatio: CGFloat {
+      switch self {
+      case .wide: 4 / 3
+      case .tall: 3 / 4
+      case .square: 1
+      }
+    }
+  }
+
+  var body: some View {
+    Menu("Crop photo", systemImage: "crop") {
+      Button(isPage ? "Whole page" : "Whole image") { choose(original) }
+      if !isPage { Button("Wide") { crop = .wide } }
+      Button("Tall") { crop = .tall }
+      Button("Square") { crop = .square }
+    }
+    .fullScreenCover(item: $crop) { shape in
+      CoverCropView(photo: original, aspectRatio: shape.aspectRatio, title: "Crop Photo",
+        previewLabel: "Photo crop preview", onChoose: choose)
+    }
+  }
+}

@@ -421,6 +421,7 @@ struct ProgressNoteEditor: View {
   @State private var isTakingPhoto = false
   @State private var cameraImage: UIImage?
   @State private var selectedItem: PhotosPickerItem?
+  @State private var originalPhoto: ProcessedDetailPhoto?
   @State private var processedPhoto: ProcessedDetailPhoto?
   @State private var previewImage: UIImage?
   @State private var isPreparingPhoto = false
@@ -459,6 +460,13 @@ struct ProgressNoteEditor: View {
               photoPreview
             }
 
+            if let originalPhoto {
+              DraftPhotoCropMenu(original: originalPhoto, isPage: false) { photo in
+                processedPhoto = photo
+                previewImage = UIImage(data: photo.data)
+              }
+              .disabled(isPreparingPhoto || model.isMutating)
+            }
             PhotosPicker(selection: $selectedItem, matching: .images) {
               Label(
                 photoPickerTitle,
@@ -595,6 +603,7 @@ struct ProgressNoteEditor: View {
     isPreparingPhoto = true
     photoErrorMessage = nil
     model.mutationErrorMessage = nil
+    originalPhoto = nil
     processedPhoto = nil
     previewImage = nil
     AccessibilityNotification.Announcement("Preparing photo").post()
@@ -602,6 +611,7 @@ struct ProgressNoteEditor: View {
     do {
       let photo = try await work()
       try Task.checkCancellation()
+      originalPhoto = photo
       processedPhoto = photo
       previewImage = await Task.detached(priority: .userInitiated) {
         UIImage(data: photo.data)

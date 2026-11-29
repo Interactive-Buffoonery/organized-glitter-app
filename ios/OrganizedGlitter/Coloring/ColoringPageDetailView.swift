@@ -34,6 +34,7 @@ struct ColoringPageDetailView: View {
   @State private var isTakingPhoto = false
   @State private var cameraImage: UIImage?
   @State private var selectedItem: PhotosPickerItem?
+  @State private var originalPhoto: ProcessedDetailPhoto?
   @State private var pendingPhoto: ProcessedDetailPhoto?
   @State private var pendingPreview: UIImage?
   @State private var isPreparingPhoto = false
@@ -209,6 +210,13 @@ struct ColoringPageDetailView: View {
                   .clipShape(.rect(cornerRadius: Theme.Radius.medium))
                   .accessibilityLabel("Selected page photo")
                   .accessibilityIdentifier("detail.page.photoPreview")
+              }
+              if let originalPhoto, model.unresolvedWriteState == nil {
+                DraftPhotoCropMenu(original: originalPhoto, isPage: true) { photo in
+                  self.pendingPhoto = photo
+                  pendingPreview = UIImage(data: photo.data)
+                }
+                .disabled(isPreparingPhoto || model.isMutating)
               }
               switch model.unresolvedWriteState {
               case .needsRefresh:
@@ -542,6 +550,7 @@ struct ColoringPageDetailView: View {
     isPreparingPhoto = true
     photoErrorMessage = nil
     model.clearPhotoError()
+    originalPhoto = nil
     pendingPhoto = nil
     pendingPreview = nil
     AccessibilityNotification.Announcement("Preparing photo").post()
@@ -549,6 +558,7 @@ struct ColoringPageDetailView: View {
     do {
       let photo = try await work()
       try Task.checkCancellation()
+      originalPhoto = photo
       pendingPhoto = photo
       pendingPreview = await Task.detached(priority: .userInitiated) {
         UIImage(data: photo.data)
@@ -583,6 +593,7 @@ struct ColoringPageDetailView: View {
   }
 
   private func clearPendingPhoto(clearRecovery: Bool = false) {
+    originalPhoto = nil
     pendingPhoto = nil
     pendingPreview = nil
     selectedItem = nil
