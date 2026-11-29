@@ -147,7 +147,17 @@ struct ArchiveExport {
       filter: PocketBaseFilter.equals(.projectUser, user))
     let pageNotes = try await read("coloring_page_progress_notes", filter: owner)
     let references = try await read("coloring_page_color_references", filter: owner)
-    let keys = try await read("coloring_page_color_keys", filter: owner, limit: 100_000)
+    let keys: [ArchiveObject]
+    do {
+      keys = try await read("coloring_page_color_keys", filter: owner, limit: 100_000)
+    } catch APIError.notFound {
+      // The pinned backend predates color keys and advertises archive versions 1–3.
+      let capabilities = try await transport.get(ArchiveTransport.EndPoint.capabilities)
+      let versions = capabilities.list("restoreSchemaVersions")
+      guard Set(versions.compactMap(\.int)) == Set([1, 2, 3]),
+        versions.allSatisfy({ $0.int != nil }) else { throw APIError.notFound }
+      keys = []
+    }
     let projectTags = try await read("project_tags", filter: PocketBaseFilter.equals(.projectUser, user), expand: "tag")
     let bookTags = try await read("coloring_book_tags", filter: PocketBaseFilter.equals(.bookUser, user), expand: "tag")
     guard (projects + books + mediums + pageNotes + references + keys).allSatisfy({ $0.text("user") == user })

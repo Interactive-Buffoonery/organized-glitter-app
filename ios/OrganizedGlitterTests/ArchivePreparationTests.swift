@@ -25,3 +25,60 @@ struct ArchivePreparationTests {
     #expect(try reviewedFile.zip.data("manifest.json") == manifest)
   }
 }
+
+@MainActor
+struct ArchiveExportCompatibilityTests {
+  @Test(arguments: [false, true])
+  func missingColorKeysRequireTheLegacyBackendContract(supportsColorKeys: Bool) async throws {
+    let host = supportsColorKeys ? "current.example.test" : "legacy.example.test"
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [ArchiveCompatibilityProtocol.self]
+    let keychain = KeychainSessionStore(service: "ArchiveCompatibility.\(UUID().uuidString)")
+    defer { try? keychain.clear() }
+    let client = PocketBaseClient(baseURL: URL(string: "https://\(host)")!, sessionStore: keychain,
+      urlSession: URLSession(configuration: configuration))
+    _ = try await client.signIn(identity: "fixture", password: "fixture")
+    let library = LibrarySession(client: client, userID: "owner", store: try LocalLibraryStore.inMemory())
+    let exporter = ArchiveExport(transport: ArchiveTransport(library: library))
+    if supportsColorKeys {
+      await #expect(throws: APIError.notFound) { try await exporter.create { _, _ in } }
+    } else {
+      let result = try await exporter.create { _, _ in }
+      defer { withExtendedLifetime(result) {} }
+      #expect(result.warningCount == 0)
+      #expect(try PreparedArchives(urls: [result.url]).legacy?.version == 2)
+    }
+    try await library.close(removingData: false)
+  }
+}
+
+private final class ArchiveCompatibilityProtocol: URLProtocol, @unchecked Sendable {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func stopLoading() {}
+
+  override func startLoading() {
+    let url = request.url!
+    let status: Int
+    let body: String
+    switch url.path {
+    case "/api/collections/users/auth-with-password":
+      status = 200
+      body = #"{"token":"fixture-token","record":{"id":"owner","verified":true}}"#
+    case "/api/collections/coloring_page_color_keys/records":
+      status = 404
+      body = "{}"
+    case "/api/archive/capabilities":
+      status = 200
+      body = url.host == "legacy.example.test"
+        ? #"{"restoreSchemaVersions":[1,2,3]}"# : #"{"restoreSchemaVersions":[1,2,3,4]}"#
+    default:
+      status = 200
+      body = #"{"totalItems":0,"totalPages":0,"items":[]}"#
+    }
+    let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data(body.utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+}
