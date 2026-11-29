@@ -92,8 +92,8 @@ struct LibraryCSVTests {
 
   @Test
   func diamondExportMatchesWebHeadersAndRoundTripsText() throws {
-    var project = featureProject("p", title: "=SUM(A1,A2)", dateCompleted: "2026-10-30 00:00:00.000Z")
-    project.generalNotes = "**Blue**, then _green_."
+    var project = featureProject("p", title: "=SUM(A1,A2)",
+      dateCompleted: "2026-10-30 00:00:00.000Z", generalNotes: "**Blue**, then _green_.")
     project.colorCount = 20
     project.expand = .init(
       company: .init(id: "c", name: "North, South"), artist: .init(id: "a", name: "'Studio"),

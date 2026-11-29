@@ -28,11 +28,11 @@ func localFeatureLibrary(userID: String = "feature-user") throws -> LibrarySessi
 
 func featureProject(
   _ id: String, title: String, status: String = "wishlist", updated: String = "2026-09-01",
-  user: String = "feature-user", dateCompleted: String? = nil
+  user: String = "feature-user", dateCompleted: String? = nil, generalNotes: String? = nil
 ) -> DiamondProjectRecord {
   DiamondProjectRecord(
     id: id, title: title, user: user, company: nil, artist: nil, status: status,
-    kitCategory: "full", drillShape: "round", generalNotes: nil, width: nil, height: nil,
+    kitCategory: "full", drillShape: "round", generalNotes: generalNotes, width: nil, height: nil,
     image: nil, dateStarted: nil, dateCompleted: dateCompleted, created: "2026-09-01",
     updated: updated, expand: nil)
 }
