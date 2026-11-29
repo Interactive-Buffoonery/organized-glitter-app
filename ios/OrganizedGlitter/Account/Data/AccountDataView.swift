@@ -28,12 +28,19 @@ struct AccountDataView: View {
       }
 
       Section {
+        if let template = Bundle.main.url(forResource: "diamond_painting_template", withExtension: "csv") {
+          ShareLink(item: template) {
+            Label("Save CSV template", systemImage: "doc")
+          }
+          .accessibilityIdentifier("account.data.csvTemplate")
+        }
         Button {
           choose(.organizedGlitter)
         } label: {
           Label("Organized Glitter CSV", systemImage: "square.and.arrow.down")
         }
         .accessibilityIdentifier("account.data.importOrganizedCSV")
+        .disabled(actionsDisabled)
 
         Button {
           choose(.diamondArtClub)
@@ -41,12 +48,12 @@ struct AccountDataView: View {
           Label("Diamond Art Club CSV", systemImage: "square.and.arrow.down")
         }
         .accessibilityIdentifier("account.data.importDacCSV")
+        .disabled(actionsDisabled)
       } header: {
         Text("Import diamond projects")
       } footer: {
         Text("Choose a project spreadsheet or a Diamond Art Club order export.")
       }
-      .disabled(actionsDisabled)
       .listRowBackground(theme.card)
 
       if let preview { reviewSection(preview) }
