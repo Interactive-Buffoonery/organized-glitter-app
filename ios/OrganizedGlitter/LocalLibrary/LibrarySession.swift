@@ -342,6 +342,23 @@ final class LibrarySession {
     try checkActive()
   }
 
+  func updateAvatar(_ photo: ProcessedDetailPhoto?) async throws -> UserRecord {
+    guard connectionAvailable != false else { throw APIError.offline }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite(refreshLibrary: false) }
+    let user = try await client.updateAvatar(photo, userID: userID)
+    try checkActive()
+    return user
+  }
+
+  func submitFeedback(_ feedback: AccountFeedback) async throws {
+    guard connectionAvailable != false else { throw APIError.offline }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite(refreshLibrary: false) }
+    try await client.submitFeedback(feedback, userID: userID)
+    try checkActive()
+  }
+
   func changePassword(
     oldPassword: String,
     password: String,

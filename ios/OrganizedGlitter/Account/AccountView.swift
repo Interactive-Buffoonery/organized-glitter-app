@@ -26,6 +26,12 @@ struct AccountView: View {
 
         AccountSection(title: "Profile") {
           NavigationLink {
+            AccountAvatarView(appModel: appModel, library: library, preferences: preferences)
+          } label: {
+            AccountNavigationRow { Text("Profile photo") }
+          }
+
+          NavigationLink {
             ProfileNameView(preferences: preferences)
           } label: {
             AccountNavigationRow {
@@ -232,8 +238,11 @@ struct AccountView: View {
         AccountSection(title: "Help and legal") {
           Link("Support", destination: AccountLinks.support)
             .accessibilityLabel("Email Organized Glitter support")
-          Link("Send feedback", destination: AccountLinks.feedback)
-            .accessibilityLabel("Email Organized Glitter feedback")
+          NavigationLink {
+            AccountFeedbackView(appModel: appModel, library: library)
+          } label: {
+            AccountNavigationRow { Text("Send feedback") }
+          }
           Link("Privacy", destination: AccountLinks.privacy)
             .accessibilityLabel("Open privacy policy")
           Link("Terms", destination: AccountLinks.terms)

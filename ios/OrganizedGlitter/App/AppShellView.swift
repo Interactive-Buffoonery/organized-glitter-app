@@ -257,7 +257,12 @@ struct AppShellView: View {
     .task { try? await library.refresh() }
     .task { await library.monitorConnectivity() }
     .task { await connectivity.monitor() }
-    .sheet(isPresented: isShowingAccount(in: .compact)) {
+    .onChange(of: model.hasPendingAccountEmailLink) { _, pending in
+      if pending && sizeClass == .compact { isShowingAccount = false }
+    }
+    .sheet(isPresented: isShowingAccount(in: .compact), onDismiss: {
+      model.setAccountSheetPresented(false)
+    }) {
       NavigationStack {
         accountView
           .toolbar {
@@ -267,6 +272,9 @@ struct AppShellView: View {
           }
       }
       .environment(\.connectionAvailable, connectivity.connectionAvailable)
+      .environment(\.pocketBaseClient, client)
+      .environment(\.protectedFiles, protectedFiles)
+      .onAppear { model.setAccountSheetPresented(true) }
     }
   }
 

@@ -73,6 +73,7 @@ final class AppModel {
     didSet {
       updateAnalyticsSession()
       routePendingPasswordReset()
+      routePendingAccountEmail()
     }
   }
   var signInError: String?
@@ -85,6 +86,11 @@ final class AppModel {
   var showsSignedInPasswordResetNotice = false
   var passwordChangeNotice: String?
   private var pendingPasswordResetLink: PasswordResetLink?
+  private var pendingAccountEmailLink: AccountEmailLink?
+  private var isAccountSheetPresented = false
+  var hasPendingAccountEmailLink: Bool { pendingAccountEmailLink != nil }
+  var accountEmailDestination: AccountEmailDestination?
+  private var isConfirmingAccountEmail = false
 
   init(
     client: PocketBaseClient, sessionStore: KeychainSessionStore, themeStore: ThemeStore,
@@ -565,28 +571,34 @@ final class AppModel {
   }
 
   func requestEmailChange(email: String, library: LibrarySession) async throws {
-    guard !isSigningOut, !isChangingPassword, self.library === library,
-      case .signedIn(let user) = phase, user.id == library.userID else {
-      throw APIError.cancelled
+    try await performAccountWrite(library: library) {
+      try await library.requestEmailChange(email: email)
     }
+  }
+
+  func performAccountWrite<Result>(
+    library: LibrarySession, operation: () async throws -> Result
+  ) async throws -> Result {
+    guard !isSigningOut, !isChangingPassword, !isConfirmingAccountEmail, !cleanupBlocked,
+      self.library === library, case .signedIn(let user) = phase, user.id == library.userID
+    else { throw APIError.cancelled }
     let generation = sessionGeneration
     do {
-      try await library.requestEmailChange(email: email)
+      let result = try await operation()
+      guard generation == sessionGeneration, self.library === library,
+        !cleanupBlocked, !Task.isCancelled else { throw APIError.cancelled }
+      return result
     } catch APIError.unauthenticated {
-      if generation == sessionGeneration, self.library === library {
-        await expireSession()
-      }
+      if generation == sessionGeneration, self.library === library { await expireSession() }
       throw APIError.unauthenticated
     }
-    guard generation == sessionGeneration, self.library === library,
-      !Task.isCancelled else { throw APIError.cancelled }
   }
 
   func changePassword(
     oldPassword: String, password: String, confirmation: String,
     library: LibrarySession, onAccepted: () -> Void
   ) async throws -> PasswordChangeOutcome {
-    guard !isSigningOut, !isChangingPassword, self.library === library,
+    guard !isSigningOut, !isChangingPassword, !isConfirmingAccountEmail, self.library === library,
       let client, case .signedIn(let user) = phase,
       user.id == library.userID else { throw APIError.cancelled }
     let generation = sessionGeneration
@@ -695,9 +707,15 @@ final class AppModel {
   }
 
   func open(_ url: URL) {
-    guard let link = PasswordResetLink.parse(url) else {
+    if let link = AccountEmailLink.parse(url) {
+      guard accountEmailDestination == nil, passwordResetDestination == nil,
+        pendingPasswordResetLink == nil, !cleanupBlocked else { return }
+      pendingAccountEmailLink = link
+      routePendingAccountEmail()
       return
     }
+    guard accountEmailDestination == nil, pendingAccountEmailLink == nil,
+      let link = PasswordResetLink.parse(url) else { return }
     pendingPasswordResetLink = link
     routePendingPasswordReset()
   }
@@ -714,6 +732,50 @@ final class AppModel {
     guard let link = pendingPasswordResetLink else { return }
     pendingPasswordResetLink = nil
     passwordResetDestination = PasswordResetDestination(link: link)
+  }
+
+  func setAccountSheetPresented(_ presented: Bool) {
+    isAccountSheetPresented = presented
+    if !presented { routePendingAccountEmail() }
+  }
+
+  private func routePendingAccountEmail() {
+    if library == nil { isAccountSheetPresented = false }
+    if cleanupBlocked || phase == .accountDeletion {
+      pendingAccountEmailLink = nil
+      accountEmailDestination = nil
+      return
+    }
+    guard phase != .restoring, !isAccountSheetPresented, let link = pendingAccountEmailLink else { return }
+    pendingAccountEmailLink = nil
+    accountEmailDestination = AccountEmailDestination(link: link)
+  }
+
+  /// Confirmation is token-authorized. Reconcile only the existing session, if any.
+  func confirmAccountEmail(_ destination: AccountEmailDestination, password: String?) async throws -> Bool {
+    guard let client, accountEmailDestination?.id == destination.id,
+      !isConfirmingAccountEmail, !isSigningOut, !isChangingPassword,
+      !isSubmitting, !cleanupBlocked else { throw APIError.cancelled }
+    let generation = sessionGeneration
+    let existingLibrary = library
+    isConfirmingAccountEmail = true
+    defer { isConfirmingAccountEmail = false }
+    try await client.confirmAccountEmail(destination.link, password: password)
+    guard generation == sessionGeneration, !cleanupBlocked, !isSigningOut,
+      let existingLibrary, library === existingLibrary else { return false }
+    do {
+      let refreshed = try await client.refreshAuthentication()
+      if generation == sessionGeneration, library === existingLibrary {
+        replaceSignedInUser(refreshed.user)
+      }
+    } catch {
+      if generation == sessionGeneration, library === existingLibrary,
+        error as? APIError == .unauthenticated || error as? APIError == .forbidden {
+        await expireSession()
+        return true
+      }
+    }
+    return false
   }
 
   func passwordResetConfirmed() async {

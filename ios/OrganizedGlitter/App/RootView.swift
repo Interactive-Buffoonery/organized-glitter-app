@@ -74,6 +74,9 @@ struct RootView: View {
         clearSession: model.passwordResetConfirmed
       )
     }
+    .sheet(item: $model.accountEmailDestination) { destination in
+      AccountEmailConfirmationView(model: model, destination: destination)
+    }
   }
 }
 

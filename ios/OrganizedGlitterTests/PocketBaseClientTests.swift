@@ -98,14 +98,110 @@ struct PocketBaseClientTests {
     #expect(PocketBaseClientURLProtocol.requests.isEmpty)
   }
 
-  private func accountClient(responses: [(Int, String)]) async -> PocketBaseClient {
+  @Test
+  func emailConfirmationUsesExactTokenEndpointAndOmitsSessionCredential() async throws {
+    let client = await accountClient(
+      responses: [(204, ""), (204, "")], baseURL: URL(string: "https://data.organizedglitter.app")!)
+    try await client.confirmAccountEmail(.init(kind: .verification, token: "one.two.three"))
+    try await client.confirmAccountEmail(
+      .init(kind: .change, token: "four.five.six"), password: "fixture-password")
+
+    #expect(PocketBaseClientURLProtocol.requests.map { $0.url?.path } == [
+      "/api/collections/users/confirm-verification",
+      "/api/collections/users/confirm-email-change",
+    ])
+    #expect(PocketBaseClientURLProtocol.requests.allSatisfy {
+      $0.httpMethod == "POST" && $0.value(forHTTPHeaderField: "Authorization") == nil
+    })
+    let bodies = try PocketBaseClientURLProtocol.requestBodies.map {
+      try JSONDecoder().decode([String: String].self, from: $0)
+    }
+    #expect(bodies == [["token": "one.two.three"], ["token": "four.five.six", "password": "fixture-password"]])
+  }
+
+  @Test
+  func confirmationNeverSendsLinkToAnAlternateConfiguredBackend() async {
+    let client = await accountClient(responses: [])
+    await #expect(throws: APIError.forbidden) {
+      try await client.confirmAccountEmail(.init(kind: .verification, token: "one.two.three"))
+    }
+    #expect(PocketBaseClientURLProtocol.requests.isEmpty)
+  }
+
+  @Test
+  func avatarUploadAndResetPatchOnlyTheAuthenticatedOwner() async throws {
+    let client = await accountClient(responses: [
+      (200, #"{"id":"account-owner","avatar":"avatar_file.png"}"#),
+      (200, #"{"id":"account-owner","avatar":""}"#),
+    ])
+    let photo = ProcessedDetailPhoto(
+      data: Data([0x01]), fileName: "from-photo-library.png", contentType: "image/png")
+    await #expect(throws: APIError.unauthenticated) {
+      _ = try await client.updateAvatar(photo, userID: "other-owner")
+    }
+    #expect(try await client.updateAvatar(photo, userID: "account-owner").avatar == "avatar_file.png")
+    #expect(try await client.updateAvatar(nil, userID: "account-owner").avatar == "")
+    #expect(PocketBaseClientURLProtocol.requests.count == 2)
+    #expect(PocketBaseClientURLProtocol.requests.allSatisfy {
+      $0.url?.path == "/api/collections/users/records/account-owner"
+        && $0.httpMethod == "PATCH"
+        && $0.value(forHTTPHeaderField: "Authorization") == "account-token"
+    })
+    let upload = String(decoding: PocketBaseClientURLProtocol.requestBodies[0], as: UTF8.self)
+    #expect(upload.contains(#"name="avatar"; filename="avatar.png""#))
+    #expect(!upload.contains("from-photo-library.png"))
+    let reset = try #require(JSONSerialization.jsonObject(
+      with: PocketBaseClientURLProtocol.requestBodies[1]) as? [String: Any])
+    #expect(reset.count == 1)
+    #expect(reset["avatar"] is NSNull)
+  }
+
+  @Test(arguments: [200, 401, 429])
+  func feedbackSendsOnlyTheFormFieldsAndDoesNotReplay(status: Int) async throws {
+    let client = await accountClient(responses: [(status, #"{"success":true}"#)])
+    let feedback = try AccountFeedback(message: "  Synthetic feedback  ", replyEmail: "", type: .bug)
+    switch status {
+    case 200: try await client.submitFeedback(feedback, userID: "account-owner")
+    case 401:
+      await #expect(throws: APIError.unauthenticated) {
+        try await client.submitFeedback(feedback, userID: "account-owner")
+      }
+    default:
+      await #expect(throws: APIError.tryLater) {
+        try await client.submitFeedback(feedback, userID: "account-owner")
+      }
+    }
+    #expect(PocketBaseClientURLProtocol.requests.count == 1)
+    let request = try #require(PocketBaseClientURLProtocol.requests.first)
+    #expect(request.url?.path == "/api/organized-glitter/feedback")
+    #expect(request.httpMethod == "POST")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "account-token")
+    let body = try JSONDecoder().decode(
+      [String: String].self, from: PocketBaseClientURLProtocol.requestBodies[0])
+    #expect(body == ["feedback": "Synthetic feedback", "type": "bug"])
+  }
+
+  @Test
+  func feedbackRequiresASuccessReceipt() async throws {
+    let client = await accountClient(responses: [(200, #"{"success":false}"#)])
+    let feedback = try AccountFeedback(
+      message: "Synthetic feedback", replyEmail: "fixture@example.test", type: .feature)
+    await #expect(throws: APIError.decoding) {
+      try await client.submitFeedback(feedback, userID: "account-owner")
+    }
+    #expect(PocketBaseClientURLProtocol.requests.count == 1)
+  }
+
+  private func accountClient(
+    responses: [(Int, String)], baseURL: URL = URL(string: "https://example.test")!
+  ) async -> PocketBaseClient {
     PocketBaseClientURLProtocol.requests = []
     PocketBaseClientURLProtocol.requestBodies = []
     PocketBaseClientURLProtocol.responses = responses
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [PocketBaseClientURLProtocol.self]
     let client = PocketBaseClient(
-      baseURL: URL(string: "https://example.test")!,
+      baseURL: baseURL,
       sessionStore: KeychainSessionStore(
         service: "com.interactivebuffoonery.organizedglitter.tests.\(UUID().uuidString)"),
       urlSession: URLSession(configuration: configuration))

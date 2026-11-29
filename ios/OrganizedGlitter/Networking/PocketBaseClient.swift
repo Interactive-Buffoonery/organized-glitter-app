@@ -431,6 +431,71 @@ actor PocketBaseClient {
     )
   }
 
+  func confirmAccountEmail(_ link: AccountEmailLink, password: String? = nil) async throws {
+    guard link.isForBackend(baseURL), let token = link.token else { throw APIError.forbidden }
+    struct Body: Encodable {
+      let token: String
+      let password: String?
+    }
+    let action: String
+    let body: Body
+    switch link.kind {
+    case .verification:
+      action = "confirm-verification"
+      body = Body(token: token, password: nil)
+    case .change:
+      guard let password, !password.isEmpty else {
+        throw APIError.validation("Enter your current password.")
+      }
+      action = "confirm-email-change"
+      body = Body(token: token, password: password)
+    }
+    _ = try await sendResponseEncoded(
+      path: "/api/collections/users/\(action)",
+      method: "POST",
+      body: try PocketBaseRequestBody(json: body),
+      includesAuthentication: false,
+      blocksRedirects: true
+    )
+  }
+
+  func updateAvatar(_ photo: ProcessedDetailPhoto?, userID: String) async throws -> UserRecord {
+    guard isAuthenticated(as: userID) else { throw APIError.unauthenticated }
+    let body: PocketBaseRequestBody
+    if let photo {
+      let filename = photo.contentType == "image/png" ? "avatar.png" : "avatar.jpg"
+      let file = PocketBaseMultipartFile(
+        fieldName: "avatar", fileName: filename, contentType: photo.contentType, data: photo.data)
+      body = try PocketBaseRequestBody(multipart: PocketBaseMultipartForm(files: [file]))
+    } else {
+      struct Reset: Encodable {
+        func encode(to encoder: Encoder) throws {
+          var container = encoder.container(keyedBy: CodingKeys.self)
+          try container.encodeNil(forKey: .avatar)
+        }
+        enum CodingKeys: String, CodingKey { case avatar }
+      }
+      body = try PocketBaseRequestBody(json: Reset())
+    }
+    let user: UserRecord = try await requestEncoded(
+      path: "/api/collections/users/records/\(userID)", method: "PATCH", body: body,
+      canRefreshAuthentication: false)
+    guard user.id == userID else { throw APIError.decoding }
+    return user
+  }
+
+  func submitFeedback(_ feedback: AccountFeedback, userID: String) async throws {
+    guard isAuthenticated(as: userID) else { throw APIError.unauthenticated }
+    struct Receipt: Decodable { let success: Bool }
+    let body = try PocketBaseRequestBody(json: feedback)
+    let (data, _) = try await sendResponseEncoded(
+      path: "/api/organized-glitter/feedback", method: "POST", body: body,
+      canRefreshAuthentication: false, blocksRedirects: true)
+    guard (try? JSONDecoder().decode(Receipt.self, from: data))?.success == true else {
+      throw APIError.decoding
+    }
+  }
+
   func requestPasswordReset(email: String) async throws {
     struct Body: Encodable {
       let email: String
@@ -1171,9 +1236,10 @@ actor PocketBaseClient {
     _ session: AuthenticatedSession,
     generation: Int
   ) throws -> AuthenticatedSession {
-    guard generation == sessionGeneration, authentication != nil else {
+    guard generation == sessionGeneration, let authentication else {
       throw APIError.cancelled
     }
+    guard session.user.id == authentication.user.id else { throw APIError.unauthenticated }
     try sessionStore.save(session)
     authentication = session
     return session
@@ -1327,7 +1393,8 @@ actor PocketBaseClient {
     body: PocketBaseRequestBody? = nil,
     includesAuthentication: Bool = true,
     canRefreshAuthentication: Bool = true,
-    acceptedStatusCodes: Set<Int> = []
+    acceptedStatusCodes: Set<Int> = [],
+    blocksRedirects: Bool = false
   ) async throws -> (data: Data, status: Int) {
     let requestGeneration = sessionGeneration
     guard
@@ -1363,7 +1430,8 @@ actor PocketBaseClient {
     let data: Data
     let response: URLResponse
     do {
-      (data, response) = try await urlSession.data(for: request)
+      (data, response) = try await urlSession.data(
+        for: request, delegate: blocksRedirects ? PocketBaseNoRedirect() : nil)
     } catch {
       throw APIError.from(error)
     }
@@ -1388,7 +1456,7 @@ actor PocketBaseClient {
         body: body,
         includesAuthentication: true,
         canRefreshAuthentication: false,
-        acceptedStatusCodes: acceptedStatusCodes
+        acceptedStatusCodes: acceptedStatusCodes, blocksRedirects: blocksRedirects
       )
     }
 
@@ -1404,6 +1472,15 @@ actor PocketBaseClient {
       )
     }
     return (data, httpResponse.statusCode)
+  }
+}
+
+private final class PocketBaseNoRedirect: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    nil
   }
 }
 

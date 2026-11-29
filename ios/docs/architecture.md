@@ -133,12 +133,19 @@ Before App Store submission, the release owner must separately verify:
 
 The source includes native email/password registration, verification-email
 requests, and password-reset confirmation. Password reset uses the canonical
-HTTPS route documented in `password-reset-links.md` and keeps the web route as
-the fallback when the app is not installed. The native code and Associated
-Domains entitlement are preparatory until the matching AASA file is deployed
-and verified. Do not update `BackendContract.json` or claim production link
-handling before that deployed revision is known. Email-verification
-confirmation remains blocked on its own universal-link contract.
+HTTPS route documented in `password-reset-links.md`. Native verification and
+email-change confirmation accept the canonical HTTPS routes
+`/auth/verify-email/<token>` and `/auth/confirm-email-change/<token>`. The
+confirmation requests go directly to the canonical PocketBase backend without
+the active account credential. The app refreshes only the existing session
+after confirmation and preserves pending library edits if sign-in is required.
+
+Email links open on the web. The verification request and change-email screens
+also accept a link pasted by the user for confirmation in the app. Older native
+builds handle only password-reset links. Adding the other two paths to the
+existing site's association file would cause those builds to intercept and
+ignore them. Keep web handoff compatible with supported releases and verify it
+with a signed build before enabling automatic opening from Mail.
 
 The native account-deletion flow uses the guarded backend contract in
 [`account-deletion/contract.md`](account-deletion/contract.md). Account settings
