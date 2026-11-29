@@ -17,6 +17,8 @@ final class LibrarySession {
   private var appliedLoadGeneration = 0
   private var historyLoadGeneration = 0
   private var historyRevision = 0
+  private var nextUpLoadGeneration = 0
+  private var sectionWrites: Set<UUID> = []
   private var acknowledgedSpins: [(revision: Int, record: SpinHistoryRecord)] = []
   private var active = true
   private var acceptsChanges = true
@@ -34,6 +36,10 @@ final class LibrarySession {
   private(set) var spinHistorySaveStates: [UUID: SpinHistorySaveState] = [:]
   private(set) var spinHistoryLimit = 8
   private(set) var spinHistoryTotal = 0
+  private(set) var randomizerNextUp: RandomizerNextUp?
+  private(set) var isLoadingRandomizerNextUp = false
+  private(set) var isSavingRandomizerNextUp = false
+  private(set) var randomizerNextUpError: String?
   private(set) var connectionAvailable: Bool?
 
   private(set) var items: [LibraryItem] = [] {
@@ -927,6 +933,109 @@ final class LibrarySession {
     analytics?.operationFailed(operation, collection: collection, error: error, accountID: userID)
   }
 
+  func loadRandomizerNextUp() async {
+    guard active, !isSavingRandomizerNextUp else { return }
+    nextUpLoadGeneration &+= 1
+    let generation = nextUpLoadGeneration
+    isLoadingRandomizerNextUp = true
+    defer {
+      if generation == nextUpLoadGeneration { isLoadingRandomizerNextUp = false }
+    }
+    do {
+      guard connectionAvailable != false else { throw APIError.offline }
+      let preferences = try await readRandomizerNextUp()?.preferences ?? RandomizerNextUp()
+      guard generation == nextUpLoadGeneration else { return }
+      randomizerNextUp = preferences
+      randomizerNextUpError = nil
+    } catch {
+      guard active, !Task.isCancelled, generation == nextUpLoadGeneration else { return }
+      randomizerNextUpError = "Could not load Next Up."
+      await recoverHistoryAuthentication(after: error)
+    }
+  }
+
+  func setRandomizerNextUp(
+    mode: RandomizerMode, candidate: RandomizerCandidate?, clearingID: String?, verticals: VerticalPreferences
+  ) async {
+    guard active, mode.isEnabled(for: verticals),
+      !isLoadingRandomizerNextUp, !isSavingRandomizerNextUp else { return }
+    isSavingRandomizerNextUp = true
+    randomizerNextUpError = nil
+    defer { isSavingRandomizerNextUp = false }
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite(refreshLibrary: false) }
+      guard connectionAvailable != false else { throw APIError.offline }
+      let existing = try await readRandomizerNextUp()
+      try checkWritable()
+      let target: RandomizerNextUp.Target?
+      if let candidate {
+        guard let current = randomizerTarget(id: candidate.id, mode: mode, verticals: verticals),
+          mode.eligibleStatuses.contains(current.status) else { throw APIError.notFound }
+        let currentCandidate = ownedRandomizerCandidates(mode: mode).first { $0.id == candidate.id }
+        guard let currentCandidate else { throw APIError.notFound }
+        target = RandomizerNextUp.Target(candidate: currentCandidate, mode: mode, date: Date())
+      } else {
+        target = nil
+      }
+      let saved: RandomizerNextUp
+      if let existing {
+        if let clearingID, existing.preferences[mode]?.id != clearingID {
+          saved = existing.preferences
+        } else {
+          saved = try await patchRandomizerNextUp(existing, mode: mode, target: target)
+        }
+      } else if target != nil {
+        var preferences = RandomizerNextUp()
+        preferences[mode] = target
+        do {
+          let row: RandomizerNextUpSettings = try await client.create(collection: "user_dashboard_settings",
+            body: RandomizerNextUpPatch(user: userID, preferences: preferences))
+          guard row.user == userID, row.preferences[mode] == target else { throw APIError.decoding }
+          saved = row.preferences
+        } catch {
+          guard let row = try await readRandomizerNextUp() else { throw error }
+          try checkWritable()
+          saved = try await patchRandomizerNextUp(row, mode: mode, target: target)
+        }
+      } else {
+        saved = RandomizerNextUp()
+      }
+      try checkActive()
+      randomizerNextUp = saved
+    } catch {
+      guard active, !Task.isCancelled else { return }
+      randomizerNextUpError = connectionAvailable == false
+        ? "Connect to the internet to change Next Up." : "Could not save Next Up. Try again."
+      await recoverHistoryAuthentication(after: error)
+    }
+  }
+
+  private func readRandomizerNextUp() async throws -> RandomizerNextUpSettings? {
+    try checkActive()
+    let result: RecordList<RandomizerNextUpSettings> = try await client.list(
+      collection: "user_dashboard_settings", perPage: 1, filter: PocketBaseFilter.equals(.user, userID))
+    try checkActive()
+    if let row = result.items.first {
+      guard row.user == userID else { throw APIError.decoding }
+      return row
+    }
+    return nil
+  }
+
+  private func patchRandomizerNextUp(
+    _ existing: RandomizerNextUpSettings, mode: RandomizerMode, target: RandomizerNextUp.Target?
+  ) async throws -> RandomizerNextUp {
+    var preferences = existing.preferences
+    guard preferences[mode] != target else { return preferences }
+    preferences[mode] = target
+    let row: RandomizerNextUpSettings = try await client.update(collection: "user_dashboard_settings",
+      id: existing.id, body: RandomizerNextUpPatch(user: nil, preferences: preferences))
+    guard row.id == existing.id, row.user == userID, row.preferences[mode] == target
+    else { throw APIError.decoding }
+    return row.preferences
+  }
+
   func loadSpinHistory(limit: Int? = nil) async {
     await refreshSpinHistory(limit: limit)
   }
@@ -946,8 +1055,8 @@ final class LibrarySession {
       try checkActive()
       guard generation == historyLoadGeneration else { return }
       let returned = page.items.filter { $0.user == userID }
-      let concurrent = acknowledgedSpins.filter { $0.revision > revision }.map(\.record)
-      spinHistory = Self.sortedSpins(returned + concurrent + (saved.map { [$0] } ?? []), limit: requestedLimit)
+      let concurrent = acknowledgedSpins.reversed().filter { $0.revision > revision }.map(\.record)
+      spinHistory = Self.sortedSpins(concurrent + returned + (saved.map { [$0] } ?? []), limit: requestedLimit)
       spinHistoryTotal = max(page.totalItems, spinHistory.count)
       spinHistoryLoadState = .loaded
     } catch {
@@ -1009,11 +1118,8 @@ final class LibrarySession {
         canRefreshAuthentication: false)
       guard active else { return .unknown }
       guard saved.user == userID else { throw APIError.decoding }
-      historyRevision &+= 1
-      acknowledgedSpins.append((historyRevision, saved))
-      if acknowledgedSpins.count > 50 { acknowledgedSpins.removeFirst(acknowledgedSpins.count - 50) }
       if !spinHistory.contains(where: { $0.id == saved.id }) { spinHistoryTotal += 1 }
-      spinHistory = Self.sortedSpins([saved] + spinHistory, limit: spinHistoryLimit)
+      acknowledgeSpin(saved)
       let state = SpinHistorySaveState.saved(saved.id)
       spinHistorySaveStates[selection.id] = state
       savedState = state
@@ -1154,6 +1260,37 @@ final class LibrarySession {
     await onAuthenticationFailure?()
   }
 
+  func saveRandomizerSection(_ section: RandomizerSection, selection: RandomizerSelection) async throws {
+    guard active, selection.scope == scope, selection.mode == .diamond,
+      case .saved(let spinID) = spinHistorySaveStates[selection.id],
+      ownedRandomizerItem(id: selection.winner.id, mode: .diamond) != nil,
+      sectionWrites.insert(selection.id).inserted else { throw APIError.notFound }
+    defer { sectionWrites.remove(selection.id) }
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite(refreshLibrary: false) }
+      guard connectionAvailable != false else { throw APIError.offline }
+      let metadata = SpinHistoryCreate.Metadata(selection: selection, section: section)
+      let saved: SpinHistoryRecord = try await client.update(collection: "randomizer_spins",
+        id: spinID, body: SpinHistoryMetadataPatch(metadata: metadata))
+      try checkActive()
+      guard saved.id == spinID, saved.user == userID, saved.mode == .diamond,
+        saved.target?.id == selection.winner.item.recordID, saved.section == section
+      else { throw APIError.decoding }
+      acknowledgeSpin(saved)
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  private func acknowledgeSpin(_ saved: SpinHistoryRecord) {
+    historyRevision &+= 1
+    acknowledgedSpins.append((historyRevision, saved))
+    if acknowledgedSpins.count > 50 { acknowledgedSpins.removeFirst(acknowledgedSpins.count - 50) }
+    spinHistory = Self.sortedSpins([saved] + spinHistory, limit: spinHistoryLimit)
+  }
+
   private func recoverHistoryAuthentication(after error: Error) async {
     guard !Task.isCancelled, let error = error as? APIError,
       error == .unauthenticated || error == .forbidden else { return }
@@ -1162,14 +1299,7 @@ final class LibrarySession {
 
   func spinHistoryTarget(_ spin: SpinHistoryRecord, verticals: VerticalPreferences) -> LibraryItem? {
     guard spin.user == userID, let target = spin.target else { return nil }
-    let kind: LocalRecordKind
-    switch target.mode {
-    case .diamond: kind = .project
-    case .book: kind = .book
-    case .page: kind = .page
-    }
-    return randomizerTarget(id: LocalRecordKey(kind: kind, id: target.id),
-      mode: target.mode, verticals: verticals)
+    return randomizerTarget(id: target.mode.recordKey(target.id), mode: target.mode, verticals: verticals)
   }
 
   private static func sortedSpins(_ records: [SpinHistoryRecord], limit: Int) -> [SpinHistoryRecord] {
@@ -1214,6 +1344,8 @@ final class LibrarySession {
     acknowledgedSpins = []
     spinHistoryLoadState = .idle
     spinHistoryTotal = 0
+    randomizerNextUp = nil
+    randomizerNextUpError = nil
     items = []
     randomizerItemsByID = [:]
     randomizerCandidatesByMode = [:]

@@ -40,6 +40,43 @@ final class RandomizerUITests: XCTestCase {
     XCTAssertFalse(app.buttons["pickForMe.pick"].exists)
   }
 
+  func testNextUpSurvivesClearingTheResultAndOpensTheSavedTarget() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-ui-testing-authenticated", "-overview-fixture", "design"]
+    app.launch()
+    XCTAssertTrue(app.openLibrary())
+    app.buttons["library.more"].tap()
+    app.buttons["library.pickForMe"].tap()
+
+    let pick = app.buttons["pickForMe.pick"]
+    XCTAssertTrue(pick.waitForExistence(timeout: 5))
+    pick.doubleTap()
+    let save = app.buttons["pickForMe.saveNextUp"]
+    XCTAssertTrue(save.waitForExistence(timeout: 5))
+    for _ in 0..<8 where !save.isHittable { app.swipeUp() }
+    let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
+    XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+    save.tap()
+    let open = app.buttons["pickForMe.openNextUp"]
+    XCTAssertTrue(open.waitForExistence(timeout: 5))
+
+    let clearResult = app.buttons["Clear result"]
+    for _ in 0..<8 where !clearResult.isHittable { app.swipeUp() }
+    clearResult.tap()
+    XCTAssertFalse(save.exists)
+    for _ in 0..<8 where !open.isHittable { app.swipeUp() }
+    open.tap()
+    XCTAssertTrue(app.descendants(matching: .any)["detail.diamond"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+
+    let clearPin = app.buttons["pickForMe.clearNextUp"]
+    XCTAssertTrue(clearPin.waitForExistence(timeout: 5))
+    for _ in 0..<8 where !clearPin.isHittable { app.swipeUp() }
+    clearPin.tap()
+    let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: open)
+    XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 5), .completed)
+  }
+
   func testClassicPageSelectionUsesAllNoneAndCurrentItemIDs() {
     let app = XCUIApplication()
     app.launchArguments = ["-ui-testing-authenticated", "-overview-fixture", "design"]
