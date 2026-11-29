@@ -785,16 +785,67 @@ actor PocketBaseClient {
       queryItems: [URLQueryItem(name: "year", value: String(year))])
   }
 
-  func statsSnapshot(year: Int, userID: String) async throws -> StatsSnapshot {
-    guard authentication?.user.id == userID else { throw APIError.cancelled }
+  func statsReports(selection: StatsSelection, userID: String) async throws -> [StatsReport] {
     let generation = sessionGeneration
-    let diamond = try await diamondStatsSummary(year: year)
+    var reports: [StatsReport] = []
+    for craft in [CraftScope.diamond, .coloring] where selection.craft == .all || selection.craft == craft {
+      guard isAuthenticated(as: userID), generation == sessionGeneration, !Task.isCancelled else {
+        throw APIError.cancelled
+      }
+      reports.append(try await statsReport(craft: craft, time: selection.time))
+    }
     guard generation == sessionGeneration, !Task.isCancelled else { throw APIError.cancelled }
-    let coloring = try await coloringStatsSummary(year: year)
-    guard generation == sessionGeneration, authentication?.user.id == userID,
-      !Task.isCancelled else { throw APIError.cancelled }
-    guard diamond.year == year, coloring.year == year else { throw APIError.decoding }
-    return StatsSnapshot(diamond: diamond, coloring: coloring)
+    return reports
+  }
+
+  private func statsReport(craft: CraftScope, time: StatsTimeScope) async throws -> StatsReport {
+    let year = time.year ?? StatsTimeScope.currentYear
+    let coloring = craft == .coloring
+    let prefix = coloring ? "api/stats/coloring" : "api/stats"
+    let generation = sessionGeneration
+    func checkSession() throws {
+      guard generation == sessionGeneration, !Task.isCancelled else { throw APIError.cancelled }
+    }
+
+    let tiles: [StatsTile]
+    let generatedAt: String
+    if coloring {
+      let summary = try await coloringStatsSummary(year: year)
+      guard summary.year == year else { throw APIError.decoding }
+      tiles = summary.tiles(for: time)
+      generatedAt = summary.generatedAt
+    } else {
+      let summary = try await diamondStatsSummary(year: year)
+      guard summary.year == year else { throw APIError.decoding }
+      tiles = summary.tiles(for: time)
+      generatedAt = summary.generatedAt
+    }
+    try checkSession()
+
+    var monthly: StatsCompletions?
+    if time.year != nil {
+      let response = try await statsCompletions(year: year, coloring: coloring)
+      guard response.year == year else { throw APIError.decoding }
+      monthly = response
+      try checkSession()
+    }
+    let yearly: StatsYearlyCompletions = try await request(path: "\(prefix)/completions/yearly")
+    try checkSession()
+    let timing: StatsTiming = try await request(path: "\(prefix)/completion-times")
+    try checkSession()
+
+    let groups: [StatsCollectionGroup]
+    if coloring {
+      let collection: ColoringStatsCollection = try await request(path: "\(prefix)/collection")
+      groups = collection.groups
+    } else {
+      let collection: DiamondStatsCollection = try await request(path: "\(prefix)/collection")
+      groups = collection.groups
+    }
+    try checkSession()
+    return StatsReport(
+      craft: craft, summary: tiles, monthly: monthly, yearly: yearly,
+      timing: timing, collection: groups, generatedAt: generatedAt)
   }
 
   private func validateStatsYear(_ year: Int) throws {

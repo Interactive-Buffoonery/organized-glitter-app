@@ -9,13 +9,18 @@ struct StatsView: View {
   let verticals: VerticalPreferences
 
   @State private var model = StatsLoadModel()
-  @State private var year = Calendar(identifier: .gregorian).component(.year, from: .now)
+  @State private var craft = CraftScope.all
+  @State private var time = StatsTimeScope.year(StatsTimeScope.currentYear)
   @State private var refreshID = 0
 
   private struct LoadID: Equatable {
     let library: ObjectIdentifier
-    let year: Int
+    let selection: StatsSelection?
     let refresh: Int
+  }
+
+  private var selection: StatsSelection? {
+    craft.available(in: verticals).map { StatsSelection(craft: $0, time: time) }
   }
 
   private var columns: [GridItem] {
@@ -31,41 +36,12 @@ struct StatsView: View {
             .font(.caveat(size: 44))
             .accessibilityAddTraits(.isHeader)
         }
-        if let snapshot = model.snapshot(for: library, year: year) {
-          if let error = model.errorMessage {
-            AccessibleErrorLabel(message: error)
-            retryButton
-          }
-          if model.isStale {
-            Label("Showing the last server result", systemImage: "clock")
-              .font(.karla(.footnote))
-          }
-          if verticals.diamondPainting {
-            section("Diamond art", symbol: "diamond", tiles: snapshot.diamond.tiles,
-              generatedAt: snapshot.diamond.generatedAt)
-          }
-          if verticals.coloringBooks {
-            section("Coloring", symbol: "paintpalette", tiles: snapshot.coloring.tiles,
-              generatedAt: snapshot.coloring.generatedAt)
-          }
-          Text("Stats include synced changes. Changes waiting to sync aren’t included.")
-            .font(.karla(.footnote))
-            .foregroundStyle(theme.pageSecondaryForeground)
-            .fixedSize(horizontal: false, vertical: true)
-        } else if model.isLoading || model.errorMessage == nil {
-          ProgressView("Loading stats")
-            .frame(maxWidth: .infinity, minHeight: 280)
+        if let selection {
+          reportContent(selection)
         } else {
-          ContentUnavailableView {
-            Label(model.needsConnection ? "Stats need a connection" : "Couldn’t load stats",
-              systemImage: model.needsConnection ? "wifi.slash" : "chart.bar")
-              .font(.karla(.title2).weight(.semibold))
-          } description: {
-            Text(model.needsConnection ? "Reconnect and try again." : model.errorMessage ?? "Connect to load your server stats.")
-          } actions: {
-            retryButton
-          }
-          .frame(maxWidth: .infinity, minHeight: 280)
+          ContentUnavailableView(
+            "No crafts enabled", systemImage: "chart.bar",
+            description: Text("Enable diamond art or coloring in Account to see stats."))
         }
       }
       .foregroundStyle(theme.foreground)
@@ -78,27 +54,85 @@ struct StatsView: View {
     .toolbar(removing: sizeClass == .regular ? .title : nil)
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          Section("Recent years") {
-            Picker("Year", selection: $year) {
-              ForEach(recentYears, id: \.self) { value in
-                Text(String(value)).tag(value)
+        if let selection {
+          Menu {
+            Picker("Time scope", selection: $time) {
+              Text("All time").tag(StatsTimeScope.allTime)
+              ForEach(availableYears, id: \.self) { year in
+                Text(String(year)).tag(StatsTimeScope.year(year))
               }
             }
+          } label: {
+            Label(selection.time.title, systemImage: "calendar")
           }
-        } label: {
-          Label(String(year), systemImage: "calendar")
+          .disabled(model.needsConnection)
+          .accessibilityLabel("Stats year, \(selection.time.title)")
+          .accessibilityIdentifier("stats.year")
         }
-        .disabled(model.needsConnection)
-        .accessibilityLabel("Stats year, \(String(year))")
-        .accessibilityIdentifier("stats.year")
       }
     }
-    .task(id: LoadID(library: ObjectIdentifier(library), year: year, refresh: refreshID)) {
-      await model.load(library: library, year: year)
+    .task(id: LoadID(library: ObjectIdentifier(library), selection: selection, refresh: refreshID)) {
+      if let selection {
+        await model.load(library: library, selection: selection)
+      } else {
+        model.clear()
+      }
     }
     .onDisappear { model.clear() }
-    .refreshable { await model.load(library: library, year: year) }
+    .refreshable {
+      if let selection { await model.load(library: library, selection: selection) }
+    }
+  }
+
+  @ViewBuilder
+  private func reportContent(_ selection: StatsSelection) -> some View {
+    if CraftScope.options(for: verticals).count > 1 {
+      Picker("Craft", selection: $craft) {
+        ForEach(CraftScope.options(for: verticals)) { scope in
+          Text(scope.title).tag(scope)
+        }
+      }
+      .pickerStyle(.menu)
+      .accessibilityIdentifier("stats.craft")
+    }
+    if let reports = model.reports(for: library, selection: selection) {
+      if let error = model.errorMessage {
+        AccessibleErrorLabel(message: error)
+        retryButton
+      }
+      if model.isStale {
+        Label("Showing the last server result", systemImage: "clock")
+          .font(.karla(.footnote))
+      }
+      ForEach(reports) { report in
+        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+          Label(report.craft.title, systemImage: report.craft == .diamond ? "diamond" : "paintpalette")
+            .font(.karla(.title2).weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+          tiles(report.summary, generatedAt: report.generatedAt)
+          StatsCompletionChart(report: report)
+          timing(report.timing.rows(for: report.craft))
+          collection(report.collection)
+        }
+      }
+      Text("Stats include synced changes. Changes waiting to sync aren’t included.")
+        .font(.karla(.footnote))
+        .foregroundStyle(theme.pageSecondaryForeground)
+    } else if model.isLoading || model.errorMessage == nil {
+      ProgressView("Loading stats")
+        .frame(maxWidth: .infinity, minHeight: 280)
+    } else {
+      ContentUnavailableView {
+        Label(model.needsConnection ? "Stats need a connection" : "Couldn’t load stats",
+          systemImage: model.needsConnection ? "wifi.slash" : "chart.bar")
+          .font(.karla(.title2).weight(.semibold))
+      } description: {
+        Text(model.errorMessage ?? "Connect to load your server stats.")
+      } actions: {
+        retryButton
+      }
+      .frame(maxWidth: .infinity, minHeight: 280)
+    }
   }
 
   private var retryButton: some View {
@@ -106,18 +140,17 @@ struct StatsView: View {
       .buttonStyle(QuietActionStyle())
   }
 
-  private var recentYears: [Int] {
-    let currentYear = min(2100, max(1900, Calendar(identifier: .gregorian).component(.year, from: .now)))
-    return Array((max(1900, currentYear - 9)...currentYear).reversed())
+  private var availableYears: [Int] {
+    let currentYear = StatsTimeScope.currentYear
+    let recent = max(1900, currentYear - 9)...currentYear
+    let discovered = selection.flatMap { model.reports(for: library, selection: $0) }?
+      .flatMap { $0.yearly.years.map(\.year) } ?? []
+    return Set(Array(recent) + discovered + [time.year ?? currentYear])
+      .filter { (1900...2100).contains($0) }.sorted(by: >)
   }
 
-  private func section(
-    _ title: String, symbol: String, tiles: [StatsTile], generatedAt: String
-  ) -> some View {
-    VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-      Label(title, systemImage: symbol)
-        .font(.karla(.title2).weight(.semibold))
-        .accessibilityAddTraits(.isHeader)
+  private func tiles(_ tiles: [StatsTile], generatedAt: String) -> some View {
+    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
       LazyVGrid(columns: columns, alignment: .leading, spacing: Theme.Spacing.md) {
         ForEach(tiles) { tile in
           VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
@@ -145,5 +178,40 @@ struct StatsView: View {
           .font(.karla(.footnote))
       }
     }
+  }
+
+  private func timing(_ rows: [StatsTimingRow]) -> some View {
+    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+      Text("Average timing (all time)")
+        .font(.karla(.headline))
+        .accessibilityAddTraits(.isHeader)
+      ForEach(rows) { row in
+        StatsValueRow(label: row.title, value: StatsValueRow.duration(row.days))
+      }
+    }
+    .statsPanel()
+  }
+
+  private func collection(_ groups: [StatsCollectionGroup]) -> some View {
+    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+      Text("Collection breakdown (all time)")
+        .font(.karla(.headline))
+        .accessibilityAddTraits(.isHeader)
+      let populated = groups.filter { !$0.counts.isEmpty }
+      if populated.isEmpty {
+        Text("No collection data yet")
+          .foregroundStyle(theme.mutedForeground)
+      }
+      ForEach(populated) { group in
+        DisclosureGroup(group.title) {
+          ForEach(group.counts.indices, id: \.self) { index in
+            let entry = group.counts[index]
+            StatsValueRow(label: entry.label, value: entry.count.formatted())
+          }
+        }
+      }
+    }
+    .font(.karla(.body))
+    .statsPanel()
   }
 }

@@ -10,22 +10,52 @@ struct StatsTests {
     let decoder = JSONDecoder()
     let diamond = try decoder.decode(DiamondStatsSummary.self, from: Data(Self.diamond.utf8))
     let coloring = try decoder.decode(ColoringStatsSummary.self, from: Data(Self.coloring.utf8))
-    #expect(diamond.tiles.map(\.title) == ["Finished in 2026", "All-time finished", "In progress", "In stash", "Wishlist", "Total kits"])
-    #expect(coloring.tiles.map(\.title) == ["Pages finished in 2026", "All-time pages finished", "Active pages", "Books in stash", "Wishlist", "Total books"])
-    #expect(diamond.tiles.map(\.value) == [0, 0, 0, 0, 0, 0])
+    #expect(diamond.tiles(for: .year(2026)).map(\.title) == ["Finished in 2026", "All-time finished", "In progress", "In stash", "Wishlist", "Total kits"])
+    #expect(coloring.tiles(for: .year(2026)).map(\.title) == ["Pages finished in 2026", "All-time pages finished", "Active pages", "Books in stash", "Wishlist", "Total books"])
+    #expect(diamond.tiles(for: .year(2026)).map(\.value) == [0, 0, 0, 0, 0, 0])
     #expect(StatsGeneratedTime.date(from: diamond.generatedAt) != nil)
     #expect(StatsGeneratedTime.date(from: "invalid") == nil)
     #expect(StatsGeneratedTime.date(from: "2026-10-10T12:00:00.000Z") == StatsGeneratedTime.date(from: "2026-10-10T12:00:00Z"))
   }
 
   @Test
-  func summaryScreenFetchesOnlyTwoSummaries() async throws {
+  func selectedCraftAndTimeUseOnlyTheirPrivateRoutes() async throws {
     StatsURLProtocol.requests = []
-    StatsURLProtocol.responses = [Self.diamond, Self.coloring]
+    StatsURLProtocol.responses = [Self.diamond, Self.completions, Self.yearly, Self.timing, Self.diamondCollection]
     let client = Self.client()
     await client.prepareOfflineSession(Self.session)
-    _ = try await client.statsSnapshot(year: 2026, userID: "test-user")
-    #expect(StatsURLProtocol.requests.map(\.url?.path) == ["/api/stats/summary", "/api/stats/coloring/summary"])
+    let monthly = try await client.statsReports(selection: Self.diamondYear, userID: "test-user")
+    #expect(monthly.map(\.craft) == [.diamond])
+    #expect(monthly.first?.monthly?.months.first?.previousYearDelta == -1)
+    #expect(monthly.first?.yearly.years.first?.cumulativeCount == 2)
+    #expect(monthly.first?.timing.averageStashDwellDays == 0)
+    #expect(monthly.first?.timing.averageCompletionDays == nil)
+    #expect(monthly.first?.collection.first?.counts.map(\.label) == ["Studio", "Other"])
+    #expect(StatsURLProtocol.requests.map(\.url?.path) == [
+      "/api/stats/summary", "/api/stats/completions", "/api/stats/completions/yearly",
+      "/api/stats/completion-times", "/api/stats/collection",
+    ])
+    #expect(StatsURLProtocol.requests.map(\.url?.query) == ["year=2026", "year=2026", nil, nil, nil])
+
+    StatsURLProtocol.requests = []
+    let currentYear = StatsTimeScope.currentYear
+    let currentSummary = Self.coloring.replacingOccurrences(of: "2026", with: String(currentYear))
+    StatsURLProtocol.responses = [currentSummary, Self.yearly, Self.timing, Self.coloringCollection]
+    let allTime = try await client.statsReports(
+      selection: .init(craft: .coloring, time: .allTime), userID: "test-user")
+    #expect(allTime.map(\.craft) == [.coloring])
+    #expect(allTime.first?.monthly == nil)
+    #expect(allTime.first?.summary.first?.title == "All-time pages finished")
+    #expect(allTime.first?.yearly.total == 2)
+    #expect(allTime.first?.collection.first?.counts.map(\.label) == ["Press"])
+    #expect(StatsURLProtocol.requests.map(\.url?.path) == [
+      "/api/stats/coloring/summary", "/api/stats/coloring/completions/yearly",
+      "/api/stats/coloring/completion-times", "/api/stats/coloring/collection",
+    ])
+    #expect(StatsURLProtocol.requests.map(\.url?.query) == ["year=\(currentYear)", nil, nil, nil])
+    #expect(StatsURLProtocol.requests.allSatisfy {
+      $0.httpMethod == "GET" && $0.value(forHTTPHeaderField: "Authorization") == "test-token"
+    })
   }
 
   @Test
@@ -77,7 +107,7 @@ struct StatsTests {
     let client = Self.client()
     await client.prepareOfflineSession(Self.session)
     await #expect(throws: APIError.decoding) {
-      _ = try await client.statsSnapshot(year: 2025, userID: "test-user")
+      _ = try await client.statsReports(selection: .init(craft: .diamond, time: .year(2025)), userID: "test-user")
     }
   }
 
@@ -89,7 +119,7 @@ struct StatsTests {
     defer { StatsURLProtocol.responseDelay = 0 }
     let client = Self.client()
     await client.prepareOfflineSession(Self.session)
-    let request = Task { try await client.statsSnapshot(year: 2026, userID: "test-user") }
+    let request = Task { try await client.statsReports(selection: Self.diamondYear, userID: "test-user") }
     while StatsURLProtocol.requests.isEmpty { await Task.yield() }
     await client.signOut()
     await #expect(throws: APIError.cancelled) { try await request.value }
@@ -105,6 +135,12 @@ struct StatsTests {
       _ = try await client.coloringStatsSummary(year: 2026)
     }
   }
+
+  static let diamondYear = StatsSelection(craft: .diamond, time: .year(2026))
+  static let yearly = #"{"generatedAt":"2026-10-10T12:00:00Z","total":2,"years":[{"year":2025,"count":2,"cumulativeCount":2}]}"#
+  static let timing = #"{"generatedAt":"2026-10-10T12:00:00Z","averageCompletionDays":null,"averageStashDwellDays":0,"averageTimeToStartDays":1.5}"#
+  static let diamondCollection = #"{"topCompanies":[],"topCompaniesGroup":{"items":[{"id":"studio","label":"Studio","count":2}],"total":3,"otherCount":1},"topArtists":[],"topTags":[],"drillShapeSplit":[],"kitCategorySplit":[],"sizeBuckets":[]}"#
+  static let coloringCollection = #"{"topPublishers":[{"id":"press","label":"Press","count":3}],"topIllustrators":[],"topTags":[],"topMediums":[],"bookStatusSplit":[],"pageStatusSplit":[],"completionBuckets":[]}"#
 
   static let completions = #"{"generatedAt":"2026-10-10T12:00:00.000Z","year":2026,"total":0,"months":[{"month":1,"label":"Jan","count":0,"previousYearCount":1,"previousYearDelta":-1,"averageCompletionDays":null},{"month":2,"label":"Feb","count":0,"previousYearCount":0,"previousYearDelta":0,"averageCompletionDays":0}]}"#
   static let diamond = #"{"generatedAt":"2026-10-10T12:00:00.000Z","year":2026,"metrics":{"totalKits":0,"completedThisYear":0,"inProgress":0,"inStash":0,"allTimeCompleted":0,"wishlistSize":0},"statusBreakdown":{}}"#
@@ -154,16 +190,16 @@ struct StatsLoadModelTests {
     let gate = StatsTestGate()
     let snapshot = try StatsTests.snapshot()
     let old = Task {
-      await model.load(library: first, year: 2026) { _, _ in
+      await model.load(library: first, selection: StatsTests.diamondYear) { _, _ in
         await gate.wait()
         return snapshot
       }
     }
     while !model.isLoading { await Task.yield() }
-    await model.load(library: second, year: 2025) { _, _ in throw APIError.offline }
+    await model.load(library: second, selection: .init(craft: .coloring, time: .year(2026))) { _, _ in throw APIError.offline }
     await gate.release()
     await old.value
-    #expect(model.snapshot == nil)
+    #expect(model.reports == nil)
     #expect(model.errorMessage == "Stats need a connection. Reconnect and try again.")
     #expect(!model.isLoading)
   }
@@ -173,21 +209,21 @@ struct StatsLoadModelTests {
     let model = StatsLoadModel()
     let library = try localFeatureLibrary()
     let snapshot = try StatsTests.snapshot()
-    await model.load(library: library, year: 2026) { _, _ in snapshot }
-    await model.load(library: library, year: 2026) { _, _ in throw APIError.server }
-    #expect(model.snapshot == snapshot)
+    await model.load(library: library, selection: StatsTests.diamondYear) { _, _ in snapshot }
+    await model.load(library: library, selection: StatsTests.diamondYear) { _, _ in throw APIError.server }
+    #expect(model.reports == snapshot)
     #expect(model.isStale)
     #expect(model.errorMessage != nil)
-    await model.load(library: library, year: 2025) { _, _ in throw APIError.server }
-    #expect(model.snapshot == nil)
+    await model.load(library: library, selection: .init(craft: .coloring, time: .year(2026))) { _, _ in throw APIError.server }
+    #expect(model.reports == nil)
   }
 
   @Test
   func cancellationLeavesNoErrorOrLoadingState() async throws {
     let model = StatsLoadModel()
     let library = try localFeatureLibrary()
-    await model.load(library: library, year: 2026) { _, _ in throw CancellationError() }
-    #expect(model.snapshot == nil)
+    await model.load(library: library, selection: StatsTests.diamondYear) { _, _ in throw CancellationError() }
+    #expect(model.reports == nil)
     #expect(model.errorMessage == nil)
     #expect(!model.isLoading)
   }
@@ -199,7 +235,7 @@ struct StatsLoadModelTests {
     let gate = StatsTestGate()
     let snapshot = try StatsTests.snapshot()
     let request = Task {
-      await model.load(library: library, year: 2026) { _, _ in
+      await model.load(library: library, selection: StatsTests.diamondYear) { _, _ in
         await gate.wait()
         return snapshot
       }
@@ -208,7 +244,7 @@ struct StatsLoadModelTests {
     request.cancel()
     await gate.release()
     await request.value
-    #expect(model.snapshot == nil)
+    #expect(model.reports == nil)
     #expect(model.errorMessage == nil)
     #expect(!model.isLoading)
   }
@@ -217,21 +253,25 @@ struct StatsLoadModelTests {
   func closedSessionAndWrongAccountCannotReadStats() async throws {
     let library = try localFeatureLibrary()
     await #expect(throws: APIError.cancelled) {
-      _ = try await library.statsSnapshot(year: 2026)
+      _ = try await library.statsReports(selection: StatsTests.diamondYear)
     }
     try await library.close(removingData: false)
     await #expect(throws: APIError.cancelled) {
-      _ = try await library.statsSnapshot(year: 2026)
+      _ = try await library.statsReports(selection: StatsTests.diamondYear)
     }
   }
 }
 
 extension StatsTests {
-  static func snapshot() throws -> StatsSnapshot {
+  static func snapshot() throws -> [StatsReport] {
     let decoder = JSONDecoder()
-    return StatsSnapshot(
-      diamond: try decoder.decode(DiamondStatsSummary.self, from: Data(diamond.utf8)),
-      coloring: try decoder.decode(ColoringStatsSummary.self, from: Data(coloring.utf8)))
+    let summary = try decoder.decode(DiamondStatsSummary.self, from: Data(diamond.utf8))
+    return [StatsReport(
+      craft: .diamond, summary: summary.tiles(for: .year(2026)),
+      monthly: try decoder.decode(StatsCompletions.self, from: Data(completions.utf8)),
+      yearly: try decoder.decode(StatsYearlyCompletions.self, from: Data(yearly.utf8)),
+      timing: try decoder.decode(StatsTiming.self, from: Data(timing.utf8)),
+      collection: [], generatedAt: summary.generatedAt)]
   }
 }
 

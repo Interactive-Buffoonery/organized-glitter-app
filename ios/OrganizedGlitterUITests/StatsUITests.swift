@@ -19,6 +19,26 @@ final class StatsUITests: XCTestCase {
     XCTAssertEqual(previous.value as? String, "2")
   }
 
+  func testStatsSwitchesCraftAndShowsAllTimeHistory() {
+    let app = launch("populated")
+    openStats(app)
+    let monthly = app.staticTexts["Completions by month"].firstMatch
+    XCTAssertTrue(monthly.waitForExistence(timeout: 5))
+
+    let craft = app.buttons["stats.craft"]
+    XCTAssertTrue(craft.waitForExistence(timeout: 5))
+    craft.tap()
+    app.buttons["Coloring"].tap()
+    let books = app.otherElements.matching(NSPredicate(format: "label == %@", "Total books")).firstMatch
+    XCTAssertTrue(books.waitForExistence(timeout: 5))
+    XCTAssertEqual(books.value as? String, "12")
+
+    app.buttons["stats.year"].tap()
+    app.buttons["All time"].tap()
+    XCTAssertTrue(app.staticTexts["Completions by year"].waitForExistence(timeout: 5))
+    XCTAssertFalse(monthly.exists)
+  }
+
   func testStatsOfflineOffersRetry() {
     let app = launch("stats-offline")
     openStats(app)

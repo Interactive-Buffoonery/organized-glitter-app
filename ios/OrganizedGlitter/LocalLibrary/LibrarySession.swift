@@ -72,12 +72,12 @@ final class LibrarySession {
     analytics?.capture(event, properties: properties, accountID: userID)
   }
 
-  func statsSnapshot(year: Int) async throws -> StatsSnapshot {
+  func statsReports(selection: StatsSelection) async throws -> [StatsReport] {
     try checkActive()
     do {
-      let snapshot = try await client.statsSnapshot(year: year, userID: userID)
+      let reports = try await client.statsReports(selection: selection, userID: userID)
       try checkActive()
-      return snapshot
+      return reports
     } catch {
       try checkActive()
       await recoverHistoryAuthentication(after: error)

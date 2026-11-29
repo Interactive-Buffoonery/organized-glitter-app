@@ -101,7 +101,7 @@
         return
       }
       let scenario = Self.scenario ?? "populated"
-      if url.path == "/api/stats/summary" || url.path == "/api/stats/coloring/summary" {
+      if url.path.hasPrefix("/api/stats/") {
         if scenario == "stats-offline" {
           client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
           return
@@ -109,7 +109,40 @@
         let year = Int(URLComponents(url: url, resolvingAgainstBaseURL: false)?
           .queryItems?.first(where: { $0.name == "year" })?.value ?? "") ?? 2026
         let coloring = url.path.contains("/coloring/")
-        let currentYear = Calendar(identifier: .gregorian).component(.year, from: .now)
+        let currentYear = StatsTimeScope.currentYear
+        let generatedAt = "2026-10-10T12:00:00.000Z"
+        if url.path.hasSuffix("/completions/yearly") {
+          let years = (currentYear - 2...currentYear).enumerated().map { index, year in
+            ["year": year, "count": index + 1, "cumulativeCount": [1, 3, 6][index]]
+          }
+          respond(object: ["generatedAt": generatedAt, "total": 6, "years": years])
+          return
+        }
+        if url.path.hasSuffix("/completions") {
+          let count = coloring ? 7 : year == currentYear ? 5 : 2
+          let months: [[String: Any]] = DateFormatter().shortMonthSymbols.enumerated().map { index, label in
+            ["month": index + 1, "label": label, "count": index == 0 ? count : 0,
+             "previousYearCount": index == 0 ? 2 : 0, "previousYearDelta": index == 0 ? count - 2 : 0,
+             "averageCompletionDays": index == 0 ? 2.5 as Any : NSNull()]
+          }
+          respond(object: ["generatedAt": generatedAt, "year": year, "total": count, "months": months])
+          return
+        }
+        if url.path.hasSuffix("/completion-times") {
+          respond(object: coloring
+            ? ["averageBookDwellDays": 12, "averagePageCompletionDays": 2.5]
+            : ["averageStashDwellDays": 9, "averageTimeToStartDays": 14, "averageCompletionDays": 2.5])
+          return
+        }
+        if url.path.hasSuffix("/collection") {
+          respond(object: coloring
+            ? ["topPublishers": [["label": "Fictional Press", "count": 3]], "topIllustrators": [],
+               "topTags": [], "topMediums": [], "bookStatusSplit": [], "pageStatusSplit": [],
+               "completionBuckets": []]
+            : ["topCompanies": [["label": "Fictional Studio", "count": 4]], "topArtists": [],
+               "topTags": [], "drillShapeSplit": [], "kitCategorySplit": [], "sizeBuckets": []])
+          return
+        }
         let metrics: [String: Int] = coloring
           ? ["totalBooks": 12, "completedPagesThisYear": 7, "activePages": 2,
             "inStash": 4, "allTimeCompletedPages": 19, "wishlistSize": 3]
