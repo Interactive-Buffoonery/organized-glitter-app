@@ -136,7 +136,7 @@ struct MysteryPageTests {
     #expect(await model.updateFields(try MysteryRevealWrite.reveal(subject: "Garden", day: "2026-10-10", today: "2026-10-10")))
     guard case .page(let revealed) = model.item else { Issue.record("Expected page"); return }
     #expect(revealed.revealedSubject == "Garden")
-    #expect(revealed.revealedAt == "2026-10-10")
+    #expect(revealed.revealedAt == "2026-10-10 00:00:00.000Z")
     #expect(await model.updateFields(MysteryRevealWrite.hide))
     guard case .page(let hidden) = model.item else { Issue.record("Expected page"); return }
     #expect(hidden.revealedSubject == "")

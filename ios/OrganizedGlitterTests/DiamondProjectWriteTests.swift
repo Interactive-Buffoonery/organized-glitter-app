@@ -185,7 +185,14 @@ struct DiamondProjectWriteTests {
     draft.sourceURL = "example.com/x"
     let object = try encodedObject(DiamondProjectWrite.make(
       userID: "user-1", baseline: baseline, draft: draft, isCreate: true))
-    #expect(object.count == 13)
+    #expect(Set(object.keys) == [
+      "user", "title", "status", "kit_category", "drill_shape", "company", "artist",
+      "width", "height", "total_diamonds", "color_count", "source_url", "general_notes",
+      "date_purchased", "date_received", "date_started", "date_completed",
+    ])
+    for date in ["date_purchased", "date_received", "date_started", "date_completed"] {
+      #expect(object[date] as? String == "")
+    }
     #expect(object["source_url"] as? String == "https://example.com/x")
     #expect(object["general_notes"] as? String == "")
     #expect(object["width"] as? Double == 0)

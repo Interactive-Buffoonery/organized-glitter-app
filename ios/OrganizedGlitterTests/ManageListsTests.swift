@@ -86,6 +86,8 @@ struct ManageListsTests {
       artistProject("one", artist: "artist-a", status: "wishlist"),
       artistProject("two", artist: "artist-a", status: "progress"),
       artistProject("three", artist: "artist-b", status: "progress"),
+      artistProject("archived", artist: "artist-a", status: "archived"),
+      artistProject("destashed", artist: "artist-a", status: "destashed"),
     ]
     for project in projects {
       try await library.store.ingest(.diamond(project), scope: library.scope)
@@ -94,7 +96,7 @@ struct ManageListsTests {
     let model = LibraryModel(library: library)
     await model.load()
     let counts = ManagedListEntry.artistCounts(in: library.items + [.diamond(unowned)], userID: library.userID)
-    #expect(counts == ["artist-a": 2, "artist-b": 1])
+    #expect(counts == ["artist-a": 4, "artist-b": 1])
 
     model.statusFilter = "progress"
     model.filters.companyID = "unrelated"
@@ -106,10 +108,10 @@ struct ManageListsTests {
     #expect(!LibraryPresentation.craft(.books).accepts(request))
     model.apply(request)
     await model.load()
-    #expect(model.filters == LibraryFilters(artistID: "artist-a"))
+    #expect(model.filters == LibraryFilters(artistID: "artist-a", includeArchived: true, includeDestashed: true))
     #expect(model.statusFilter == nil)
     #expect(model.committedSearch.isEmpty)
-    #expect(Set(model.items.map(\.recordID)) == ["one", "two"])
+    #expect(Set(model.items.map(\.recordID)) == ["one", "two", "archived", "destashed"])
     #expect(model.items.count == counts["artist-a"])
   }
 

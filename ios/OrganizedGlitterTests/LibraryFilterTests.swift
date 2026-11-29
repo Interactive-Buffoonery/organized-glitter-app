@@ -235,7 +235,7 @@ struct LibraryFilterTests {
     }
     let model = LibraryModel(library: library)
     await model.load()
-    #expect(model.items.map(\.recordID) == ["full", "mini"])
+    #expect(model.items.map(\.recordID) == ["mini", "full"])
     #expect(model.allStatusCount == 2)
     #expect(model.statusCounts["archived"] == 1)
     #expect(model.statusCounts["destashed"] == 1)
