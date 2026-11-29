@@ -311,7 +311,27 @@ struct LibraryShelf: Identifiable {
 struct LibraryRequest: Equatable {
   let id = UUID()
   let section: LibrarySection
-  let status: String
+  let selection: Selection
+
+  enum Selection: Equatable {
+    case status(String)
+    case artist(String)
+  }
+
+  init(section: LibrarySection, status: String) {
+    self.section = section
+    selection = .status(status)
+  }
+
+  init(artistID: String) {
+    section = .diamonds
+    selection = .artist(artistID)
+  }
+
+  var status: String? {
+    guard case .status(let status) = selection else { return nil }
+    return status
+  }
 }
 
 @MainActor
@@ -443,6 +463,11 @@ final class LibraryModel {
     searchText = ""
     committedSearch = ""
     statusFilter = request.status
+    if case .artist(let id) = request.selection {
+      filters.artistID = id
+      filters.includeArchived = true
+      filters.includeDestashed = true
+    }
     sort = defaultSort
     listingEpoch += 1
   }
