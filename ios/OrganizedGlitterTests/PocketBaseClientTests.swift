@@ -98,6 +98,49 @@ struct PocketBaseClientTests {
     #expect(PocketBaseClientURLProtocol.requests.isEmpty)
   }
 
+  @Test
+  func colorReferenceNotesSendBaselineAndDecodeRemovalOfEmptyRecord() async throws {
+    let client = await accountClient(responses: [(200, #"{"reference":null}"#)])
+    let saved = try await client.saveColorReference(
+      pageID: "page-one", userID: "account-owner", change: .notes("", baseline: "Original note"))
+
+    #expect(saved == nil)
+    let request = try #require(PocketBaseClientURLProtocol.requests.first)
+    #expect(request.url?.path == "/api/coloring/pages/page-one/color-reference")
+    #expect(request.httpMethod == "POST")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "account-token")
+    let body = String(decoding: PocketBaseClientURLProtocol.requestBodies[0], as: UTF8.self)
+    #expect(body.contains("name=\"action\"\r\n\r\nnotes\r\n"))
+    #expect(body.contains("name=\"baselineNotes\"\r\n\r\nOriginal note\r\n"))
+    #expect(body.contains("name=\"notes\"\r\n\r\n\r\n"))
+  }
+
+  @Test
+  func colorReferenceUploadRetriesTheSameReceiptAndPhotoFields() async throws {
+    let records = #"{"reference":{"id":"reference","page":"page-one","user":"account-owner","notes":"","photos":["strip-a.jpg","strip-b.jpg"]}}"#
+    let client = await accountClient(responses: [(503, "{}"), (200, records)])
+    let requestID = UUID()
+    let change = ColorReferenceChange.upload([
+      ProcessedDetailPhoto(data: Data([1]), fileName: "strip-a.jpg", contentType: "image/jpeg"),
+      ProcessedDetailPhoto(data: Data([2]), fileName: "strip-b.jpg", contentType: "image/jpeg"),
+    ], requestID: requestID)
+
+    await #expect(throws: APIError.tryLater) {
+      try await client.saveColorReference(pageID: "page-one", userID: "account-owner", change: change)
+    }
+    let saved = try await client.saveColorReference(
+      pageID: "page-one", userID: "account-owner", change: change)
+    #expect(saved?.photos == ["strip-a.jpg", "strip-b.jpg"])
+
+    let bodies = PocketBaseClientURLProtocol.requestBodies.map { String(decoding: $0, as: UTF8.self) }
+    #expect(bodies.count == 2)
+    for body in bodies {
+      #expect(body.contains("name=\"requestId\"\r\n\r\n\(requestID.uuidString)\r\n"))
+      #expect(body.contains("name=\"photos\"; filename=\"strip-a.jpg\""))
+      #expect(body.contains("name=\"photos\"; filename=\"strip-b.jpg\""))
+    }
+  }
+
   private func accountClient(responses: [(Int, String)]) async -> PocketBaseClient {
     PocketBaseClientURLProtocol.requests = []
     PocketBaseClientURLProtocol.requestBodies = []

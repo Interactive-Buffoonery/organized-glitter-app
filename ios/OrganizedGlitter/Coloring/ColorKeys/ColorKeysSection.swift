@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// "Colors used" on a coloring page: the symbol key the user is coloring from.
+/// The editable symbol key on the Colors screen.
 struct ColorKeysSection: View {
   @Environment(\.accountEmail) private var accountEmail
   @Environment(\.connectionAvailable) private var connectionAvailable
@@ -11,40 +11,24 @@ struct ColorKeysSection: View {
   @Environment(\.theme) private var theme
   @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = 40
 
-  @State private var model: ColorKeysModel
+  let model: ColorKeysModel
+  @Binding var entry: ColorKeyEntryTarget?
+  let onEdit: (String) -> Void
   @State private var sheet: ColorKeySheet?
   @State private var copyCount = 0
   /// Prefills a symbol request, such as "Book · Page 3".
   let bookLabel: String
 
-  init(library: LibrarySession, pageID: String, bookLabel: String) {
-    _model = State(initialValue: ColorKeysModel(library: library, pageID: pageID))
-    self.bookLabel = bookLabel
-  }
+  @State private var requestedKey: ColorKeyRecord?
 
   var body: some View {
-    // The section lives in a lazy stack, so load once rather than on every scroll back.
-    content
-      .environment(\.symbolRequestThumbnails, requestThumbnails)
-      .task { if model.loadState == .idle { await model.load() } }
-  }
-
-  private var requestThumbnails: [String: URL] {
-    model.requests.compactMapValues { request in
-      protectedFiles?.url(collection: SymbolRequestRecord.collection, recordID: request.id,
-        filename: request.photo, thumb: "96x96f")
-    }
+    section
+      .environment(\.symbolRequestThumbnails, model.requestThumbnails(using: protectedFiles))
+      .task { await model.loadHistoryIfNeeded() }
   }
 
   private var requester: SymbolRequester {
     SymbolRequester(bookLabel: bookLabel, email: accountEmail, send: model.sendRequest)
-  }
-
-  @ViewBuilder
-  private var content: some View {
-    if model.loadState != .unavailable {
-      section
-    }
   }
 
   private var section: some View {
@@ -55,15 +39,15 @@ struct ColorKeysSection: View {
         ProgressView("Loading colors…")
           .frame(maxWidth: .infinity, alignment: .leading)
       default:
-        if model.loadState == .failed {
+        if model.loadState == .failed || model.loadState == .unavailable {
           AccessibleErrorLabel(message: "Couldn’t load colors.")
           Button("Try again") { Task { await model.load() } }
             .accessibilityIdentifier("colorKeys.retry")
         }
-        if !model.keys.isEmpty {
+        if !model.keys.isEmpty || entry != nil {
           rows
           if let message = model.reorderError { AccessibleErrorLabel(message: message) }
-        } else if model.loadState != .failed {
+        } else if model.loadState == .loaded {
           emptyState
         }
       }
@@ -73,7 +57,7 @@ struct ColorKeysSection: View {
       sheetContent(sheet)
         .task { await model.loadHistoryIfNeeded() }
         .environment(\.connectionAvailable, connectionAvailable)
-        .environment(\.symbolRequestThumbnails, requestThumbnails)
+        .environment(\.symbolRequestThumbnails, model.requestThumbnails(using: protectedFiles))
     }
     .sensoryFeedback(.success, trigger: copyCount)
   }
@@ -82,7 +66,7 @@ struct ColorKeysSection: View {
     let layout = dynamicTypeSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout())
     return layout {
-      Text("Colors used")
+      Text("Color key")
         .font(.karla(.title3).weight(.semibold))
         .foregroundStyle(theme.foreground)
         .accessibilityAddTraits(.isHeader)
@@ -100,16 +84,19 @@ struct ColorKeysSection: View {
           sheet = .picker(position: model.nextPosition)
         }
         .frame(minHeight: 44)
-        .disabledWhileFormPresented(formDrawer, or: !connectionAvailable || model.isSaving)
+        .disabledWhileFormPresented(formDrawer, or: !connectionAvailable || model.isSaving || entry != nil)
         .accessibilityIdentifier("colorKeys.add")
         if model.keys.count > 1 {
           Button("Sort", systemImage: "arrow.up.arrow.down") {
             formDrawer.present(detents: [.medium, .large]) { ColorKeyReorderPanel(model: model) }
           }
           .frame(minHeight: 44)
-          .disabledWhileFormPresented(formDrawer, or: !connectionAvailable || model.isSaving)
+          .disabledWhileFormPresented(formDrawer, or: !connectionAvailable || model.isSaving || entry != nil)
           .accessibilityIdentifier("colorKeys.reorder")
         }
+        Text("\(model.keys.filter { !$0.code.isEmpty }.count) of \(model.keys.count) filled in")
+          .font(.karla(.caption))
+          .foregroundStyle(theme.pageSecondaryForeground)
       }
     }
     .font(.karla(.body))
@@ -134,21 +121,53 @@ struct ColorKeysSection: View {
   private var rows: some View {
     VStack(spacing: 0) {
       ForEach(model.keys) { key in
-        Button {
-          sheet = .entry(key.write, id: key.id)
-        } label: {
-          ColorKeyRow(key: key, symbolSize: symbolSize)
+        Group {
+          if let entry, entry.recordID == key.id {
+            editor(entry)
+          } else {
+            Button {
+              if entry == nil {
+                open(ColorKeyEntryTarget(write: key.write, recordID: key.id))
+              } else {
+                requestedKey = key
+              }
+            } label: {
+              ColorKeyRow(key: key, symbolSize: symbolSize)
+            }
+            .buttonStyle(.plain)
+            .disabledWhileFormPresented(formDrawer, or: model.isSaving || !connectionAvailable)
+            .accessibilityHint("Edit color")
+            .accessibilityIdentifier("colorKeys.row.\(key.position)")
+          }
         }
-        .buttonStyle(.plain)
-        // An editor opened mid-reorder would hold the row's old position.
-        .disabledWhileFormPresented(formDrawer, or: model.isSaving)
-        .accessibilityHint("Edit color")
-        .accessibilityIdentifier("colorKeys.row.\(key.position)")
+        .id(key.id)
         if key.id != model.keys.last?.id { Divider() }
+      }
+      if let entry, entry.recordID == nil || !model.keys.contains(where: { $0.id == entry.recordID }) {
+        editor(entry).id(entry.id)
       }
     }
     .padding(.horizontal, 16)
     .background(theme.card, in: .rect(cornerRadius: Theme.Radius.medium))
+  }
+
+  private func editor(_ target: ColorKeyEntryTarget) -> some View {
+    ColorKeyInlineEditor(model: model, initial: target.write, id: target.recordID, requester: requester,
+      requestedKey: $requestedKey, onClose: { entry = nil }) { saved, advance in
+      if advance, let next = model.key(after: saved) {
+        open(ColorKeyEntryTarget(write: next.write, recordID: next.id))
+      } else {
+        entry = nil
+      }
+    } onSwitch: { key in
+      open(ColorKeyEntryTarget(write: key.write, recordID: key.id))
+    }
+    .id("inline-\(target.id)")
+  }
+
+  private func open(_ target: ColorKeyEntryTarget) {
+    entry = target
+    onEdit(target.id)
   }
 
   @ViewBuilder
@@ -161,31 +180,28 @@ struct ColorKeysSection: View {
       }
     case .picker(let position):
       SymbolPickerSheet(recentSymbols: model.recentSymbols, requester: requester) { symbol in
-        self.sheet = .entry(model.newKey(symbol: symbol, position: position), id: nil)
-      }
-    case .entry(let write, let id):
-      ColorKeyEntrySheet(model: model, initial: write, id: id, requester: requester) { saved, advance in
-        guard advance else { return self.sheet = nil }
-        if let next = model.key(after: saved) {
-          self.sheet = .entry(next.write, id: next.id)
-        } else {
-          self.sheet = .picker(position: model.nextPosition)
-        }
+        self.sheet = nil
+        open(ColorKeyEntryTarget(write: model.newKey(symbol: symbol, position: position), recordID: nil))
       }
     }
   }
 }
 
-enum ColorKeySheet: Identifiable {
+struct ColorKeyEntryTarget: Identifiable {
+  let write: ColorKeyWrite
+  let recordID: String?
+
+  var id: String { recordID ?? "new-color-key" }
+}
+
+private enum ColorKeySheet: Identifiable {
   case setup
   case picker(position: Int)
-  case entry(ColorKeyWrite, id: String?)
 
   var id: String {
     switch self {
     case .setup: "setup"
     case .picker(let position): "picker-\(position)"
-    case .entry(let write, let id): "entry-\(id ?? "new-\(write.position)")"
     }
   }
 }
@@ -229,7 +245,7 @@ struct ColorKeyReorderPanel: View {
   }
 }
 
-private struct ColorKeyRow: View {
+struct ColorKeyRow: View {
   @Environment(\.theme) private var theme
   let key: ColorKeyRecord
   let symbolSize: CGFloat

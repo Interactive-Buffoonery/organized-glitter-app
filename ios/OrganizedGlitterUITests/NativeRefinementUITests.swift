@@ -310,16 +310,18 @@ final class NativeRefinementUITests: XCTestCase {
     makeHittable(saveNext, in: app)
     saveNext.tap()
 
-    XCTAssertTrue(app.navigationBars["Edit color"].waitForExistence(timeout: 5))
     let nextCode = app.textFields["colorKeys.entry.code"]
-    XCTAssertEqual(nextCode.value as? String, "Code")
+    let nextReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Code"), object: nextCode)
+    XCTAssertEqual(XCTWaiter.wait(for: [nextReady], timeout: 5), .completed)
     nextCode.tap()
     nextCode.typeText("B0")
     let suggestion = app.buttons["Use B000 Pale porcelain"]
     XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
     suggestion.tap()
     XCTAssertEqual(app.textFields["colorKeys.entry.colorName"].value as? String, "Pale porcelain")
-    button("colorKeys.entry.save", in: app).tap()
+    let saveColor = button("colorKeys.entry.save", in: app)
+    makeHittable(saveColor, in: app)
+    saveColor.tap()
 
     XCTAssertTrue(first.waitForExistence(timeout: 5))
     XCTAssertTrue(first.label.hasPrefix("One, B000, Pale porcelain"))
@@ -338,8 +340,9 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(psi.waitForExistence(timeout: 5))
     XCTAssertEqual(psi.label, "Psi")
     psi.tap()
-    XCTAssertTrue(app.navigationBars["Add color"].waitForExistence(timeout: 5))
-    button("colorKeys.entry.save", in: app).tap()
+    XCTAssertTrue(app.textFields["colorKeys.entry.code"].waitForExistence(timeout: 5))
+    makeHittable(saveColor, in: app)
+    saveColor.tap()
 
     let added = button("colorKeys.row.33", in: app)
     XCTAssertTrue(added.waitForExistence(timeout: 5))
@@ -381,6 +384,7 @@ final class NativeRefinementUITests: XCTestCase {
   func testColorKeysSendSymbolPhoto() throws {
     let app = launchFixture()
     openFirstDesignPage(in: app)
+    openColors(in: app)
 
     let addFirst = button("colorKeys.addFirst", in: app)
     XCTAssertTrue(addFirst.waitForExistence(timeout: 5))
@@ -414,9 +418,11 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("colorkeys-06-request")
     button("symbolRequest.send", in: app).tap()
 
-    XCTAssertTrue(app.navigationBars["Add color"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.textFields["colorKeys.entry.code"].waitForExistence(timeout: 10))
     try capture("colorkeys-07-request-entry")
-    button("colorKeys.entry.save", in: app).tap()
+    let saveColor = button("colorKeys.entry.save", in: app)
+    makeHittable(saveColor, in: app)
+    saveColor.tap()
     let row = button("colorKeys.row.0", in: app)
     XCTAssertTrue(row.waitForExistence(timeout: 5))
     XCTAssertTrue(row.label.hasPrefix("Requested symbol, No code yet"))
@@ -444,6 +450,59 @@ final class NativeRefinementUITests: XCTestCase {
     first.tap()
     XCTAssertTrue(app.textFields["colorKeys.entry.code"].waitForExistence(timeout: 5))
     try capture("colorkeys-ax5-entry")
+  }
+
+  func testPageColorsEditsReferenceAndKeepsStripPinnedWhileEditing() {
+    let app = launchFixture(arguments: ["-fixture-color-reference"])
+    colorKeySetupButton(in: app).tap()
+    button("colorKeys.setup.save", in: app).tap()
+    let first = button("colorKeys.row.0", in: app)
+    makeHittable(first, in: app)
+    first.tap()
+
+    let pinned = button("colorReference.pinnedStrip", in: app)
+    XCTAssertTrue(pinned.waitForExistence(timeout: 5))
+    XCTAssertEqual(pinned.label, "Open color strip 1 of 2")
+    app.buttons["Next strip photo"].tap()
+    XCTAssertEqual(pinned.label, "Open color strip 2 of 2")
+
+    let second = button("colorKeys.row.1", in: app)
+    let code = app.textFields["colorKeys.entry.code"]
+    code.tap()
+    code.typeText("B000")
+    app.swipeUp()
+    XCTAssertTrue(pinned.isHittable)
+    makeHittable(second, in: app)
+    second.tap()
+    XCTAssertTrue(first.waitForExistence(timeout: 5))
+    XCTAssertTrue(first.label.hasPrefix("One, B000"))
+    XCTAssertEqual(pinned.label, "Open color strip 2 of 2")
+
+    let cancel = app.buttons["Cancel"]
+    makeHittable(cancel, in: app)
+    cancel.tap()
+    XCTAssertTrue(pinned.waitForNonExistence(timeout: 5))
+
+    let editNote = button("colorReference.editNote", in: app)
+    makeHittable(editNote, in: app)
+    editNote.tap()
+    let notes = element("colorReference.notes", in: app)
+    notes.tap()
+    notes.typeText(" Try blue.")
+    let saveNote = button("colorReference.saveNote", in: app)
+    makeHittable(saveNote, in: app)
+    saveNote.tap()
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Try blue."))
+      .firstMatch.waitForExistence(timeout: 5))
+
+    let remove = button("colorReference.remove.fixture-strip-2.jpg", in: app)
+    makeHittable(remove, in: app)
+    remove.tap()
+    let confirm = button("colorReference.confirmRemove", in: app)
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+    confirm.tap()
+    XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(button("colorReference.remove.fixture-strip-1.jpg", in: app).exists)
   }
 
   func testDiamondProgressNotePhotoRemovalKeepsCaption() {
@@ -520,10 +579,18 @@ final class NativeRefinementUITests: XCTestCase {
   /// Opens the first design page and brings its color key setup button on screen.
   private func colorKeySetupButton(in app: XCUIApplication) -> XCUIElement {
     openFirstDesignPage(in: app)
+    openColors(in: app)
     let setUp = button("colorKeys.setup", in: app)
     XCTAssertTrue(setUp.waitForExistence(timeout: 5))
     makeHittable(setUp, in: app)
     return setUp
+  }
+
+  private func openColors(in app: XCUIApplication) {
+    let colors = button("detail.page.colors", in: app)
+    makeHittable(colors, in: app)
+    colors.tap()
+    XCTAssertTrue(app.navigationBars["Colors"].waitForExistence(timeout: 5))
   }
 
   private func openLibrary(_ app: XCUIApplication) {
