@@ -149,16 +149,6 @@ enum ArchiveMetadata: String, CaseIterable {
   case key = "coloring-color-key"
   case asset
 
-  var order: Int {
-    switch self {
-    case .medium: 0
-    case .project, .book: 1
-    case .page, .projectNote: 2
-    case .pageNote, .reference, .key: 3
-    case .asset: 4
-    }
-  }
-
   var requiredText: String {
     switch self {
     case .project, .book: "title status"

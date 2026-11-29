@@ -7,9 +7,8 @@ struct ArchiveExportResult: Sendable {
   let warningCount: Int
 }
 
-@MainActor
 struct ArchiveExport {
-  private struct Photo {
+  private struct Photo: Sendable {
     let path: String
     let role: ArchiveRole
     let id: String
@@ -22,7 +21,7 @@ struct ArchiveExport {
     }
   }
 
-  private struct Source: Equatable {
+  private struct Source: Equatable, Sendable {
     let projects: [ArchiveObject]
     let books: [ArchiveObject]
     let pages: [ArchiveObject]
@@ -37,20 +36,27 @@ struct ArchiveExport {
 
   let transport: ArchiveTransport
 
+  @MainActor
   func create(progress: (Int, Int) -> Void) async throws -> ArchiveExportResult {
     let library = transport.library
     try library.checkArchiveAccess(writing: false)
     let source = try await readSource()
     let exportedAt = ISO8601DateFormatter().string(from: .now)
+    let draft = try await PreparedArchives.background {
+      var photos: [Photo] = []
+      let manifest = try buildManifest(source, exportedAt: exportedAt, photos: &photos)
+      guard photos.count <= ArchiveLimits.entries - 4 else { throw ArchiveError.limit }
+      try validateSourceManifest(manifest)
+      let csv = try csv(manifest: manifest, source: source)
+      return (manifest, photos, csv)
+    }
+    var manifest = draft.0
+    let photos = draft.1
+    let csv = draft.2
     let workspace = try ArchiveWorkspace()
     let url = workspace.url.appending(path: "organized-glitter-export-\(exportedAt.prefix(10)).zip")
     let writer = try ArchiveZIPWriter(url: url)
-    var photos: [Photo] = []
-    var manifest = try buildManifest(source, exportedAt: exportedAt, photos: &photos)
-    guard photos.count <= ArchiveLimits.entries - 4 else { throw ArchiveError.limit }
-
-    try validateSourceManifest(manifest)
-    for (name, data) in csv(manifest: manifest, source: source) { try writer.add(name, data) }
+    for (name, data) in csv { try writer.add(name, data) }
     var warnings: [ArchiveValue] = []
     var token = photos.isEmpty ? "" : try await library.client.archiveFileToken(scope: library.scope)
     var renewal = Date.now.addingTimeInterval(ProtectedFileAccess.renewalDelay(for: token))
@@ -102,6 +108,7 @@ struct ArchiveExport {
       fingerprint: "")
   }
 
+  @MainActor
   private func optionalPhoto(_ download: () async throws -> Data) async throws -> Data? {
     do { return try await download() }
     catch {
@@ -110,6 +117,7 @@ struct ArchiveExport {
     }
   }
 
+  @MainActor
   private func requirePhotoFailureCanContinue(_ error: Error) throws {
     try transport.library.checkArchiveAccess(writing: false)
     if error is CancellationError || error is ArchiveError || error as? APIError == .cancelled {
@@ -117,21 +125,31 @@ struct ArchiveExport {
     }
   }
 
+  @MainActor
   private func readSource() async throws -> Source {
     let owner = transport.owner
     let user = transport.library.userID
-    let projects = try await transport.rows("projects", filter: owner, expand: "company,artist")
-    let books = try await transport.rows("coloring_books", filter: owner, expand: "publisher,illustrator")
-    let pages = try await transport.rows("coloring_pages",
+    var bytesLeft = 2 * ArchiveLimits.entry
+    func read(
+      _ collection: String, filter: String, expand: String? = nil, limit: Int = 10_000
+    ) async throws -> [ArchiveObject] {
+      let rows = try await transport.rows(collection, filter: filter, expand: expand, limit: limit,
+        byteLimit: min(ArchiveLimits.entry, bytesLeft))
+      for row in rows { bytesLeft -= row.canonical.utf8.count }
+      return rows
+    }
+    let projects = try await read("projects", filter: owner, expand: "company,artist")
+    let books = try await read("coloring_books", filter: owner, expand: "publisher,illustrator")
+    let pages = try await read("coloring_pages",
       filter: PocketBaseFilter.equals(.bookUser, user), limit: 100_000)
-    let mediums = try await transport.rows("coloring_mediums", filter: owner)
-    let projectNotes = try await transport.rows("progress_notes",
+    let mediums = try await read("coloring_mediums", filter: owner)
+    let projectNotes = try await read("progress_notes",
       filter: PocketBaseFilter.equals(.projectUser, user))
-    let pageNotes = try await transport.rows("coloring_page_progress_notes", filter: owner)
-    let references = try await transport.rows("coloring_page_color_references", filter: owner)
-    let keys = try await transport.rows("coloring_page_color_keys", filter: owner, limit: 100_000)
-    let projectTags = try await transport.rows("project_tags", filter: PocketBaseFilter.equals(.projectUser, user), expand: "tag")
-    let bookTags = try await transport.rows("coloring_book_tags", filter: PocketBaseFilter.equals(.bookUser, user), expand: "tag")
+    let pageNotes = try await read("coloring_page_progress_notes", filter: owner)
+    let references = try await read("coloring_page_color_references", filter: owner)
+    let keys = try await read("coloring_page_color_keys", filter: owner, limit: 100_000)
+    let projectTags = try await read("project_tags", filter: PocketBaseFilter.equals(.projectUser, user), expand: "tag")
+    let bookTags = try await read("coloring_book_tags", filter: PocketBaseFilter.equals(.bookUser, user), expand: "tag")
     guard (projects + books + mediums + pageNotes + references + keys).allSatisfy({ $0.text("user") == user })
     else { throw ArchiveError.accountChanged }
     return Source(projects: projects, books: books, pages: pages, mediums: mediums,
@@ -177,6 +195,7 @@ struct ArchiveExport {
       let id = row.text("id")
       let base = "photos/projects/\(id)"
       var result = row.archiveRecord(prefix: "project", mapping: Self.projectFields)
+      if result.text("kitCategory").isEmpty { result["kitCategory"] = nil }
       result["company"] = row.relationName("company")
       result["artist"] = row.relationName("artist")
       result["tags"] = .array((projectTags[id] ?? []).compactMap { $0.relationName("tag") })
@@ -254,7 +273,7 @@ struct ArchiveExport {
     return manifest
   }
 
-  private func csv(manifest: ArchiveObject, source: Source) -> [(String, Data)] {
+  private func csv(manifest: ArchiveObject, source: Source) throws -> [(String, Data)] {
     let mediumNames = Dictionary(grouping: source.mediums) { "coloring-medium:\($0.text("id"))" }
     let projectSource = Dictionary(grouping: source.projects) { $0.text("id") }
     let projectCSV = manifest.objects("diamondProjects").map { archived in
@@ -282,11 +301,11 @@ struct ArchiveExport {
       }
     }
     return [
-      ("diamond-projects.csv", Self.csvData(
+      ("diamond-projects.csv", try Self.csvData(
         "Title|Status|Company|Artist|Width|Height|Drill Shape|Canvas Type|Drill Type|Total Diamonds|# of Colors|Type of Kit|Source URL|Date Purchased|Date Received|Date Started|Date Completed|General Notes|Tags", projectCSV)),
-      ("coloring-books.csv", Self.csvData(
+      ("coloring-books.csv", try Self.csvData(
         "Title|Publisher|Illustrator|Series|Theme|ISBN|Total Pages|Status|Date Purchased|Date Started|Date Completed|Tags", bookCSV)),
-      ("coloring-pages.csv", Self.csvData(
+      ("coloring-pages.csv", try Self.csvData(
         "Book Title|Publisher|Illustrator|Page Number|Status|Mediums|Revealed Subject|Revealed At|Started At|Completed At|Photo Count|Progress Note Count", pageCSV)),
     ]
   }
@@ -306,15 +325,20 @@ struct ArchiveExport {
     }
   }
 
-  private static func csvData(_ header: String, _ records: [[String]]) -> Data {
+  private static func csvData(_ header: String, _ records: [[String]]) throws -> Data {
     let triggers: Set<Character> = ["=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠", "'"]
-    let rows = records.map { row in
-      row.map { value in
+    var data = Data(header.replacingOccurrences(of: "|", with: ",").utf8)
+    for row in records {
+      try Task.checkCancellation()
+      let line = row.map { value in
         let safe = value.first.map(triggers.contains) == true ? "'" + value : value
         return "\"" + safe.replacingOccurrences(of: "\"", with: "\"\"") + "\""
       }.joined(separator: ",")
+      guard line.utf8.count < ArchiveLimits.entry - data.count else { throw ArchiveError.limit }
+      data.append(10)
+      data.append(contentsOf: line.utf8)
     }
-    return Data(([header.replacingOccurrences(of: "|", with: ",")] + rows).joined(separator: "\n").utf8)
+    return data
   }
 
   private static let projectFields = [

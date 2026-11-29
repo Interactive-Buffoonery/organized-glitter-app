@@ -129,9 +129,10 @@ struct ArchiveTransferView: View {
   private func resultSection(_ result: ArchiveRestoreReport) -> some View {
     Section(result.stopped ? "Restore stopped" : result.issueCount > 0 ? "Restore finished with issues" : "Restore finished") {
       if restoredPartCount > 0 {
-        Text("Selected parts \(restoredParts.map(String.init).joined(separator: ", ")) of \(restoredPartCount)")
+        let selected = Set(restoredParts)
+        Text("Selected \(selected.count) of \(restoredPartCount) backup parts")
         if restoredParts.count < restoredPartCount {
-          let missing = (1...restoredPartCount).filter { !Set(restoredParts).contains($0) }
+          let missing = (1...restoredPartCount).filter { !selected.contains($0) }
           let listed = missing.prefix(20).map(String.init).joined(separator: ", ")
           Text("Missing parts \(listed)\(missing.count > 20 ? " and \(missing.count - 20) more" : "")")
         }
@@ -146,7 +147,7 @@ struct ArchiveTransferView: View {
       if result.issueCount > result.issues.count {
         Text("\(result.issueCount - result.issues.count) more issues")
       }
-      if result.stopped { Text("Retry the same ZIP to continue from confirmed changes.") }
+      if result.stopped { Text("Retry the same archive files to continue from confirmed changes.") }
     }
   }
 

@@ -47,7 +47,7 @@ struct ArchiveTransport {
 
   func rows(
     _ collection: String, filter: String, expand: String? = nil, fields: String? = nil,
-    limit: Int = 10_000
+    limit: Int = 10_000, byteLimit: Int = ArchiveLimits.entry
   ) async throws -> [ArchiveObject] {
     var page = 1
     var records: [ArchiveObject] = []
@@ -69,7 +69,7 @@ struct ArchiveTransport {
       let rows = values.compactMap(\.object)
       guard rows.count == values.count else { throw ArchiveError.invalidResponse }
       for row in rows { bytes += row.canonical.utf8.count }
-      guard bytes <= ArchiveLimits.entry else { throw ArchiveError.limit }
+      guard bytes <= byteLimit else { throw ArchiveError.limit }
       records.append(contentsOf: rows)
       if page >= totalPages { break }
       page += 1

@@ -44,8 +44,6 @@ enum ArchiveLimits {
 
 struct ArchiveZIP: Sendable {
   struct Entry: Sendable {
-    let path: String
-    let flags: UInt16
     let method: UInt16
     let crc: UInt32
     let compressedSize: Int
@@ -128,7 +126,7 @@ struct ArchiveZIP: Sendable {
       occupied.append(location..<(payload + compressed))
       if !folder {
         found[name] = Entry(
-          path: name, flags: flags, method: method, crc: crc,
+          method: method, crc: crc,
           compressedSize: compressed, size: expanded, offset: payload)
       }
       offset = next

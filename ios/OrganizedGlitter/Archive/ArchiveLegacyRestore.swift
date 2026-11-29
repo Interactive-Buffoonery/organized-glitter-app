@@ -152,6 +152,8 @@ final class ArchiveLegacyRestore {
   private func parents(
     _ rows: [ArchiveObject], stored: [ArchiveObject], project: Bool, recovery: ArchiveRecovery
   ) throws -> [Parent] {
+    guard stored.allSatisfy({ $0.text("user") == transport.library.userID && ArchivePart.isID($0.text("id")) })
+    else { throw ArchiveError.accountChanged }
     let storedByID = Dictionary(grouping: stored) { $0.text("id") }
     let byNaturalKey = Dictionary(grouping: stored) { parentKey($0, project: project, stored: true) }
     let plannedIDs = Set(rows.map { identity($0.text("ref")) })
@@ -388,7 +390,8 @@ final class ArchiveLegacyRestore {
     ]
   }
 
-  private func gallery(_ paths: [String], current: [String], id: String) async throws {
+  private func gallery(_ references: [String], current: [String], id: String) async throws {
+    let paths = references.filter { zip.entries[$0] != nil }
     guard !paths.isEmpty else { return }
     let url = ArchiveTransport.records("coloring_pages", id)
     let marker = { (path: String) in "ogarchive_" + String(ArchiveRecovery.hash(self.archive.fingerprint + ":" + path).prefix(20)) }
@@ -453,6 +456,9 @@ final class ArchiveLegacyRestore {
     guard !title.isEmpty else { return nil }
     if nameCache[collection] == nil {
       let rows = try await transport.rows(collection, filter: transport.owner, fields: "id,name,user")
+      guard rows.allSatisfy({ $0.text("user") == transport.library.userID }) else {
+        throw ArchiveError.accountChanged
+      }
       nameCache[collection] = Dictionary(grouping: rows) { normalized($0.text("name")) }
     }
     let key = normalized(name)
