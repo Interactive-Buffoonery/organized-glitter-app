@@ -77,9 +77,7 @@ struct ProgressNoteEntry: View {
       if isEditing {
         DatePicker("Date", selection: draftDate, displayedComponents: .date)
           .environment(\.calendar, Calendar(identifier: .gregorian))
-        TextField("Caption", text: $draftContent, axis: .vertical)
-          .lineLimit(3...8)
-          .accessibilityIdentifier("progressNote.captionEditor")
+        FormattedNoteField(title: "Caption", text: $draftContent, identifier: "progressNote.captionEditor")
         HStack {
           Button("Cancel") { isEditing = false; errorMessage = nil }
             .disabled(isSaving)
@@ -447,8 +445,7 @@ struct ProgressNoteEditor: View {
             DatePicker("Date", selection: pickerDate, displayedComponents: .date)
               .environment(\.calendar, Calendar(identifier: .gregorian))
               .onAppear { if date == nil { date = selectedDay } }
-            TextField("Caption (optional)", text: $content, axis: .vertical)
-              .lineLimit(3...8)
+            FormattedNoteField(title: "Caption (optional)", text: $content)
             Text("Add a photo, a caption, or both.")
               .font(.karla(.footnote))
               .foregroundStyle(theme.pageSecondaryForeground)

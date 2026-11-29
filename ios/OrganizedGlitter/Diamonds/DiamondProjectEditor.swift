@@ -29,7 +29,7 @@ struct DiamondProjectDraft: Equatable {
     totalDiamonds = Self.numberText(project?.totalDiamonds)
     colorCount = Self.numberText(project?.colorCount)
     sourceURL = project?.sourceURL ?? ""
-    generalNotes = project?.generalNotes?.plainTextFromHTML ?? ""
+    generalNotes = project?.generalNotes?.projectNoteSource ?? ""
     title = project?.title ?? ""
     status = project?.status ?? "wishlist"
     datePurchased = project?.datePurchased.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
@@ -82,19 +82,6 @@ struct DiamondProjectDraft: Equatable {
 
   var sourceValidationMessage: String? {
     Self.normalizedSourceURL(sourceURL) == nil ? "Enter a valid http or https link, or leave it empty." : nil
-  }
-
-  static func notesHTML(_ text: String) -> String {
-    guard !text.isEmpty else { return "" }
-    let escaped = text.replacingOccurrences(of: "&", with: "&amp;")
-      .replacingOccurrences(of: "<", with: "&lt;")
-      .replacingOccurrences(of: ">", with: "&gt;")
-      .replacingOccurrences(of: "\"", with: "&quot;")
-      .replacingOccurrences(of: "\r\n", with: "\n")
-      .replacingOccurrences(of: "\r", with: "\n")
-    return escaped.components(separatedBy: "\n\n")
-      .map { "<p>" + $0.replacingOccurrences(of: "\n", with: "<br>") + "</p>" }
-      .joined(separator: "\n")
   }
 
   func matchesSavedRecord(_ record: DiamondProjectRecord) -> Bool {
@@ -237,8 +224,7 @@ struct DiamondProjectEditor: View {
             today: DetailDateOnly.pickerToday(in: library.dateTimeZone))
 
           Section("Notes") {
-            TextField("General notes", text: $draft.generalNotes, axis: .vertical)
-              .lineLimit(4...12)
+            FormattedNoteField(title: "General notes", text: $draft.generalNotes)
           }
 
           if project == nil || draft.tagIDs != baseline.tagIDs || coverChange != .unchanged {
@@ -431,7 +417,7 @@ struct DiamondProjectWrite: Encodable, Sendable {
       sourceURL: isCreate || DiamondProjectDraft.normalizedSourceURL(draft.sourceURL) != DiamondProjectDraft.normalizedSourceURL(baseline.sourceURL)
         ? DiamondProjectDraft.normalizedSourceURL(draft.sourceURL) : nil,
       generalNotes: isCreate || draft.generalNotes != baseline.generalNotes
-        ? DiamondProjectDraft.notesHTML(draft.generalNotes) : nil,
+        ? draft.generalNotes : nil,
       datePurchased: DetailDateOnly.write(draft.datePurchased, replacing: baseline.datePurchased, isCreate: isCreate),
       dateReceived: DetailDateOnly.write(draft.dateReceived, replacing: baseline.dateReceived, isCreate: isCreate),
       dateStarted: DetailDateOnly.write(draft.dateStarted, replacing: baseline.dateStarted, isCreate: isCreate),

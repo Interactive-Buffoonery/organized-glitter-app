@@ -89,8 +89,8 @@ struct DiamondProjectDetailView: View {
               }
             }
 
-            if let notes = project.generalNotes?.plainTextFromHTML.nonEmpty {
-              Text(notes)
+            if let notes = project.generalNotes?.projectNoteSource.nonEmpty {
+              Text(FormattedNoteField.render(notes))
                 .foregroundStyle(theme.foreground)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
