@@ -708,7 +708,8 @@ final class AppModel {
 
   func open(_ url: URL) {
     if let link = AccountEmailLink.parse(url) {
-      guard accountEmailDestination == nil, passwordResetDestination == nil, !cleanupBlocked else { return }
+      guard accountEmailDestination == nil, passwordResetDestination == nil,
+        pendingPasswordResetLink == nil, !cleanupBlocked else { return }
       pendingAccountEmailLink = link
       routePendingAccountEmail()
       return
@@ -739,6 +740,7 @@ final class AppModel {
   }
 
   private func routePendingAccountEmail() {
+    if library == nil { isAccountSheetPresented = false }
     if cleanupBlocked || phase == .accountDeletion {
       pendingAccountEmailLink = nil
       accountEmailDestination = nil
