@@ -36,7 +36,7 @@ struct AccountAvatarView: View {
           Button("Discard selection") { clearSelection() }
             .disabled(preferences.isSaving || isPreparing)
         } else if hasAvatar {
-          Button("Reset to default", role: .destructive) { Task { await savePhoto() } }
+          Button("Reset to initials", role: .destructive) { Task { await savePhoto() } }
             .disabled(!canSave)
         }
 
@@ -62,10 +62,12 @@ struct AccountAvatarView: View {
             if case .success(let image) = phase {
               image.resizable().scaledToFill()
             } else {
-              Image(systemName: "person.crop.circle.fill")
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(theme.mutedForeground)
+              Circle().fill(theme.card)
+                .overlay {
+                  Text(initials)
+                    .font(.karla(.largeTitle).weight(.semibold))
+                    .foregroundStyle(theme.foreground)
+                }
             }
           }
         }
@@ -73,6 +75,17 @@ struct AccountAvatarView: View {
       .clipShape(Circle())
       .frame(maxWidth: .infinity)
       .accessibilityLabel(photo == nil ? "Current profile photo" : "Selected profile photo")
+  }
+
+  private var initials: String {
+    let user = preferences.user
+    let words = (user.username?.nonEmpty ?? user.name ?? "").split(whereSeparator: { $0.isWhitespace })
+    if let first = words.first?.first {
+      let last = words.count > 1 ? words.last?.first : nil
+      return (String(first) + (last.map { String($0) } ?? "")).uppercased()
+    }
+    let localPart = (user.email ?? "").prefix { $0 != "@" }
+    return localPart.isEmpty ? "U" : localPart.prefix(2).uppercased()
   }
 
   private var avatarURL: URL? {
