@@ -224,6 +224,7 @@ final class LibraryModel {
   var section = LibrarySection.diamonds
   var searchText = ""
   private(set) var committedSearch = ""
+  var searchesNotesAndSource = false
   var filters = LibraryFilters()
   var statusFilter: String? {
     didSet {
@@ -306,7 +307,7 @@ final class LibraryModel {
   /// search query are included so browsing changes reload; `listingEpoch`
   /// changes when a handoff clears search without changing the other fields.
   var listingIdentity: String {
-    "\(section.rawValue)|\(statusFilter ?? "")|\(sort.rawValue)|\(committedSearch)|\(filters.identity)|\(listingEpoch)"
+    "\(section.rawValue)|\(statusFilter ?? "")|\(sort.rawValue)|\(committedSearch)|\(searchesNotesAndSource)|\(filters.identity)|\(listingEpoch)"
   }
 
   func apply(_ request: LibraryRequest) {
@@ -575,6 +576,8 @@ final class LibraryModel {
         search,
         [
           project.title,
+          searchesNotesAndSource ? project.generalNotes : nil,
+          searchesNotesAndSource ? project.sourceURL : nil,
           project.expand?.artist?.name,
           project.expand?.company?.name,
         ])

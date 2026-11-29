@@ -55,6 +55,20 @@ struct LibraryFilterTests {
     #expect(model.sort == .titleDescending)
   }
 
+  @Test func extendedSearchIncludesTheProjectSource() async throws {
+    let library = try localFeatureLibrary()
+    var record = project("one", company: "company-a")
+    record.sourceURL = "https://example.com/waterlilies"
+    try await library.store.ingest(.diamond(record), scope: library.scope)
+    let model = LibraryModel(library: library)
+    model.searchText = "waterlilies"
+    await model.load()
+    #expect(model.items.isEmpty)
+    model.searchesNotesAndSource = true
+    await model.load()
+    #expect(model.items.map(\.recordID) == ["one"])
+  }
+
   @Test func missingLabelsDoNotPreventFilteringByRelationID() {
     let record = project("one", company: "company-a").withExpand(nil)
     let options = LibraryFilterOptions(items: [.diamond(record)], section: .diamonds,

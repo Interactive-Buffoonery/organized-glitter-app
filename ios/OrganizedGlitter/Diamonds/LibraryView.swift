@@ -128,6 +128,11 @@ struct LibraryView: View {
           craftPicker
         }
 
+        if presentation == .search, model.section == .diamonds {
+          Toggle("Include notes and source URLs", isOn: Bindable(model).searchesNotesAndSource)
+            .accessibilityIdentifier("library.search.notesAndSource")
+        }
+
         if presentation == .search, model.section == .pages, let status = model.statusFilter {
           pageSearchFilter(status)
         }
