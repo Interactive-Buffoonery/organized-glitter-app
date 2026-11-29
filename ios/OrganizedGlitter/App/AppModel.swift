@@ -239,11 +239,15 @@ final class AppModel {
     let scope = LocalAccountScope(backendURL: client.baseURL, userID: user.id)
     try await localStore.saveUser(user, scope: scope)
     guard generation == sessionGeneration else { throw APIError.cancelled }
-    if library?.scope == scope { return }
+    if let library, library.scope == scope {
+      library.updateDateTimeZone(from: user)
+      return
+    }
     try await library?.close(removingData: false)
     await RemoteArtworkLoader.shared.purgeMemoryCache()
     guard generation == sessionGeneration else { throw APIError.cancelled }
     let next = LibrarySession(client: client, userID: user.id, store: localStore, analytics: analytics)
+    next.updateDateTimeZone(from: user)
     next.onAuthenticationFailure = { [weak self] in await self?.expireSession() }
     try await next.loadLocal()
     guard generation == sessionGeneration else { throw APIError.cancelled }
@@ -960,6 +964,7 @@ final class AppModel {
       return
     }
     phase = .signedIn(user)
+    library?.updateDateTimeZone(from: user)
     applyThemePreference(from: user)
     if let library, let localStore {
       let generation = sessionGeneration
@@ -1033,6 +1038,7 @@ final class AppModel {
 
   private func setSignedInUser(_ user: UserRecord, analyticsConsentVerified: Bool) {
     analyticsConsentAccountID = analyticsConsentVerified ? user.id : nil
+    library?.updateDateTimeZone(from: user)
     phase = .signedIn(user)
   }
 }

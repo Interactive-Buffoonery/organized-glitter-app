@@ -15,16 +15,16 @@ struct DetailDateRow: View {
   let onChange: (Date?) -> Void
 
   var body: some View {
-    let storedDate = value.flatMap { DetailDateOnly.date($0) }
-    let formattedDate = storedDate.map { DetailDateOnly.formatted($0) }
-    let storedDateString = storedDate.map { DetailDateOnly.string(from: $0) }
+    let storedDate = value.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let formattedDate = storedDate.map { DetailDateOnly.formatted($0, timeZone: .gmt) }
+    let storedDateString = storedDate.map { DetailDateOnly.string(from: $0, timeZone: .gmt) }
     let upperBound = maximumDate ?? .distantFuture
     let lowerBound = minimumDate ?? .distantPast
     let pickerRange = min(lowerBound, upperBound)...upperBound
     DetailMetadataRow(label: label, combinesChildren: false) {
       HStack(spacing: 0) {
         Button {
-          draftDate = min(max(storedDate ?? .now, pickerRange.lowerBound), pickerRange.upperBound)
+          draftDate = min(max(storedDate ?? maximumDate ?? .now, pickerRange.lowerBound), pickerRange.upperBound)
           isEditingDate = true
         } label: {
           if let formatted = formattedDate {
@@ -68,6 +68,8 @@ struct DetailDateRow: View {
           .foregroundStyle(theme.foreground)
         DatePicker(label, selection: $draftDate, in: pickerRange, displayedComponents: .date)
           .datePickerStyle(.graphical)
+          .environment(\.timeZone, .gmt)
+          .environment(\.calendar, Calendar(identifier: .gregorian))
         HStack {
           Button("Cancel") { isEditingDate = false }
           Spacer()
@@ -75,7 +77,7 @@ struct DetailDateRow: View {
             guard !formDrawer.isPresenting, !isDisabled else { return }
             isEditingDate = false
             if storedDateString
-              != DetailDateOnly.string(from: draftDate)
+              != DetailDateOnly.string(from: draftDate, timeZone: .gmt)
             {
               onChange(draftDate)
             }
@@ -90,6 +92,54 @@ struct DetailDateRow: View {
       .presentationCompactAdaptation(.sheet)
       .presentationDetents([.medium, .large])
       .presentationDragIndicator(.visible)
+    }
+  }
+}
+
+struct LifecycleDatesSection: View {
+  @Binding var purchased: Date?
+  @Binding var received: Date?
+  @Binding var started: Date?
+  @Binding var completed: Date?
+  let today: Date
+  var receivesAfterPurchase = false
+
+  var body: some View {
+    let firstUse = min(started ?? today, receivesAfterPurchase ? received ?? today : today)
+    Section("Dates") {
+      row("Purchased", selection: $purchased, maximum: min(firstUse, today))
+      row("Received", selection: $received, minimum: receivesAfterPurchase ? purchased : nil,
+        maximum: today)
+      row("Started", selection: $started, minimum: purchased, maximum: min(completed ?? today, today))
+      row("Completed", selection: $completed, minimum: started, maximum: today)
+    }
+  }
+
+  @ViewBuilder
+  private func row(
+    _ label: String, selection: Binding<Date?>, minimum: Date? = nil, maximum: Date
+  ) -> some View {
+    let lower = min(minimum ?? .distantPast, maximum)
+    if let selected = selection.wrappedValue {
+      HStack {
+        DatePicker(label, selection: Binding(
+          get: { selection.wrappedValue ?? selected },
+          set: { selection.wrappedValue = min(max($0, lower), maximum) }),
+          in: min(lower, selected)...max(maximum, selected), displayedComponents: .date)
+          .environment(\.timeZone, .gmt)
+          .environment(\.calendar, Calendar(identifier: .gregorian))
+        Button("Clear \(label.lowercased()) date", systemImage: "xmark.circle.fill") {
+          selection.wrappedValue = nil
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+      }
+    } else {
+      LabeledContent(label) {
+        Button("Add") { selection.wrappedValue = min(today, maximum) }
+          .buttonStyle(.borderless)
+          .accessibilityLabel("Add \(label.lowercased()) date")
+      }
     }
   }
 }

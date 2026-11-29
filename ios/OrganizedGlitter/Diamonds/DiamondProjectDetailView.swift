@@ -14,10 +14,10 @@ struct DiamondProjectDetailView: View {
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
   var body: some View {
-    let purchasedDate = project.datePurchased.flatMap { DetailDateOnly.date($0) }
-    let startedDate = project.dateStarted.flatMap { DetailDateOnly.date($0) }
-    let completedDate = project.dateCompleted.flatMap { DetailDateOnly.date($0) }
-    let today = Date.now
+    let purchasedDate = project.datePurchased.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let startedDate = project.dateStarted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let completedDate = project.dateCompleted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
@@ -195,10 +195,10 @@ struct DiamondProjectDetailView: View {
           caption: colors,
           accessibilityValue: [Int(total).formatted(), colors].compactMap { $0 }.joined(separator: ", ")))
     }
-    if let started = project.dateStarted.flatMap({ DetailDateOnly.date($0) }),
+    if let started = project.dateStarted.flatMap({ DetailDateOnly.date($0, timeZone: .gmt) }),
       let day = project.dateStarted.flatMap({ DetailDateOnly.monthDay($0) })
     {
-      let end = project.dateCompleted.flatMap { DetailDateOnly.date($0) } ?? .now
+      let end = project.dateCompleted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) } ?? .now
       let elapsed = DetailDateOnly.elapsed(from: started, to: end)
       specs.append(
         DetailSpec(

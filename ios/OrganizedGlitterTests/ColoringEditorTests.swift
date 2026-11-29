@@ -232,6 +232,28 @@ struct ColoringEditorTests {
   }
 
   @Test
+  func bookCompletionDistinguishesNewSameAndClearedDays() throws {
+    var book = makeBook()
+    book.dateCompleted = "2026-09-17 12:00:00.000Z"
+    let baseline = ColoringBookDraft(book: book)
+    var draft = baseline
+    draft.dateCompleted = try #require(baseline.dateCompleted).addingTimeInterval(3600)
+    let sameDay = ColoringBookWrite.make(
+      userID: "user-1", baseline: baseline, draft: draft, isCreate: false)
+    #expect(try encodedObject(sameDay).isEmpty)
+
+    draft.dateCompleted = try #require(DetailDateOnly.date("2026-09-18", timeZone: .gmt))
+    let changed = ColoringBookWrite.make(
+      userID: "user-1", baseline: baseline, draft: draft, isCreate: false)
+    #expect(try encodedObject(changed) as? [String: String] == ["date_completed": "2026-09-18"])
+
+    draft.dateCompleted = nil
+    let cleared = ColoringBookWrite.make(
+      userID: "user-1", baseline: baseline, draft: draft, isCreate: false)
+    #expect(try encodedObject(cleared) as? [String: String] == ["date_completed": ""])
+  }
+
+  @Test
   func bookMetadataPartialUpdatesAndClears() throws {
     var book = makeBook()
     book.notes = "Example notes"

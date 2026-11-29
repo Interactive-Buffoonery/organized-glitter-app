@@ -164,6 +164,63 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("detail-diamond-lower")
   }
 
+  func testLeavingDatedCompletedRequiresConfirmationAndKeepsTheDate() {
+    let app = launchFixture()
+    openLibrary(app)
+    openCard(named: "Golden-Eyed Tabby", in: app)
+    let status = button("detail.status", in: app)
+    XCTAssertTrue(status.waitForExistence(timeout: 5))
+    XCTAssertEqual(status.value as? String, "Completed")
+
+    func requestReopen() -> XCUIElement {
+      status.tap()
+      let inProgress = app.buttons["In progress"].firstMatch
+      XCTAssertTrue(inProgress.waitForExistence(timeout: 3))
+      inProgress.tap()
+      let alert = app.alerts["Change from Completed?"]
+      XCTAssertTrue(alert.waitForExistence(timeout: 3))
+      return alert
+    }
+
+    requestReopen().buttons["Keep Completed"].tap()
+    XCTAssertEqual(status.value as? String, "Completed")
+    requestReopen().buttons["Change status"].tap()
+    let changed = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value == %@", "In progress"), object: status)
+    XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
+    let date = app.buttons["Change completed date"].firstMatch
+    makeHittable(date, in: app)
+    XCTAssertTrue(date.exists)
+  }
+
+  func testProjectFormPreviewsCompletionAndRestoresStatusWhenCleared() {
+    let app = launchFixture()
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    button("detail.edit", in: app).tap()
+    let status = app.buttons["editor.status"].firstMatch
+    XCTAssertTrue(status.waitForExistence(timeout: 5))
+    XCTAssertEqual(status.value as? String, "In progress")
+
+    let add = app.buttons["Add completed date"].firstMatch
+    makeHittable(add, in: app)
+    add.tap()
+    let clear = app.buttons["Clear completed date"].firstMatch
+    XCTAssertTrue(clear.waitForExistence(timeout: 3))
+    let form = app.navigationBars["Edit Project"]
+    XCTAssertTrue(form.exists)
+    let hint = app.staticTexts["Clear the new completion date to choose another status."]
+    for _ in 0..<5 where !hint.isHittable { app.swipeDown() }
+    XCTAssertTrue(hint.exists)
+    XCTAssertEqual(status.value as? String, "Completed")
+
+    makeHittable(clear, in: app)
+    clear.tap()
+    for _ in 0..<5 where !status.isHittable { app.swipeDown() }
+    XCTAssertEqual(status.value as? String, "In progress")
+    XCTAssertFalse(hint.exists)
+  }
+
   func testPhotoViewerOpensCoverAndPagesProgressPhotos() {
     let app = launchFixture()
     openLibrary(app)

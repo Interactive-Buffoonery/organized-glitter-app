@@ -107,8 +107,8 @@ struct ColoringBookRecord: Codable, Hashable, Identifiable, Sendable {
   let series: String?
   let status: String
   let totalPages: Int
-  let completedPages: Int?
-  let completionPercentage: Double?
+  var completedPages: Int?
+  var completionPercentage: Double?
   let coverImage: String?
   let publisher: String?
   let illustrator: String?

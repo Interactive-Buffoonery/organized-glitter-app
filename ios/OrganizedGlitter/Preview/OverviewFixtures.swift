@@ -523,7 +523,12 @@
           return FixtureResponse(object: ["message": "Fixture record not found"], status: 404)
         }
         var record = collections[collection]![index]
-        for field in patch.keys {
+        let kind = LocalRecordKind(rawValue: collection)
+        var fields = Set(patch.keys)
+        if let kind, !fields.isDisjoint(with: kind.lifecycleFields) {
+          fields.formUnion(kind.lifecycleFields)
+        }
+        for field in fields {
           let current = (record[field] ?? NSNull()) as? NSObject
           let previous = (base[field] ?? NSNull()) as? NSObject
           if current != previous {
@@ -531,7 +536,22 @@
               object: ["reason": "field_conflict", "record": record], status: 409)
           }
         }
-        for (field, value) in patch { record[field] = value }
+        let completionField = kind?.completionDateField ?? ""
+        let savedDay = DetailDateOnly.day(record[completionField] as? String)
+        for (field, value) in patch {
+          if field.hasPrefix("date_") || ["started_at", "completed_at", "revealed_at"].contains(field),
+            let day = value as? String, day.count == 10, DetailDateOnly.day(day) != nil
+          {
+            record[field] = day + " 00:00:00.000Z"
+          } else {
+            record[field] = value
+          }
+        }
+        if let newDay = DetailDateOnly.day(patch[completionField] as? String),
+          let status = record["status"] as? String
+        {
+          record["status"] = CompletionLifecycle.status(status, hasNewDate: newDay != savedDay)
+        }
         record["updated"] = "2026-09-19 15:00:00"
         collections[collection]![index] = record
         if collection == "coloring_pages", patch["mediums"] != nil {

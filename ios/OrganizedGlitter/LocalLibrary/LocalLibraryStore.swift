@@ -97,6 +97,11 @@ struct LocalFullSnapshot: Decodable, Sendable {
   let coloringPageProgressNotes: [ColoringProgressNoteRecord]
 }
 
+private struct QueuedLibraryEdit: Codable {
+  var base: [String: LocalJSONValue]
+  var patch: [String: LocalJSONValue]
+}
+
 actor LocalLibraryStore: ModelActor {
   private static let schema = Schema([
     LocalStoredRecord.self, LocalStoredAccount.self, LocalStoredNote.self,
@@ -504,28 +509,28 @@ actor LocalLibraryStore: ModelActor {
     }) else { throw PageMediumSaveError.recoveryRequired }
     guard stored.conflictValue == nil else { throw LocalLibraryError.conflict }
     let visible = try visibleObject(stored)
-    _ = try overlay(visible, with: patch).validated(as: key.kind, decoder: decoder)
+    _ = try overlay(visible, with: patch, kind: key.kind).validated(as: key.kind, decoder: decoder)
+    let fields = baselineFields(for: key.kind, patch: patch)
+    let base = try values(for: fields, in: visible)
 
     if stored.activeData == nil {
-      let server = try jsonObject(stored.serverData)
-      let base = try values(for: baselineFields(for: key.kind, patch: patch), in: server)
       let operation = LocalPendingOperation(id: UUID(), key: key, base: base, patch: patch)
       stored.activeData = try encoder.encode(operation)
     } else {
-      var next = try stored.nextData.map {
-        try decoder.decode([String: LocalJSONValue].self, from: $0)
-      } ?? [:]
-      var nextBase = try stored.nextBaseData.map {
-        try decoder.decode([String: LocalJSONValue].self, from: $0)
-      } ?? [:]
-      let fields = baselineFields(for: key.kind, patch: patch)
-      let newlyObserved = try values(for: fields, in: visible)
-      for field in fields where nextBase[field] == nil {
-        nextBase[field] = newlyObserved[field]
+      var queued = try queuedEdits(stored)
+      let lifecycle = key.kind.lifecycleFields
+      if let last = queued.last,
+        Set(last.patch.keys).isDisjoint(with: lifecycle)
+          || Set(patch.keys).isDisjoint(with: lifecycle)
+      {
+        let merged = QueuedLibraryEdit(
+          base: last.base.merging(base) { first, _ in first },
+          patch: last.patch.merging(patch) { _, newest in newest })
+        queued[queued.count - 1] = merged
+      } else {
+        queued.append(QueuedLibraryEdit(base: base, patch: patch))
       }
-      next.merge(patch) { _, newest in newest }
-      stored.nextData = try encoder.encode(next)
-      stored.nextBaseData = try encoder.encode(nextBase)
+      try saveQueuedEdits(queued, in: stored)
     }
     try commit()
     return try entry(stored)
@@ -570,9 +575,9 @@ actor LocalLibraryStore: ModelActor {
     else { return [] }
     let active = try decoder.decode(LocalPendingOperation.self, from: activeData)
     let desired = try pendingPatch(stored, active: active)
-    let baseline = try stored.nextBaseData.map {
-      try decoder.decode([String: LocalJSONValue].self, from: $0)
-    } ?? [:]
+    let baseline = try queuedEdits(stored).reduce(into: [String: LocalJSONValue]()) {
+      $0.merge($1.base) { _, newer in newer }
+    }
     let fields = Set(desired.keys).union(active.base.keys).union(baseline.keys)
     let server = try jsonObject(stored.serverData)
     let current = try values(for: Array(fields), in: server)
@@ -601,35 +606,40 @@ actor LocalLibraryStore: ModelActor {
       return LocalAcknowledgeResult(entry: try entry(stored), conflictTransition: nil)
     }
     let serverData = try data(for: item)
-    let next = try stored.nextData.map {
-      try decoder.decode([String: LocalJSONValue].self, from: $0)
-    } ?? [:]
-    let nextBase = try stored.nextBaseData.map {
-      try decoder.decode([String: LocalJSONValue].self, from: $0)
-    }
+    let queued = try queuedEdits(stored)
     let server = try jsonObject(serverData)
-    let serverValues = try values(
-      for: nextBase.map { Array($0.keys) } ?? Array(next.keys), in: server)
-    let remaining = next.filter { serverValues[$0.key] != $0.value }
-    let changedSinceQueued = nextBase.map { base in
-      base.contains { serverValues[$0.key] != $0.value }
-    } ?? !remaining.isEmpty
-    stored.serverData = serverData
-    stored.nextData = nil
-    stored.nextBaseData = nil
-    stored.conflictValue = remaining.isEmpty || !changedSinceQueued
-      ? nil : LocalConflict.changedOnServer.rawValue
-    let conflictTransition = stored.conflictValue == nil ? nil : LocalConflictTransition(
-      key: active.key, fieldCount: remaining.count)
-    if remaining.isEmpty {
-      stored.activeData = nil
-    } else {
-      stored.activeData = try encoder.encode(LocalPendingOperation(
+    var promoted: LocalPendingOperation?
+    var conflictTransition: LocalConflictTransition?
+    var consumed = 0
+    for edit in queued {
+      consumed += 1
+      let fields = baselineFields(for: active.key.kind, patch: edit.patch)
+      let serverValues = try values(for: fields, in: server)
+      let remaining = edit.patch.filter { field, value in
+        serverValues[field] != value && serverValues[field] != storedDateValue(value, field: field)
+      }
+      if remaining.isEmpty { continue }
+
+      let changedSinceQueued = fields.contains { field in
+        guard let expected = edit.base[field], let actual = serverValues[field] else { return true }
+        if expected == actual { return false }
+        // Legacy overlays used the unexpanded request string after a date write.
+        return actual != storedDateValue(expected, field: field)
+      }
+      if changedSinceQueued {
+        conflictTransition = LocalConflictTransition(key: active.key, fieldCount: remaining.count)
+      }
+      promoted = LocalPendingOperation(
         id: UUID(), key: active.key,
-        base: try nextBase ?? values(
-          for: baselineFields(for: active.key.kind, patch: remaining), in: server),
-        patch: remaining))
+        base: changedSinceQueued ? edit.base : serverValues, patch: remaining)
+      break
     }
+
+    let promotedData = try promoted.map { try encoder.encode($0) }
+    try saveQueuedEdits(Array(queued.dropFirst(consumed)), in: stored)
+    stored.serverData = serverData
+    stored.activeData = promotedData
+    stored.conflictValue = conflictTransition == nil ? nil : LocalConflict.changedOnServer.rawValue
     try commit()
     return LocalAcknowledgeResult(
       entry: try entry(stored), conflictTransition: conflictTransition)
@@ -676,23 +686,27 @@ actor LocalLibraryStore: ModelActor {
     if stored.conflictValue == LocalConflict.rejectedByServer.rawValue, retainLocal {
       throw LocalLibraryError.conflict
     }
-    if retainLocal {
-      let active = try stored.activeData.map {
-        try decoder.decode(LocalPendingOperation.self, from: $0)
+    var rebased: [QueuedLibraryEdit] = []
+    if retainLocal, let activeData = stored.activeData {
+      let active = try decoder.decode(LocalPendingOperation.self, from: activeData)
+      let queued = try queuedEdits(stored)
+      var visible = try jsonObject(stored.serverData)
+      for patch in [active.patch] + queued.map(\.patch) {
+        let current = try values(for: Array(patch.keys), in: visible)
+        let desired = patch.filter { field, value in
+          current[field] != value && current[field] != storedDateValue(value, field: field)
+        }
+        guard !desired.isEmpty else { continue }
+        let base = try values(for: baselineFields(for: key.kind, patch: desired), in: visible)
+        rebased.append(QueuedLibraryEdit(base: base, patch: desired))
+        visible = try overlay(visible, with: desired, kind: key.kind)
       }
-      var desired = try pendingPatch(stored, active: active)
-      let server = try jsonObject(stored.serverData)
-      let serverValues = try values(for: Array(desired.keys), in: server)
-      desired = desired.filter { serverValues[$0.key] != $0.value }
-      stored.activeData = desired.isEmpty ? nil : try encoder.encode(LocalPendingOperation(
-        id: UUID(), key: key,
-        base: try values(for: baselineFields(for: key.kind, patch: desired), in: server),
-        patch: desired))
-    } else {
-      stored.activeData = nil
     }
-    stored.nextData = nil
-    stored.nextBaseData = nil
+    let replacement = try rebased.first.map { edit in
+      try encoder.encode(LocalPendingOperation(id: UUID(), key: key, base: edit.base, patch: edit.patch))
+    }
+    try saveQueuedEdits(Array(rebased.dropFirst()), in: stored)
+    stored.activeData = replacement
     stored.conflictValue = nil
     try commit()
     return try entry(stored)
@@ -825,13 +839,7 @@ actor LocalLibraryStore: ModelActor {
   private func baselineFields(
     for kind: LocalRecordKind, patch: [String: LocalJSONValue]
   ) -> [String] {
-    let lifecycle: Set<String>
-    switch kind {
-    case .project, .book:
-      lifecycle = ["status", "date_started", "date_completed"]
-    case .page:
-      lifecycle = ["status", "started_at", "completed_at", "revealed_at", "revealed_subject"]
-    }
+    let lifecycle = kind.lifecycleFields
     var fields = Set(patch.keys)
     if !fields.isDisjoint(with: lifecycle) { fields.formUnion(lifecycle) }
     return Array(fields)
@@ -850,27 +858,53 @@ actor LocalLibraryStore: ModelActor {
 
   private func visibleObject(_ stored: LocalStoredRecord) throws -> [String: Any] {
     var object = try jsonObject(stored.serverData)
-    if let activeData = stored.activeData {
-      object = try overlay(
-        object, with: decoder.decode(LocalPendingOperation.self, from: activeData).patch)
-    }
-    if let nextData = stored.nextData {
-      object = try overlay(
-        object, with: decoder.decode([String: LocalJSONValue].self, from: nextData))
+    guard let activeData = stored.activeData else { return object }
+    let active = try decoder.decode(LocalPendingOperation.self, from: activeData)
+    for patch in [active.patch] + (try queuedEdits(stored)).map(\.patch) {
+      object = try overlay(object, with: patch, kind: active.key.kind)
     }
     return object
+  }
+
+  private func queuedEdits(_ stored: LocalStoredRecord) throws -> [QueuedLibraryEdit] {
+    guard let data = stored.nextData else { return [] }
+    if let edits = try? decoder.decode([QueuedLibraryEdit].self, from: data) { return edits }
+    // Earlier builds stored one follow-up patch and its baseline separately.
+    let patch = try decoder.decode([String: LocalJSONValue].self, from: data)
+    var base = try stored.nextBaseData.map {
+      try decoder.decode([String: LocalJSONValue].self, from: $0)
+    } ?? [:]
+    if let activeData = stored.activeData {
+      let active = try decoder.decode(LocalPendingOperation.self, from: activeData)
+      let field = active.key.kind.completionDateField
+      // Older project and book date overlays omitted the status their own save would derive.
+      if active.patch["status"] == nil,
+        case .string(let day) = active.patch[field],
+        base[field] == .string(day),
+        case .string(let status) = active.base["status"], base["status"] == .string(status),
+        DetailDateOnly.day(day) != nil
+      {
+        let previousDay: String?
+        if case .string(let saved) = active.base[field] { previousDay = DetailDateOnly.day(saved) }
+        else { previousDay = nil }
+        base["status"] = .string(CompletionLifecycle.status(
+          status, hasNewDate: DetailDateOnly.day(day) != previousDay))
+      }
+    }
+    return [QueuedLibraryEdit(base: base, patch: patch)]
+  }
+
+  private func saveQueuedEdits(_ edits: [QueuedLibraryEdit], in stored: LocalStoredRecord) throws {
+    stored.nextData = edits.isEmpty ? nil : try encoder.encode(edits)
+    stored.nextBaseData = nil
   }
 
   private func pendingPatch(
     _ stored: LocalStoredRecord, active: LocalPendingOperation?
   ) throws -> [String: LocalJSONValue] {
-    var patch = active?.patch ?? [:]
-    if let nextData = stored.nextData {
-      patch.merge(try decoder.decode([String: LocalJSONValue].self, from: nextData)) {
-        _, newest in newest
-      }
+    try queuedEdits(stored).reduce(into: active?.patch ?? [:]) {
+      $0.merge($1.patch) { _, newest in newest }
     }
-    return patch
   }
 
   private func decodedNotes(_ notes: [LocalStoredNote]) throws
@@ -918,13 +952,29 @@ actor LocalLibraryStore: ModelActor {
   }
 
   private func overlay(
-    _ object: [String: Any], with patch: [String: LocalJSONValue]
+    _ object: [String: Any], with patch: [String: LocalJSONValue], kind: LocalRecordKind
   ) throws -> [String: Any] {
-    let data = try encoder.encode(patch)
+    let projectedPatch = Dictionary(uniqueKeysWithValues: patch.map { field, value in
+      (field, storedDateValue(value, field: field))
+    })
+    let data = try encoder.encode(projectedPatch)
     guard let values = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       throw LocalLibraryError.invalidValue
     }
-    return object.merging(values) { _, new in new }
+    var projected = object.merging(values) { _, new in new }
+    let field = kind.completionDateField
+    if let day = DetailDateOnly.day(values[field] as? String), let status = projected["status"] as? String {
+      projected["status"] = CompletionLifecycle.status(
+        status, hasNewDate: day != DetailDateOnly.day(object[field] as? String))
+    }
+    return projected
+  }
+
+  private func storedDateValue(_ value: LocalJSONValue, field: String) -> LocalJSONValue {
+    guard field.hasPrefix("date_") || ["started_at", "completed_at", "revealed_at"].contains(field),
+      case .string(let day) = value, day.count == 10, DetailDateOnly.day(day) != nil
+    else { return value }
+    return .string(day + " 00:00:00.000Z")
   }
 
   private func values(
