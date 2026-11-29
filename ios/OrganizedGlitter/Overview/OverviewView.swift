@@ -10,6 +10,7 @@ final class OverviewModel {
 
   private var activeItems: [LibraryItem] = []
   private var latestNoteCreated: [String: String] = [:]
+  private var bookTitles: [String: String] = [:]
   private(set) var items: [LibraryItem] = []
   private(set) var snapshot = OverviewSnapshot()
   var sort = OverviewSort.recentActivity {
@@ -63,6 +64,7 @@ final class OverviewModel {
         + pages.filter { $0.status == "in_progress" }.map(LibraryItem.page)
       snapshot = OverviewSnapshot(items: projects.map(LibraryItem.diamond) + pages.map(LibraryItem.page))
       bookPageCounts = pageCounts
+      bookTitles = library.ownedBookTitles()
       latestNoteTexts = latest.mapValues(\.content)
       latestNoteCreated = latest.mapValues(\.created)
       withAnimation(animation) {
@@ -94,7 +96,8 @@ final class OverviewModel {
     // Keep the Home preview bounded after sorting the full activity list.
     var perCraft: [LibrarySection: Int] = [:]
     items = Self.continueOrder(
-      activeItems, latestNoteDates: latestNoteDates, noteCreated: latestNoteCreated, sort: sort
+      activeItems, latestNoteDates: latestNoteDates, noteCreated: latestNoteCreated,
+      sort: sort, bookTitles: bookTitles
     ).filter { item in
       perCraft[item.section, default: 0] += 1
       return perCraft[item.section, default: 0] <= 10
@@ -107,7 +110,7 @@ final class OverviewModel {
   /// compare by when they were created.
   static func continueOrder(
     _ items: [LibraryItem], latestNoteDates: [String: String], noteCreated: [String: String],
-    sort: OverviewSort = .recentActivity
+    sort: OverviewSort = .recentActivity, bookTitles: [String: String] = [:]
   ) -> [LibraryItem] {
     func key(_ item: LibraryItem) -> String {
       if let note = latestNoteDates[item.recordID] {
@@ -123,7 +126,7 @@ final class OverviewModel {
     }
     func name(_ item: LibraryItem) -> String {
       if case .page(let page) = item {
-        return "\(page.expand?.book?.title ?? "Coloring") \(page.pageNumber)"
+        return "\(bookTitles[page.book] ?? page.expand?.book?.title ?? "Coloring") \(page.pageNumber)"
       }
       return item.title
     }
@@ -284,19 +287,29 @@ struct OverviewView: View {
   @ViewBuilder
   private func craftPicker(_ options: [CraftScope]) -> some View {
     if options.count > 1 {
-      Picker("Craft", selection: $craft) {
-        ForEach(options) { option in Text(option.title).tag(option) }
+      Menu {
+        Picker("Craft", selection: $craft) {
+          ForEach(options) { option in Text(option.title).tag(option) }
+        }
+      } label: {
+        Label(visibleCraft?.title ?? CraftScope.all.title, systemImage: "line.3.horizontal.decrease")
       }
-      .pickerStyle(.menu)
+      .accessibilityLabel("Craft")
+      .accessibilityValue(visibleCraft?.title ?? CraftScope.all.title)
       .accessibilityIdentifier("overview.craft")
     }
   }
 
   private var sortPicker: some View {
-    Picker("Sort in-progress projects", selection: $sort) {
-      ForEach(OverviewSort.allCases) { option in Text(option.title).tag(option) }
+    Menu {
+      Picker("Sort in-progress projects", selection: $sort) {
+        ForEach(OverviewSort.allCases) { option in Text(option.title).tag(option) }
+      }
+    } label: {
+      Label(sort.title, systemImage: "arrow.up.arrow.down")
     }
-    .pickerStyle(.menu)
+    .accessibilityLabel("Sort in-progress projects")
+    .accessibilityValue(sort.title)
     .accessibilityIdentifier("overview.sort")
   }
 

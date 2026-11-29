@@ -225,6 +225,19 @@ struct OverviewLoadingTests {
     #expect(model.items.first?.recordID == "project-12")
   }
 
+  @Test func nameSortUsesLocalBookTitlesForUnexpandedPages() async throws {
+    let library = try localFeatureLibrary()
+    for (id, title) in [("book-a", "Zinnias"), ("book-z", "Asters")] {
+      try await library.store.ingest(.book(featureBook(id, title: title)), scope: library.scope)
+      try await library.store.ingest(.page(featurePage(
+        "page-\(id)", book: id, number: 1, status: "in_progress")), scope: library.scope)
+    }
+    let model = OverviewModel(library: library)
+    model.sort = .nameAscending
+    await model.load()
+    #expect(model.items.map(\.recordID) == ["page-book-z", "page-book-a"])
+  }
+
   @Test func snapshotCountsOnlyCompletedRecordsForTheLocalMonthAndSelectedCraft() throws {
     let now = try #require(ISO8601DateFormatter().date(from: "2026-10-01T00:30:00Z"))
     let zone = try #require(TimeZone(identifier: "America/New_York"))
