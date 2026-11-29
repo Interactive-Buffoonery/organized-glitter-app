@@ -28,7 +28,7 @@ final class OverviewUITests: XCTestCase {
   }
 
   func testOverviewCraftAndSortPersistAcrossLaunches() {
-    let app = launch("design")
+    let app = launch("populated")
     let craft = app.buttons["overview.craft"]
     let sort = app.buttons["overview.sort"]
     XCTAssertTrue(craft.waitForExistence(timeout: 5))
