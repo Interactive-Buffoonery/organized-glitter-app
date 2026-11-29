@@ -1,7 +1,7 @@
 import Foundation
 
 struct AccountFeedback: Encodable, Sendable {
-  enum Kind: String, CaseIterable, Identifiable, Sendable {
+  enum Kind: String, Encodable, CaseIterable, Identifiable, Sendable {
     case general, bug, feature, improvement
 
     var id: Self { self }
