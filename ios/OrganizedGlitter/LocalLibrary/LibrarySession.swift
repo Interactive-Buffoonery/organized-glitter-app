@@ -147,7 +147,7 @@ final class LibrarySession {
       return history
     } catch {
       try checkActive()
-      await recoverColorKeyAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -170,7 +170,7 @@ final class LibrarySession {
       try checkActive()
       return mark
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -1354,7 +1354,7 @@ final class LibrarySession {
       }
       return nil
     } catch {
-      await recoverColorAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -1371,7 +1371,7 @@ final class LibrarySession {
       }
       return saved
     } catch {
-      await recoverColorAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -1389,7 +1389,7 @@ final class LibrarySession {
       try checkActive()
       return ColorKeys.sorted(keys.filter { $0.user == userID && $0.page == pageID })
     } catch {
-      await recoverColorAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -1407,7 +1407,7 @@ final class LibrarySession {
       try checkActive()
       return page.items.filter { $0.user == userID && !$0.code.isEmpty }
     } catch {
-      await recoverColorAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -1435,7 +1435,7 @@ final class LibrarySession {
       guard saved.user == userID, saved.page == key.page else { throw APIError.decoding }
       return saved
     } catch {
-      await recoverColorAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -1448,7 +1448,7 @@ final class LibrarySession {
       try await client.delete(collection: ColorKeys.collection, id: id)
       try checkActive()
     } catch {
-      await recoverColorAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -1466,7 +1466,7 @@ final class LibrarySession {
       guard saved.user == userID else { throw APIError.decoding }
       return saved
     } catch {
-      await recoverColorAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -1484,12 +1484,12 @@ final class LibrarySession {
       try checkActive()
       return requests.filter { $0.user == userID }
     } catch {
-      await recoverColorAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
 
-  private func recoverColorAuthentication(after error: Error) async {
+  private func recoverSessionIfUnauthenticated(after error: Error) async {
     guard !Task.isCancelled, error as? APIError == .unauthenticated else { return }
     await onAuthenticationFailure?()
   }
