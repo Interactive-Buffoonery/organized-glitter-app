@@ -7,6 +7,7 @@ struct LibraryGalleryCard: View {
   let item: LibraryItem
   let imageURL: URL?
   var mode: LibraryViewMode = .covers
+  var sortField: LibrarySort.Field?
   /// Shelves and status filters already name the status.
   var showsStatus = true
   var hidesMysteryAnswer = false
@@ -17,7 +18,7 @@ struct LibraryGalleryCard: View {
   }
 
   var body: some View {
-    let metadata = LibraryItemMetadata(item: item)
+    let metadata = LibraryItemMetadata(item: item, sortField: sortField)
     Group {
       if mode == .list {
         if dynamicTypeSize.isAccessibilitySize {
@@ -39,6 +40,7 @@ struct LibraryGalleryCard: View {
             .font(.karla(mode == .compact ? .caption : .headline).weight(.semibold))
           if mode == .covers {
             metadataText(metadata.maker)
+            if sortField == .purchase { metadataText(metadata.lifecycle) }
             if !metadata.specifications.isEmpty {
               metadataText(metadata.specifications)
                 .padding(.horizontal, 6)

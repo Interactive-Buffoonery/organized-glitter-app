@@ -542,7 +542,7 @@ struct LibraryView: View {
       }
     } else {
       ForEach(model.items.prefix(model.datedItemCount), content: content)
-      if let label = model.sort.field.missingDateLabel, model.datedItemCount < model.items.count {
+      if let label = model.displayedSort.field.missingDateLabel, model.datedItemCount < model.items.count {
         Section {
           ForEach(model.items.dropFirst(model.datedItemCount), content: content)
         } header: {
@@ -730,7 +730,7 @@ struct LibraryView: View {
   }
 
   private func tableRow(_ item: LibraryItem) -> some View {
-    let metadata = LibraryItemMetadata(item: item)
+    let metadata = LibraryItemMetadata(item: item, sortField: model.displayedSort.field)
     return VStack(spacing: 0) {
       itemLink(item) {
         Group {
@@ -800,6 +800,7 @@ struct LibraryView: View {
         item: item,
         imageURL: hidesAnswer ? nil : protectedFiles?.artworkURL(for: item, thumb: ArtworkThumb.gallery),
         mode: viewMode,
+        sortField: model.displayedSort.field,
         showsStatus: !model.isShelved && model.selectedStatuses.count != 1,
         hidesMysteryAnswer: hidesAnswer)
     }

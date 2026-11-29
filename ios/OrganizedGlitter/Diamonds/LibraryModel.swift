@@ -381,6 +381,7 @@ final class LibraryModel {
   private(set) var shelfCounts: [String: Int] = [:]
   /// Matches for every status under the current filters and search.
   private(set) var statusCounts: [String: Int] = [:]
+  private(set) var displayedSort = LibrarySort.recentlyUpdated
   private(set) var undatedCount = 0
   private var currentPage = 0
   private var totalPages = 0
@@ -439,7 +440,7 @@ final class LibraryModel {
   }
 
   var datedItemCount: Int {
-    displayedItems.firstIndex(where: sort.isUndated) ?? displayedItems.count
+    displayedItems.firstIndex(where: displayedSort.isUndated) ?? displayedItems.count
   }
 
   var canLoadMore: Bool {
@@ -609,6 +610,7 @@ final class LibraryModel {
     do {
       if reset { try await loadLocal() }
       guard requestGeneration == generation, section == requestedSection else { return }
+      displayedSort = sort
       filterOptions = LibraryFilterOptions(items: library.items, section: section, userID: userID)
       if !library.hasSnapshot && library.items.isEmpty {
         displayedItems = []
