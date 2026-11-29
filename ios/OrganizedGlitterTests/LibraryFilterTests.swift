@@ -101,6 +101,19 @@ struct LibraryFilterTests {
     #expect(model.items.isEmpty)
   }
 
+  @Test func mysteryFilterUsesOnlyExplicitlyMarkedBooks() {
+    var record = book("one", publisher: "publisher", illustrator: "artist", tags: [])
+    let filters = LibraryFilters(mysteryOnly: true)
+    #expect(filters.identity != LibraryFilters().identity)
+    #expect(filters.activeFacets == ["Mystery books only"])
+    #expect(!filters.matches(.book(record)))
+    record.isMystery = false
+    #expect(!filters.matches(.book(record)))
+    record.isMystery = true
+    #expect(filters.matches(.book(record)))
+    #expect(!LibraryFilters(mysteryOnly: true, publisherIDs: ["other"]).matches(.book(record)))
+  }
+
   @Test func badgeCountsFacetsInsteadOfSelectedIDs() {
     let filters = LibraryFilters(companyID: "company", completionYear: 2026,
       publisherIDs: ["one", "two"], tagIDs: ["one", "two"])

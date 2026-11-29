@@ -5,6 +5,7 @@ struct LibraryFilters: Equatable {
   var artistID: String?
   var drillShape: String?
   var completionYear: Int?
+  var mysteryOnly = false
   var publisherIDs: Set<String> = []
   var illustratorIDs: Set<String> = []
   var tagIDs: Set<String> = []
@@ -17,6 +18,7 @@ struct LibraryFilters: Equatable {
     if artistID != nil { names.append("Artist") }
     if drillShape != nil { names.append("Drill shape") }
     if completionYear != nil { names.append("Finished in") }
+    if mysteryOnly { names.append("Mystery books only") }
     if !publisherIDs.isEmpty { names.append("Publisher") }
     if !illustratorIDs.isEmpty { names.append("Illustrator") }
     if !tagIDs.isEmpty { names.append("Tags") }
@@ -25,7 +27,7 @@ struct LibraryFilters: Equatable {
 
   var identity: String {
     let values = [companyID ?? "", artistID ?? "", drillShape ?? "",
-      completionYear.map(String.init) ?? ""]
+      completionYear.map(String.init) ?? "", mysteryOnly ? "1" : "0"]
       + publisherIDs.sorted() + ["|"] + illustratorIDs.sorted() + ["|"] + tagIDs.sorted()
     return values.map { "\($0.utf8.count):\($0)" }.joined()
   }
@@ -39,7 +41,8 @@ struct LibraryFilters: Equatable {
         && (completionYear == nil || Self.year(in: project.dateCompleted) == completionYear)
         && (tagIDs.isEmpty || !tagIDs.isDisjoint(with: project.tags.map(\.id)))
     case .book(let book):
-      return (publisherIDs.isEmpty || publisherIDs.contains(book.publisher ?? ""))
+      return (!mysteryOnly || book.isMystery == true)
+        && (publisherIDs.isEmpty || publisherIDs.contains(book.publisher ?? ""))
         && (illustratorIDs.isEmpty || illustratorIDs.contains(book.illustrator ?? ""))
         && (tagIDs.isEmpty || !tagIDs.isDisjoint(with: book.tags.map(\.id)))
     case .page:

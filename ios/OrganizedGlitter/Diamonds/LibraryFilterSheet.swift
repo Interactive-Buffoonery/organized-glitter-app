@@ -36,6 +36,8 @@ struct LibraryFilterSheet: View {
             }
           }
         } else if section == .books {
+          Toggle("Mystery books only", isOn: $filters.mysteryOnly)
+            .accessibilityIdentifier("library.filter.mysteryOnly")
           multipleSelection("Publisher", options: options.publishers,
             selection: $filters.publisherIDs, unavailable: "Unavailable publisher")
           multipleSelection("Illustrator", options: options.illustrators,
