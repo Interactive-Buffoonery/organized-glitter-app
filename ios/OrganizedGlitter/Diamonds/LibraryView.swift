@@ -373,6 +373,13 @@ struct LibraryView: View {
     let title = selection.map(model.section.statusLabel) ?? "All"
     let count = selection.map { counts[$0, default: 0] } ?? total
     return Menu {
+      if model.section == .diamonds {
+        Section("Quick views") {
+          ForEach(DiamondQuickView.allCases, id: \.self) { view in
+            Button(view.rawValue) { model.apply(view) }
+          }
+        }
+      }
       Picker("Status", selection: Bindable(model).statusFilter) {
         statusOption("All", count: total, systemImage: "square.grid.2x2", hue: theme.primary)
           .tag(String?.none)

@@ -86,7 +86,8 @@ enum LibrarySection: String, CaseIterable, Identifiable {
   var sortOptions: [LibrarySort] {
     switch self {
     case .diamonds:
-      [.recentlyUpdated, .titleAscending, .titleDescending]
+      [.recentlyUpdated, .titleAscending, .titleDescending, .purchasedOldest,
+       .startedNewest, .finishedNewest]
     case .books:
       [.recentlyUpdated, .titleAscending, .titleDescending]
     case .pages:
@@ -167,10 +168,20 @@ enum LibraryPresentation: Hashable {
   }
 }
 
+enum DiamondQuickView: String, CaseIterable {
+  case waiting = "Waiting to arrive"
+  case ready = "Ready to start"
+  case inProgress = "In progress"
+  case finished = "Finished this year"
+}
+
 enum LibrarySort: String, CaseIterable, Identifiable {
   case recentlyUpdated
   case titleAscending
   case titleDescending
+  case purchasedOldest
+  case startedNewest
+  case finishedNewest
   case pageAscending
   case pageDescending
 
@@ -178,6 +189,9 @@ enum LibrarySort: String, CaseIterable, Identifiable {
 
   var title: String {
     switch self {
+    case .purchasedOldest: "Oldest purchase first"
+    case .startedNewest: "Latest start first"
+    case .finishedNewest: "Latest finish first"
     case .recentlyUpdated: "Recently updated"
     case .titleAscending: "Title A to Z"
     case .titleDescending: "Title Z to A"
@@ -322,6 +336,30 @@ final class LibraryModel {
     statusFilter = request.status
     sort = .recentlyUpdated
     listingEpoch += 1
+  }
+
+  func apply(_ view: DiamondQuickView, today: Date = .now) {
+    guard section == .diamonds else { return }
+    resetFilters()
+    pendingSearch = nil
+    committedSearch = ""
+    searchText = ""
+    searchesNotesAndSource = false
+    switch view {
+    case .waiting:
+      statusFilter = DiamondStatus.purchased.rawValue
+      sort = .purchasedOldest
+    case .ready:
+      statusFilter = DiamondStatus.kitted.rawValue
+      sort = .recentlyUpdated
+    case .inProgress:
+      statusFilter = DiamondStatus.progress.rawValue
+      sort = .startedNewest
+    case .finished:
+      filters.completionYear = Calendar(identifier: .gregorian).component(.year, from: today)
+      statusFilter = DiamondStatus.completed.rawValue
+      sort = .finishedNewest
+    }
   }
 
   func select(_ section: LibrarySection, userInitiated: Bool = false) {
@@ -616,6 +654,23 @@ final class LibraryModel {
       let comparison = lhs.title.localizedStandardCompare(rhs.title)
       return comparison == .orderedSame ? lhs.recordID < rhs.recordID
         : comparison == (sort == .titleAscending ? .orderedAscending : .orderedDescending)
+    case .purchasedOldest, .startedNewest, .finishedNewest:
+      guard case .diamond(let left) = lhs, case .diamond(let right) = rhs else { return false }
+      let field: KeyPath<DiamondProjectRecord, String?> = switch sort {
+      case .purchasedOldest: \.datePurchased
+      case .startedNewest: \.dateStarted
+      default: \.dateCompleted
+      }
+      let leftDay = left[keyPath: field]?.prefix(10) ?? ""
+      let rightDay = right[keyPath: field]?.prefix(10) ?? ""
+      if leftDay != rightDay {
+        if leftDay.isEmpty { return false }
+        if rightDay.isEmpty { return true }
+        return sort == .purchasedOldest ? leftDay < rightDay : leftDay > rightDay
+      }
+      let comparison = lhs.title.localizedStandardCompare(rhs.title)
+      return comparison == .orderedSame ? lhs.recordID < rhs.recordID
+        : comparison == (sort == .purchasedOldest ? .orderedAscending : .orderedDescending)
     case .pageAscending, .pageDescending:
       guard case .page(let left) = lhs, case .page(let right) = rhs else { return false }
       return left.pageNumber == right.pageNumber ? left.id < right.id
