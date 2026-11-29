@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import OrganizedGlitter
 
@@ -138,5 +139,91 @@ struct LibraryCSVTests {
       Book Title,Publisher,Illustrator,Page Number,Status,Mediums,Revealed Subject,Revealed At,Started At,Completed At,Photo Count,Progress Note Count
       A Book,Publisher,Artist,3,completed,Pencil; legacy,Moon,2026-10-29,2026-10-29,2026-10-30,2,2
       """)
+  }
+
+  @MainActor
+  @Test
+  func importSkipsDuplicatesContinuesPastRejectedTagAndStopsAfterUnconfirmedWrite() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [CSVImportProtocol.self]
+    let keychain = KeychainSessionStore(service: "CSVImportTests.\(UUID().uuidString)")
+    defer { try? keychain.clear() }
+    let client = PocketBaseClient(
+      baseURL: URL(string: "https://csv-import.example.test")!, sessionStore: keychain,
+      urlSession: URLSession(configuration: configuration))
+    _ = try await client.signIn(identity: "fixture", password: "fixture")
+    let library = LibrarySession(client: client, userID: "feature-user", store: try LocalLibraryStore.inMemory())
+    let plan = try ProjectCSVImport.parse(
+      "Title,Tags\nExisting,Unused\nSaved,!!!;Trees\nUnconfirmed,\nUnprocessed,",
+      source: .organizedGlitter)
+    var progress: [Int] = []
+    let result = try await library.importProjectCSV(plan) { progress.append($0) }
+    try await library.close(removingData: false)
+
+    #expect(progress == [1, 2, 3])
+    #expect(result.imported == 1)
+    #expect(result.duplicates == 1)
+    #expect(result.failed == 1)
+    #expect(result.unchecked == 1)
+    #expect(result.issues.map(\.row) == [3, 4])
+    #expect(CSVImportProtocol.writes.withLock { $0 } == [
+      "project:feature-user:Saved", "tag:feature-user:Trees", "link:saved:trees",
+      "project:feature-user:Unconfirmed",
+    ])
+  }
+}
+
+private final class CSVImportProtocol: URLProtocol, @unchecked Sendable {
+  static let writes = Mutex<[String]>([])
+
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func stopLoading() {}
+
+  override func startLoading() {
+    let url = request.url!
+    let method = request.httpMethod
+    let values = (try? JSONSerialization.jsonObject(with: request.bodyData)) as? [String: String] ?? [:]
+    let existing = #"{"id":"existing","title":"Existing","user":"feature-user","status":"wishlist","kit_category":"full","created":"","updated":""}"#
+    let saved = #"{"id":"saved","title":"Saved","user":"feature-user","status":"wishlist","kit_category":"full","created":"","updated":""}"#
+    let status: Int
+    let body: String
+    switch (method, url.path) {
+    case ("POST", "/api/collections/users/auth-with-password"):
+      Self.writes.withLock { $0.removeAll() }
+      status = 200
+      body = #"{"token":"fixture-token","record":{"id":"feature-user","verified":true}}"#
+    case ("GET", "/api/collections/projects/records"), ("GET", "/api/collections/tags/records"):
+      let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+        .queryItems?.first(where: { $0.name == "filter" })?.value
+      status = filter == #"user = "feature-user""# ? 200 : 403
+      let items = url.path.contains("/projects/") ? existing : ""
+      body = #"{"page":1,"perPage":50,"totalPages":1,"totalItems":1,"items":["# + items + "]}"
+    case ("POST", "/api/collections/projects/records"):
+      let title = values["title", default: ""]
+      Self.writes.withLock { $0.append("project:\(values["user", default: ""]):\(title)") }
+      status = title == "Unconfirmed" ? 500 : 200
+      body = status == 200 ? saved : "{}"
+    case ("POST", "/api/collections/tags/records"):
+      Self.writes.withLock { $0.append("tag:\(values["user", default: ""]):\(values["name", default: ""])") }
+      status = 200
+      body = #"{"id":"trees","name":"Trees"}"#
+    case ("POST", "/api/collections/project_tags/records"):
+      Self.writes.withLock { $0.append("link:\(values["project", default: ""]):\(values["tag", default: ""])") }
+      status = 200
+      body = #"{"id":"link"}"#
+    case ("GET", "/api/mobile/sync/snapshot"):
+      status = 200
+      body = #"{"version":1,"projects":["# + existing + "," + saved
+        + #"],"coloringBooks":[],"coloringPages":[],"progressNotes":[],"coloringPageProgressNotes":[]}"#
+    default:
+      status = 404
+      body = "{}"
+    }
+
+    let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data(body.utf8))
+    client?.urlProtocolDidFinishLoading(self)
   }
 }
