@@ -111,18 +111,25 @@
         let coloring = url.path.contains("/coloring/")
         let currentYear = StatsTimeScope.currentYear
         let generatedAt = "2026-10-10T12:00:00.000Z"
+        let totalsByYear = coloring
+          ? [currentYear - 2: 6, currentYear - 1: 6, currentYear: 7]
+          : [currentYear - 2: 4, currentYear - 1: 2, currentYear: 5]
+        let count = totalsByYear[year, default: 0]
         if url.path.hasSuffix("/completions/yearly") {
-          let years = (currentYear - 2...currentYear).enumerated().map { index, year in
-            ["year": year, "count": index + 1, "cumulativeCount": [1, 3, 6][index]]
+          var cumulative = 0
+          let years = totalsByYear.sorted { $0.key < $1.key }.map { year, total in
+            cumulative += total
+            return ["year": year, "count": total, "cumulativeCount": cumulative]
           }
-          respond(object: ["generatedAt": generatedAt, "total": 6, "years": years])
+          respond(object: ["generatedAt": generatedAt, "total": cumulative, "years": Array(years.reversed())])
           return
         }
         if url.path.hasSuffix("/completions") {
-          let count = coloring ? 7 : year == currentYear ? 5 : 2
+          let previous = totalsByYear[year - 1, default: 0]
           let months: [[String: Any]] = DateFormatter().shortMonthSymbols.enumerated().map { index, label in
             ["month": index + 1, "label": label, "count": index == 0 ? count : 0,
-             "previousYearCount": index == 0 ? 2 : 0, "previousYearDelta": index == 0 ? count - 2 : 0,
+             "previousYearCount": index == 0 ? previous : 0,
+             "previousYearDelta": index == 0 ? count - previous : 0,
              "averageCompletionDays": index == 0 ? 2.5 as Any : NSNull()]
           }
           respond(object: ["generatedAt": generatedAt, "year": year, "total": count, "months": months])
@@ -144,9 +151,9 @@
           return
         }
         let metrics: [String: Int] = coloring
-          ? ["totalBooks": 12, "completedPagesThisYear": 7, "activePages": 2,
+          ? ["totalBooks": 12, "completedPagesThisYear": count, "activePages": 2,
             "inStash": 4, "allTimeCompletedPages": 19, "wishlistSize": 3]
-          : ["totalKits": 24, "completedThisYear": year == currentYear ? 5 : 2,
+          : ["totalKits": 24, "completedThisYear": count,
             "inProgress": 3, "inStash": 8, "allTimeCompleted": 11, "wishlistSize": 4]
         var object: [String: Any] = [
           "generatedAt": "2026-10-10T12:00:00.000Z", "year": year, "metrics": metrics,

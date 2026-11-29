@@ -19,7 +19,8 @@ struct StatsCompletionChart: View {
       } else {
         Text("\(report.yearly.total) completed across all years")
           .font(.karla(.subheadline))
-        Chart(report.yearly.years) { year in
+        let years = report.yearly.years.sorted { $0.year < $1.year }
+        Chart(years) { year in
           BarMark(
             x: .value("Year", String(year.year)),
             y: .value("Completed", year.count)
@@ -32,7 +33,7 @@ struct StatsCompletionChart: View {
         .frame(height: 190)
 
         DisclosureGroup("Yearly totals") {
-          ForEach(report.yearly.years) { year in
+          ForEach(years) { year in
             StatsValueRow(label: String(year.year),
               value: "\(year.count) completed · \(year.cumulativeCount) cumulative")
           }
