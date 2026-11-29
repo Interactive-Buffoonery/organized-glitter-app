@@ -635,13 +635,17 @@ final class LibrarySession {
   }
 
   func refreshPagePhotos() async throws {
+    try await refreshLibrarySnapshot(schedulePendingSync: true)
+  }
+
+  func refreshLibrarySnapshot(schedulePendingSync: Bool) async throws {
     do {
       try checkActive()
       guard await client.isAuthenticated(as: userID) else { throw APIError.cancelled }
       try await beginOnlineWrite()
       defer {
         endOnlineWrite(refreshLibrary: false)
-        if hasQueuedChanges { scheduleSync() }
+        if schedulePendingSync, hasQueuedChanges { scheduleSync() }
       }
       let snapshot = try await client.mobileSnapshot(userID: userID)
       try checkActive()
@@ -1088,6 +1092,13 @@ final class LibrarySession {
     onlineWrites -= 1
     resumeWriteWaitersIfIdle()
     if refreshLibrary, onlineWrites == 0, active { Task { try? await refresh(force: true) } }
+  }
+
+  func withBulkPhotoWriteBatch(_ operation: () async throws -> Void) async throws {
+    guard onlineWrites == 0 else { throw LibrarySessionError.onlineWriteInProgress }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite() }
+    try await operation()
   }
 
   private func reserveOnlineRecord(
