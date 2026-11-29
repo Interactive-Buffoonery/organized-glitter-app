@@ -17,6 +17,9 @@ struct PickForMeView: View {
   @State private var presentedPanel: Panel?
   @State private var openedTarget: LibraryItem?
   @State private var logEditor: LibraryItemDetailModel?
+  @State private var pageSelection: RandomizerSelection?
+  @State private var noUnfinishedPages = false
+  @State private var section: RandomizerSection?
   @State private var isPageVisible = false
   @State private var failureAnnouncements = SpinHistoryFailureAnnouncements()
   @State private var announcedNoSearchMatches = false
@@ -95,7 +98,11 @@ struct PickForMeView: View {
       .presentationSizing(.form)
     }
     .task { await model.library.loadSpinHistory() }
-    .refreshable { await model.library.loadSpinHistory() }
+    .task(id: model.library.connectionAvailable) { await model.library.loadRandomizerNextUp() }
+    .refreshable {
+      await model.library.loadSpinHistory()
+      await model.library.loadRandomizerNextUp()
+    }
     .task(id: searchFeedback) { await announceSearchFeedback(searchFeedback) }
     .onAppear {
       isPageVisible = true
@@ -188,6 +195,7 @@ struct PickForMeView: View {
       if !model.isSelecting, let selection = model.selection {
         result(selection)
       }
+      nextUpPanel
       historyPanel
     }
   }
@@ -246,6 +254,7 @@ struct PickForMeView: View {
       }
       return
     }
+    clearResultExtras()
     let shouldAnimate = !reduceMotion && !UIAccessibility.isVoiceOverRunning
     let selectedCount = eligibleCandidates.filter { itemSelection.ids?.contains($0.id) ?? true }.count
     if shouldAnimate, selectedCount > 1 {
@@ -280,6 +289,7 @@ struct PickForMeView: View {
   }
 
   private func resetSelection() {
+    clearResultExtras()
     tickTask?.cancel()
     tickTask = nil
     withAnimation(nil) {
@@ -396,33 +406,87 @@ struct PickForMeView: View {
     }
   }
 
+  private func clearResultExtras() {
+    pageSelection = nil
+    noUnfinishedPages = false
+    section = nil
+  }
+
+  private func pickPageFromBook() {
+    guard let page = model.pickPageFromBook(verticals: verticals) else {
+      noUnfinishedPages = true
+      pageSelection = nil
+      AccessibilityNotification.Announcement("No unfinished pages in this book.").post()
+      return
+    }
+    noUnfinishedPages = false
+    pageSelection = page
+    let completedAt = Date()
+    Task { await model.library.recordSpin(selection: page, completedAt: completedAt) }
+    AccessibilityNotification.Announcement(RandomizerPageCopy.announcement(page.winner)).post()
+  }
+
+  private func currentTarget(for selection: RandomizerSelection) -> LibraryItem? {
+    model.library.randomizerTarget(id: selection.winner.id, mode: selection.mode, verticals: verticals)
+  }
+
   private func result(_ selection: RandomizerSelection) -> some View {
-    let hidesAnswer = model.library.hidesMysteryThumbnail(for: selection.winner.item)
+    let displayed = pageSelection ?? selection
+    let hidesAnswer = model.library.hidesMysteryThumbnail(for: displayed.winner.item)
+    let current = currentTarget(for: displayed)
     return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-      Text(RandomizerPageCopy.selectedTitle(selection.mode)).font(.karla(.headline))
+      Text(RandomizerPageCopy.selectedTitle(displayed.mode)).font(.karla(.headline))
         .accessibilityAddTraits(.isHeader)
-      LibraryGalleryCard(item: selection.winner.item,
+      LibraryGalleryCard(item: displayed.winner.item,
         imageURL: hidesAnswer ? nil
-          : protectedFiles?.artworkURL(for: selection.winner.item, thumb: ArtworkThumb.gallery),
+          : protectedFiles?.artworkURL(for: displayed.winner.item, thumb: ArtworkThumb.gallery),
         mode: .covers, showsStatus: false, hidesMysteryAnswer: hidesAnswer)
         .accessibilityIdentifier("pickForMe.result")
-      if let bookTitle = selection.winner.bookTitle { Text(bookTitle).font(.karla(.subheadline)) }
-      Label(RandomizerPageCopy.status(selection.winner.item.status, mode: selection.mode),
-        systemImage: selection.winner.item.statusSystemImage)
+      if let bookTitle = displayed.winner.bookTitle { Text(bookTitle).font(.karla(.subheadline)) }
+      Label(RandomizerPageCopy.status(displayed.winner.item.status, mode: displayed.mode),
+        systemImage: displayed.winner.item.statusSystemImage)
         .fixedSize(horizontal: false, vertical: true)
       Button {
-        if let item = model.currentWinner(verticals: verticals) { openedTarget = item }
+        openedTarget = currentTarget(for: displayed)
       } label: {
-        Label(RandomizerPageCopy.viewAction(selection.mode), systemImage: "arrow.right.circle")
+        Label(RandomizerPageCopy.viewAction(displayed.mode), systemImage: "arrow.right.circle")
       }
       .buttonStyle(QuietActionStyle())
-      .disabled(model.currentWinner(verticals: verticals) == nil)
+      .disabled(current == nil)
       .accessibilityIdentifier("pickForMe.open")
-      if model.currentWinner(verticals: verticals) == nil {
+      if current == nil {
         Text(RandomizerPageCopy.unavailable)
           .fixedSize(horizontal: false, vertical: true)
       }
-      if let state = model.library.spinHistorySaveStates[selection.id] {
+      if let current {
+        if displayed.mode.eligibleStatuses.contains(current.status) {
+          nextUpAction(displayed)
+        }
+        if displayed.mode != .book {
+          Button("Log progress", systemImage: "square.and.pencil") {
+            guard model.library.connectionAvailable != false,
+              let item = currentTarget(for: displayed) else { return }
+            logEditor = LibraryItemDetailModel(item: item, library: model.library,
+              initialNoteContent: displayed.winner.progressNoteDraft(section: section))
+          }
+          .buttonStyle(QuietActionStyle())
+          .disabled(model.library.connectionAvailable == false)
+          .accessibilityIdentifier("pickForMe.logProgress")
+        }
+        if case .diamond(let project) = current {
+          DiamondSectionHelper(project: project, selection: selection, library: model.library, section: $section)
+            .id(selection.id)
+        }
+      }
+      if selection.mode == .book, model.currentWinner(verticals: verticals) != nil {
+        Button(pageSelection == nil ? "Pick an unfinished page" : "Pick another page",
+          systemImage: "dice", action: pickPageFromBook)
+          .buttonStyle(QuietActionStyle())
+          .disabled(pageSelection.map { model.library.spinHistorySaveStates[$0.id] == .saving } ?? false)
+          .accessibilityIdentifier("pickForMe.pickPage")
+        if noUnfinishedPages { Text("No unfinished pages in this book.") }
+      }
+      if let state = model.library.spinHistorySaveStates[displayed.id] {
         saveStatus(state)
       }
       Button { resetSelection() } label: {
@@ -432,11 +496,73 @@ struct PickForMeView: View {
     }
   }
 
+  private func nextUpAction(_ selection: RandomizerSelection) -> some View {
+    let library = model.library
+    let saved = library.randomizerNextUp?[selection.mode]?.id == selection.winner.id.id
+    return Button(saved ? "Clear Next Up" : "Save as Next Up", systemImage: saved ? "pin.slash" : "pin") {
+      Task {
+        await library.setRandomizerNextUp(mode: selection.mode, candidate: saved ? nil : selection.winner,
+          clearingID: saved ? selection.winner.id.id : nil, verticals: verticals)
+      }
+    }
+    .buttonStyle(QuietActionStyle())
+    .disabled(library.randomizerNextUp == nil || library.isLoadingRandomizerNextUp
+      || library.isSavingRandomizerNextUp || library.connectionAvailable == false)
+    .accessibilityIdentifier("pickForMe.saveNextUp")
+  }
+
+  private var nextUpPanel: some View {
+    let library = model.library
+    let activeMode = mode
+    return VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+      Label("Next Up", systemImage: "pin")
+        .font(.karla(.headline))
+        .accessibilityAddTraits(.isHeader)
+      if let target = library.randomizerNextUp?[activeMode] {
+        let key = activeMode.recordKey(target.id)
+        if let item = library.randomizerTarget(id: key, mode: activeMode, verticals: verticals) {
+          Text(item.title).font(.karla(.subheadline))
+          Button("Open Next Up", systemImage: "arrow.right.circle") {
+            openedTarget = library.randomizerTarget(id: key, mode: activeMode, verticals: verticals)
+          }
+            .buttonStyle(QuietActionStyle())
+            .accessibilityIdentifier("pickForMe.openNextUp")
+        } else {
+          Text(RandomizerPageCopy.unavailable)
+        }
+        Button("Clear Next Up", systemImage: "pin.slash") {
+          Task {
+            await library.setRandomizerNextUp(mode: activeMode, candidate: nil, clearingID: target.id, verticals: verticals)
+          }
+        }
+        .buttonStyle(QuietActionStyle())
+        .disabled(library.isLoadingRandomizerNextUp || library.isSavingRandomizerNextUp
+          || library.connectionAvailable == false)
+        .accessibilityIdentifier("pickForMe.clearNextUp")
+      } else if library.randomizerNextUp != nil {
+        Text("Save a result to see it here.")
+          .font(.karla(.subheadline))
+      }
+      if library.isLoadingRandomizerNextUp || library.isSavingRandomizerNextUp {
+        ProgressView(library.isSavingRandomizerNextUp ? "Saving Next Up…" : "Loading Next Up…")
+      } else if let error = library.randomizerNextUpError {
+        AccessibleErrorLabel(message: error)
+        if library.randomizerNextUp == nil {
+          Button("Retry loading Next Up") { Task { await library.loadRandomizerNextUp() } }
+            .buttonStyle(QuietActionStyle())
+        }
+      }
+    }
+    .padding()
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(theme.card, in: .rect(cornerRadius: Theme.Radius.medium))
+  }
+
   private var historyPanel: some View {
     VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
       Text(RandomizerPageCopy.historyTitle).font(.karla(.headline))
         .accessibilityAddTraits(.isHeader)
-      ForEach(model.library.spinHistoryFailures(excluding: model.selection?.id)) { failure in
+      ForEach(model.library.spinHistoryFailures(excluding: (pageSelection ?? model.selection)?.id)) { failure in
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
           Text(failure.title).font(.karla(.headline))
           saveStatus(failure.state)
@@ -467,6 +593,10 @@ struct PickForMeView: View {
               Text(RandomizerPageCopy.modeTitle(spin.mode)
                 + (index == 0 ? " · \(RandomizerPageCopy.latest)" : ""))
                 .font(.karla(.caption))
+              if let section = spin.section {
+                Text(section.summary).font(.karla(.caption))
+                if let estimate = section.estimateSummary { Text(estimate).font(.karla(.caption)) }
+              }
               HStack {
                 if let date = historyDate(spin.spunAt) {
                   Text(date, format: .dateTime.year().month().day().hour().minute())

@@ -6,6 +6,14 @@ enum RandomizerMode: String, CaseIterable, Identifiable, Sendable {
 
   var id: Self { self }
 
+  func recordKey(_ id: String) -> LocalRecordKey {
+    switch self {
+    case .diamond: LocalRecordKey(kind: .project, id: id)
+    case .book: LocalRecordKey(kind: .book, id: id)
+    case .page: LocalRecordKey(kind: .page, id: id)
+    }
+  }
+
   var section: LibrarySection {
     switch self {
     case .diamond: .diamonds
@@ -67,6 +75,16 @@ extension LibrarySession {
     return ownedRandomizerCandidates(mode: mode).filter {
       statuses.contains($0.item.status) && (selectedIDs?.contains($0.id) ?? true)
     }
+  }
+
+  func randomizerPageCandidates(bookID: String, verticals: VerticalPreferences) -> [RandomizerCandidate] {
+    guard randomizerTarget(id: RandomizerMode.book.recordKey(bookID), mode: .book,
+      verticals: verticals) != nil else { return [] }
+    return randomizerCandidates(mode: .page, statuses: Set(RandomizerMode.page.eligibleStatuses),
+      verticals: verticals).filter {
+        if case .page(let page) = $0.item { return page.book == bookID }
+        return false
+      }
   }
 
   func randomizerTarget(
@@ -183,6 +201,17 @@ final class LibraryRandomizer {
       library.isActive, !Task.isCancelled else { return nil }
     isSelecting = false
     return selection
+  }
+
+  func pickPageFromBook(verticals: VerticalPreferences) -> RandomizerSelection? {
+    guard !isSelecting, let selection, selection.mode == .book,
+      selection.scope == library.scope else { return nil }
+    let candidates = library.randomizerPageCandidates(bookID: selection.winner.item.recordID, verticals: verticals)
+    guard let winner = candidates.randomElement() else { return nil }
+    let statuses = Set(RandomizerMode.page.eligibleStatuses)
+    return RandomizerSelection(id: UUID(), scope: library.scope, mode: .page,
+      statuses: statuses, eligibility: RandomizerEligibility(mode: .page, statuses: statuses,
+        configured: selection.eligibility.included), candidates: candidates, winner: winner)
   }
 
   func reset() {

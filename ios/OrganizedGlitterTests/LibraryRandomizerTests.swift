@@ -395,4 +395,51 @@ struct LibraryRandomizerTests {
     #expect(model.finishSelection(id: id) == nil)
   }
 
+  @Test func pagePickUsesOnlyUnfinishedPagesOfTheWinningBook() async throws {
+    let library = try localFeatureLibrary()
+    try await seed([
+      .book(featureBook("winner", title: "Winning book", status: "in_progress")),
+      .book(featureBook("other", title: "Other book", status: "in_stash")),
+      .page(featurePage("blank", book: "winner", number: 1)),
+      .page(featurePage("done", book: "winner", number: 2, status: "completed")),
+      .page(featurePage("paused", book: "winner", number: 3, status: "on_hold")),
+      .page(featurePage("other-page", book: "other", number: 1, status: "in_progress")),
+    ], library: library)
+    let model = LibraryRandomizer(library: library)
+    let draw = try #require(model.beginSelection(mode: .book, verticals: verticals))
+    #expect(model.pickPageFromBook(verticals: verticals) == nil)
+    let book = try #require(model.finishSelection(id: draw))
+    let page = try #require(model.pickPageFromBook(verticals: verticals))
+    #expect(page.id != book.id)
+    #expect(page.mode == .page)
+    #expect(model.selection == book)
+    let history = SpinHistoryCreate(selection: page, userID: library.userID, completedAt: .now)
+    #expect(Set(history.selectedProjects) == ["blank", "paused"])
+    #expect(history.metadata.target.href == "/coloring/winner/pages/\(page.winner.item.recordID)")
+    #expect(history.metadata.eligibility.pageStatuses == RandomizerMode.page.eligibleStatuses)
+    #expect(page.winner.progressNoteDraft().contains("Winning book, page"))
+    try await library.store.removeConfirmed(scope: library.scope, key: RandomizerMode.book.recordKey("winner"))
+    try await library.loadLocal()
+    #expect(model.pickPageFromBook(verticals: verticals) == nil)
+  }
+
+  @Test func sectionSizesFitCanvasAndRoundTheDrillEstimate() throws {
+    let data = Data("""
+      {"id":"project","title":"Canvas","user":"feature-user","status":"progress","kit_category":"full",
+       "width":20,"height":30,"total_diamonds":10100,"created":"","updated":""}
+      """.utf8)
+    let project = try JSONDecoder().decode(DiamondProjectRecord.self, from: data)
+    let candidate = RandomizerCandidate(item: .diamond(project), bookTitle: nil)
+    let section = try #require(RandomizerSection.size(width: 4, height: 5, in: project))
+    #expect(section == .size(width: 4, height: 5, estimatedDiamonds: 337))
+    #expect(RandomizerSection.size(width: 21, height: 5, in: project) == nil)
+    #expect(RandomizerSection.size(width: .infinity, height: 5, in: project) == nil)
+    #expect(RandomizerSection.size(width: 4, height: 0, in: project) == nil)
+    #expect(candidate.progressNoteDraft(section: section).contains("337"))
+    for pick in [section, .number(5, candidates: [2, 5, 12])] {
+      let data = try JSONEncoder().encode(pick)
+      #expect(try JSONDecoder().decode(RandomizerSection.self, from: data) == pick)
+    }
+  }
+
 }

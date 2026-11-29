@@ -32,6 +32,7 @@ enum DetailUnresolvedWriteState: Equatable {
 @Observable
 final class LibraryItemDetailModel {
   let library: LibrarySession
+  let initialNoteContent: String
   var client: PocketBaseClient { library.client }
   var userID: String { library.userID }
 
@@ -76,8 +77,9 @@ final class LibraryItemDetailModel {
   private static let bookPagesPerPage = 24
   static let projectExpand = "company,artist,project_tags_via_project.tag"
 
-  init(item: LibraryItem, library: LibrarySession) {
+  init(item: LibraryItem, library: LibrarySession, initialNoteContent: String = "") {
     self.item = item
+    self.initialNoteContent = initialNoteContent
     self.library = library
   }
 

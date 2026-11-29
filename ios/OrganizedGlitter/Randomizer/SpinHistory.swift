@@ -97,6 +97,7 @@ struct SpinHistoryRecord: Decodable, Equatable, Identifiable, Sendable {
       let value = RandomizerMode(spinTargetType: raw) { return value }
     return .diamond
   }
+  var section: RandomizerSection? { mode == .diamond ? knownMetadata?.section : nil }
   var optionCount: Int? {
     if let ids = knownMetadata?.selectedTargetIds, !ids.isEmpty { return ids.count }
     if let ids = selectedProjects, !ids.isEmpty { return ids.count }
@@ -148,13 +149,15 @@ struct SpinHistoryRecord: Decodable, Equatable, Identifiable, Sendable {
     let mode: String?
     let target: ReadTarget?
     let selectedTargetIds: [String]?
-    enum CodingKeys: String, CodingKey { case version, mode, target, selectedTargetIds }
+    let section: RandomizerSection?
+    enum CodingKeys: String, CodingKey { case version, mode, target, selectedTargetIds, section }
     init(from decoder: Decoder) throws {
       let values = try decoder.container(keyedBy: CodingKeys.self)
       version = try? values.decode(Int.self, forKey: .version)
       mode = try? values.decode(String.self, forKey: .mode)
       target = try? values.decode(ReadTarget.self, forKey: .target)
       selectedTargetIds = try? values.decode([String].self, forKey: .selectedTargetIds)
+      section = try? values.decode(RandomizerSection.self, forKey: .section)
     }
   }
 
@@ -235,11 +238,12 @@ struct SpinHistoryCreate: Encodable, Sendable {
     let eligibility: Eligibility
     let selectedTargetIds: [String]
     let selectedTargets: [Target]
+    let section: RandomizerSection?
 
-    init(selection: RandomizerSelection) {
+    init(selection: RandomizerSelection, section: RandomizerSection? = nil) {
       mode = selection.mode.spinWireValue
-      let winner = Self.target(selection.winner, mode: selection.mode)
-      target = winner
+      target = SpinHistoryCreate.linkedTarget(selection.winner, mode: selection.mode)
+      self.section = section
       eligibility = Eligibility(
         diamondStatuses: selection.eligibility.statuses(for: .diamond),
         bookStatuses: selection.eligibility.statuses(for: .book),
@@ -247,18 +251,18 @@ struct SpinHistoryCreate: Encodable, Sendable {
       selectedTargetIds = selection.candidates.map(\.item.recordID)
       selectedTargets = selection.candidates.map { SpinHistoryCreate.snapshot($0, mode: selection.mode) }
     }
+  }
 
-    private static func target(_ candidate: RandomizerCandidate, mode: RandomizerMode) -> LinkedTarget {
-      let value = SpinHistoryCreate.snapshot(candidate, mode: mode)
-      let href: String
-      switch candidate.item {
-      case .diamond(let project): href = "/projects/\(project.id)"
-      case .book(let book): href = "/coloring/\(book.id)"
-      case .page(let page): href = "/coloring/\(page.book)/pages/\(page.id)"
-      }
-      return LinkedTarget(id: value.id, targetType: value.targetType,
-        title: value.title, subtitle: value.subtitle, href: href)
+  static func linkedTarget(_ candidate: RandomizerCandidate, mode: RandomizerMode) -> LinkedTarget {
+    let value = snapshot(candidate, mode: mode)
+    let href: String
+    switch candidate.item {
+    case .diamond(let project): href = "/projects/\(project.id)"
+    case .book(let book): href = "/coloring/\(book.id)"
+    case .page(let page): href = "/coloring/\(page.book)/pages/\(page.id)"
     }
+    return LinkedTarget(id: value.id, targetType: value.targetType,
+      title: value.title, subtitle: value.subtitle, href: href)
   }
 
   private static func snapshot(_ candidate: RandomizerCandidate, mode: RandomizerMode) -> Target {
@@ -280,6 +284,10 @@ struct SpinHistoryCreate: Encodable, Sendable {
     return Target(id: candidate.item.recordID, targetType: mode.spinTargetType,
       title: title, subtitle: subtitle)
   }
+}
+
+struct SpinHistoryMetadataPatch: Encodable, Sendable {
+  let metadata: SpinHistoryCreate.Metadata
 }
 
 struct RandomizerEligibility: Equatable, Sendable {

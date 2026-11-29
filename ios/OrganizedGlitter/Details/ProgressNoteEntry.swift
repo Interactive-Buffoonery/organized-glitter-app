@@ -354,7 +354,7 @@ struct ProgressNoteEditor: View {
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
   @State private var date = Date()
-  @State private var content = ""
+  @State private var content: String
   @State private var isTakingPhoto = false
   @State private var cameraImage: UIImage?
   @State private var selectedItem: PhotosPickerItem?
@@ -362,6 +362,12 @@ struct ProgressNoteEditor: View {
   @State private var previewImage: UIImage?
   @State private var isPreparingPhoto = false
   @State private var photoErrorMessage: String?
+
+  init(model: LibraryItemDetailModel, onCollectionChanged: @escaping @MainActor @Sendable () async -> Void) {
+    self.model = model
+    self.onCollectionChanged = onCollectionChanged
+    _content = State(initialValue: model.initialNoteContent)
+  }
 
   var body: some View {
     let photoPickerTitle =
