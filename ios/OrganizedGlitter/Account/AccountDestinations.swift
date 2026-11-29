@@ -62,8 +62,4 @@ enum AccountLinks {
   static let accountDeletionSupport = URL(
     string: "mailto:support@organizedglitter.app?subject=Account%20Deletion%20Help"
   )!
-  static let feedback = URL(
-    string:
-      "mailto:support@organizedglitter.app?subject=Organized%20Glitter%20iOS%20Feedback"
-  )!
 }
