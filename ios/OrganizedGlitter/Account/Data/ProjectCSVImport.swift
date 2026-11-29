@@ -224,7 +224,7 @@ struct ProjectCSVRow: Sendable {
     var body: [String: LocalJSONValue] = [
       "user": .string(userID), "title": .string(title), "status": .string(status.rawValue),
       "kit_category": .string(kit), "drill_shape": .string(drillShape),
-      "general_notes": .string(DiamondProjectDraft.notesHTML(notes)), "source_url": .string(sourceURL),
+      "general_notes": .string(notes), "source_url": .string(sourceURL),
     ]
     for (field, value) in [
       ("company", companyID), ("artist", artistID),

@@ -93,6 +93,7 @@ struct LibraryCSVTests {
   @Test
   func diamondExportMatchesWebHeadersAndRoundTripsText() throws {
     var project = featureProject("p", title: "=SUM(A1,A2)", dateCompleted: "2026-10-30 00:00:00.000Z")
+    project.generalNotes = "**Blue**, then _green_."
     project.colorCount = 20
     project.expand = .init(
       company: .init(id: "c", name: "North, South"), artist: .init(id: "a", name: "'Studio"),
@@ -108,6 +109,8 @@ struct LibraryCSVTests {
     #expect(imported.company == "North, South")
     #expect(imported.artist == "'Studio")
     #expect(imported.dateCompleted == "2026-10-30")
+    let body = imported.createBody(userID: "owner", companyID: nil, artistID: nil)
+    #expect(body["general_notes"] == .string("**Blue**, then _green_."))
     #expect(imported.colorCount == 20)
     #expect(imported.tags == ["＋Flowers"])
     #expect(LibraryCSV.escape("\r\n=t") == "\"'\r\n=t\"")
