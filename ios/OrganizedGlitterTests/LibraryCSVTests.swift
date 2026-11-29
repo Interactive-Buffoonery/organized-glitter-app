@@ -157,7 +157,7 @@ struct LibraryCSVTests {
     _ = try await client.signIn(identity: "fixture", password: "fixture")
     let library = LibrarySession(client: client, userID: "feature-user", store: try LocalLibraryStore.inMemory())
     let plan = try ProjectCSVImport.parse(
-      "Title,Tags\nExisting,Unused\nSaved,!!!;Trees\nUnconfirmed,\nUnprocessed,",
+      "Title,Tags\nExisting,Unused\nSaved,!!!;Trees;RAIN;Rain;RAIN;Moon  Light\nUnconfirmed,\nUnprocessed,",
       source: .organizedGlitter)
     var progress: [Int] = []
     let result = try await library.importProjectCSV(plan) { progress.append($0) }
@@ -171,6 +171,7 @@ struct LibraryCSVTests {
     #expect(result.issues.map(\.row) == [3, 4])
     #expect(CSVImportProtocol.writes.withLock { $0 } == [
       "project:feature-user:Saved", "tag:feature-user:Trees", "link:saved:trees",
+      "link:saved:upper", "link:saved:mixed", "link:saved:double-space",
       "project:feature-user:Unconfirmed",
     ])
   }
@@ -200,7 +201,8 @@ private final class CSVImportProtocol: URLProtocol, @unchecked Sendable {
       let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?
         .queryItems?.first(where: { $0.name == "filter" })?.value
       status = filter == #"user = "feature-user""# ? 200 : 403
-      let items = url.path.contains("/projects/") ? existing : ""
+      let tags = #"{"id":"mixed","name":"Rain"},{"id":"upper","name":"RAIN"},{"id":"single-space","name":"Moon Light"},{"id":"double-space","name":"Moon  Light"}"#
+      let items = url.path.contains("/projects/") ? existing : tags
       body = #"{"page":1,"perPage":50,"totalPages":1,"totalItems":1,"items":["# + items + "]}"
     case ("POST", "/api/collections/projects/records"):
       let title = values["title", default: ""]

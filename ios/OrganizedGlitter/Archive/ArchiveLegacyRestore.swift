@@ -68,6 +68,7 @@ final class ArchiveLegacyRestore {
   private let selection: ArchiveLegacySelection
   private var report = ArchiveRestoreReport()
   private var mediumMap: [String: String] = [:]
+  private var tagsByKind: [ListKind: [NamedRelationRecord]] = [:]
   private var nameCache: [String: [String: [ArchiveObject]]] = [:]
 
   init(transport: ArchiveTransport, archive: LegacyArchive, zip: ArchiveZIP, selection: ArchiveLegacySelection) {
@@ -488,12 +489,11 @@ final class ArchiveLegacyRestore {
     let rows = try await transport.rows(join, filter: PocketBaseFilter.equals(coloring ? .book : .project, parentID),
       fields: "tag")
     var existing = Set(rows.map { $0.text("tag") })
+    var known = tagsByKind[kind]
+    defer { tagsByKind[kind] = known }
     for name in names {
-      guard let tag = try await named(kind.collection, name: name, fields: [
-        "color": .string("#6B7280"), "slug": .string(ListKind.slug(for: name)),
-      ]),
-        !existing.contains(tag)
-      else { continue }
+      guard let tag = try await transport.library.tagIDForImport(name, kind: kind, known: &known),
+        !existing.contains(tag) else { continue }
       let response = try await transport.mutate(ArchiveTransport.records(join), body: [
         field: .string(parentID), "tag": .string(tag),
         "id": .string(identity("join:\(parentID):\(tag)")),

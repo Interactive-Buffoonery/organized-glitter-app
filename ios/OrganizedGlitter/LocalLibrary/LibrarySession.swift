@@ -618,7 +618,7 @@ final class LibrarySession {
     try checkActive()
     let entries: [Record] = try await client.allRecords(
       collection: kind.collection,
-      filter: PocketBaseFilter.equals(.user, userID), sort: "+name,+id")
+      filter: PocketBaseFilter.equals(.user, userID), sort: "+name,+id", requiringUserID: userID)
     try checkActive()
     return entries
   }
@@ -651,6 +651,17 @@ final class LibrarySession {
     return result
   }
 
+  func tagIDForImport(_ name: String, kind: ListKind, known: inout [NamedRelationRecord]?) async throws -> String? {
+    try checkWritable()
+    let name = TagNames.trimmed(name)
+    guard !name.isEmpty else { return nil }
+    if known == nil { known = try await listEntries(kind: kind) }
+    if let match = TagNames.match(name, in: known ?? []) { return match.id }
+    let saved = try await createOrReuseTag(kind: kind, name: name)
+    known?.append(saved)
+    return saved.id
+  }
+
   private func resolveTag(kind: ListKind, name: String) async throws -> NamedRelationRecord {
     if let match = TagNames.match(name, in: try await listEntries(kind: kind)) {
       return match
@@ -659,7 +670,8 @@ final class LibrarySession {
       throw APIError.validation(message)
     }
     do {
-      return try await create(collection: kind.collection, body: kind.createBody(name: name, userID: userID))
+      return try await create(collection: kind.collection, body: kind.createBody(name: name, userID: userID),
+        canRefreshAuthentication: false)
     } catch let error as APIError {
       // Another client may have won the race, or the response may have
       // been lost. Reconcile with a read and never replay the POST.
@@ -676,7 +688,7 @@ final class LibrarySession {
   }
 
   func create<Record: Decodable & Sendable>(
-    collection: String, body: some Encodable & Sendable
+    collection: String, body: some Encodable & Sendable, canRefreshAuthentication: Bool = true
   ) async throws -> Record {
     var beganWrite = false
     defer { if beganWrite { endOnlineWrite() } }
@@ -684,7 +696,8 @@ final class LibrarySession {
     do {
       try await beginOnlineWrite()
       beganWrite = true
-      saved = try await client.create(collection: collection, body: body)
+      saved = try await client.create(collection: collection, body: body,
+        canRefreshAuthentication: canRefreshAuthentication, requiringUserID: userID)
     } catch {
       captureOnlineFailure(error, operation: createOperation(collection), collection: collection)
       throw error
@@ -1792,6 +1805,7 @@ extension LibrarySession {
     let projects = try await csvProjects(includeTags: false)
     var duplicates = ProjectCSVDuplicates(source: plan.source, projects: projects)
     var lists: [ListKind: [String: String]] = [:]
+    var knownTags: [NamedRelationRecord]?
     var result = ProjectCSVImportResult(skippedRows: plan.skipped, issues: plan.warnings)
     for (index, row) in plan.projects.enumerated() {
       if Task.isCancelled || !acceptsChanges {
@@ -1824,7 +1838,7 @@ extension LibrarySession {
         var rejectedTags = 0
         for tag in row.tags {
           do {
-            guard let id = try await csvListID(tag, kind: .diamondTag, lists: &lists),
+            guard let id = try await tagIDForImport(tag, kind: .diamondTag, known: &knownTags),
               linked.insert(id).inserted else { continue }
             let _: CSVCreatedLink = try await csvCreate(
               collection: ListKind.diamondTag.usageCollection, body: ["project": saved.id, "tag": id])
@@ -1881,7 +1895,6 @@ extension LibrarySession {
     if lists[kind] == nil { lists[kind] = try await csvListIDs(kind) }
     if let existing = lists[kind]?[key] { return existing }
 
-    guard kind.nameValidationMessage(name) == nil else { throw APIError.validation("Invalid tag name.") }
     do {
       let record: NamedRelationRecord = try await csvCreate(
         collection: kind.collection, body: kind.createBody(name: name, userID: userID))
