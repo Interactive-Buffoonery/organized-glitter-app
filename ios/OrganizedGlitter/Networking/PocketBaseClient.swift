@@ -1236,10 +1236,10 @@ actor PocketBaseClient {
     _ session: AuthenticatedSession,
     generation: Int
   ) throws -> AuthenticatedSession {
-    guard generation == sessionGeneration, let authentication else {
+    guard generation == sessionGeneration, let current = authentication else {
       throw APIError.cancelled
     }
-    guard session.user.id == authentication.user.id else { throw APIError.unauthenticated }
+    guard session.user.id == current.user.id else { throw APIError.unauthenticated }
     try sessionStore.save(session)
     authentication = session
     return session
