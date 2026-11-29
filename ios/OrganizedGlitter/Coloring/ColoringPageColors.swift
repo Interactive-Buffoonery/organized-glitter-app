@@ -13,10 +13,24 @@ struct ColoringPageColorsSummary: View {
     let count = reference.reference?.photos.count ?? 0
     let photos = reference.reference?.detailPhotos(using: protectedFiles, thumb: "320x320f") ?? []
     let hasContent = !keys.keys.isEmpty || count > 0 || reference.reference?.notes.nonEmpty != nil
+    let keysFailed = keys.loadState == .failed || keys.loadState == .unavailable
+    let referenceFailed = reference.loadError != nil
     VStack(alignment: .leading, spacing: 8) {
       Text("Colors")
         .font(.karla(.title3).weight(.semibold))
         .accessibilityAddTraits(.isHeader)
+      if keysFailed || referenceFailed {
+        AccessibleErrorLabel(message: "Couldn’t load the colors for this page.")
+        Button("Try again") {
+          Task {
+            if keysFailed { await keys.load() }
+            if referenceFailed { await reference.load() }
+          }
+        }
+        .frame(minHeight: 44)
+      } else if !hasContent, keys.loadState != .loaded || !reference.isLoaded {
+        ProgressView("Loading colors…")
+      }
       if !photos.isEmpty {
         ScrollView(.horizontal) {
           HStack(spacing: 8) {
@@ -35,7 +49,11 @@ struct ColoringPageColorsSummary: View {
       if !keys.keys.isEmpty {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 145))], spacing: 0) {
           ForEach(keys.keys) { key in
-            ColorKeyRow(key: key, symbolSize: 25)
+            Button(action: open) {
+              ColorKeyRow(key: key, symbolSize: 25)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Open Colors")
           }
         }
         .environment(\.symbolRequestThumbnails, keys.requestThumbnails(using: protectedFiles))
@@ -48,7 +66,8 @@ struct ColoringPageColorsSummary: View {
         }
         .frame(minHeight: 44)
       }
-      Button(hasContent ? "Edit colors" : "Track the colors used for this page",
+      let isEmpty = !hasContent && keys.loadState == .loaded && reference.isLoaded && !referenceFailed
+      Button(isEmpty ? "Track the colors used for this page" : "Edit colors",
         systemImage: "paintpalette", action: open)
         .frame(minHeight: 44)
         .accessibilityIdentifier("detail.page.colors")
