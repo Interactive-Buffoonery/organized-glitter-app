@@ -111,3 +111,30 @@ struct AccountEmailConfirmationView: View {
     }
   }
 }
+
+struct PasteAccountEmailLink: View {
+  let kind: AccountEmailLink.Kind
+  let open: (URL) -> Void
+  @State private var showInvalidLink = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(kind == .verification
+        ? "To verify here, copy the verification link from your email and paste it below."
+        : "To confirm here, copy the email-change link from your email and paste it below.")
+      PasteButton(payloadType: String.self) { values in
+        guard let text = values.first, let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+          let link = AccountEmailLink.parse(url), link.kind == kind, link.token != nil
+        else {
+          showInvalidLink = true
+          return
+        }
+        showInvalidLink = false
+        open(url)
+      }
+      if showInvalidLink {
+        AccessibleErrorLabel(message: "Copy the full confirmation link from your Organized Glitter email.")
+      }
+    }
+  }
+}

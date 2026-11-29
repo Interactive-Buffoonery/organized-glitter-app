@@ -140,12 +140,12 @@ confirmation requests go directly to the canonical PocketBase backend without
 the active account credential. The app refreshes only the existing session
 after confirmation and preserves pending library edits if sign-in is required.
 
-The web routes remain the fallback when the app is not installed. For iOS
-handoff, the web app's `public/.well-known/apple-app-site-association` must
-include `/auth/verify-email/*` and `/auth/confirm-email-change/*` in the existing
-signed app's `applinks` components alongside password reset. Verify the deployed
-association, email routes and signed build before claiming live link handling
-or updating `BackendContract.json`.
+Email links open on the web. The verification request and change-email screens
+also accept a link pasted by the user for confirmation in the app. Older native
+builds handle only password-reset links. Adding the other two paths to the
+existing site's association file would cause those builds to intercept and
+ignore them. Keep web handoff compatible with supported releases and verify it
+with a signed build before enabling automatic opening from Mail.
 
 The native account-deletion flow uses the guarded backend contract in
 [`account-deletion/contract.md`](account-deletion/contract.md). Account settings

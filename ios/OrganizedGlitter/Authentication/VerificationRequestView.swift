@@ -7,6 +7,7 @@ struct VerificationRequestView: View {
 
   let client: PocketBaseClient
   let initialEmail: String
+  var openVerificationLink: ((URL) -> Void)? = nil
 
   @State private var email = ""
   @State private var isSending = false
@@ -31,6 +32,10 @@ struct VerificationRequestView: View {
           confirmationContent
         } else {
           requestForm
+        }
+
+        if let openVerificationLink {
+          PasteAccountEmailLink(kind: .verification, open: openVerificationLink)
         }
 
         Button("Back to sign in") { dismiss() }
