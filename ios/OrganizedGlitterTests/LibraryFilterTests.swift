@@ -55,6 +55,23 @@ struct LibraryFilterTests {
     #expect(model.sort == .titleDescending)
   }
 
+  @Test func quickViewsReplacePreviousFilters() throws {
+    let model = LibraryModel(library: try localFeatureLibrary())
+    model.filters.companyID = "company-a"
+    model.searchText = "flowers"
+    model.searchesNotesAndSource = true
+    model.apply(.finished, today: Date(timeIntervalSince1970: 1_750_000_000))
+    #expect(model.statusFilter == "completed")
+    #expect(model.filters == LibraryFilters(completionYear: 2025))
+    #expect(model.sort == .finishedNewest)
+    #expect(model.searchText.isEmpty)
+    #expect(!model.searchesNotesAndSource)
+    model.apply(.waiting)
+    #expect(model.filters.isEmpty)
+    #expect(model.statusFilter == "purchased")
+    #expect(model.sort == .purchasedOldest)
+  }
+
   @Test func extendedSearchIncludesTheProjectSource() async throws {
     let library = try localFeatureLibrary()
     var record = project("one", company: "company-a")
