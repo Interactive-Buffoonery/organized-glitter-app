@@ -76,6 +76,7 @@ final class OverviewModel {
       errorMessage = APIError.unauthenticated.overviewMessage
       await onSessionExpired?()
     } catch {
+      guard !Task.isCancelled, error as? APIError != .cancelled else { return }
       errorMessage = error.overviewMessage
     }
   }
@@ -88,6 +89,7 @@ final class OverviewModel {
       errorMessage = APIError.unauthenticated.overviewMessage
       await onSessionExpired?()
     } catch {
+      guard !Task.isCancelled, error as? APIError != .cancelled else { return }
       errorMessage = error.overviewMessage
     }
   }

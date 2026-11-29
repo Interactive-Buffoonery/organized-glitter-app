@@ -20,6 +20,7 @@ final class StatsLoadModel {
       try await $0.statsReports(selection: $1)
     }
   ) async {
+    guard library.isActive, !Task.isCancelled else { return }
     requestGeneration &+= 1
     let generation = requestGeneration
     let identity = ObjectIdentifier(library)
@@ -36,7 +37,7 @@ final class StatsLoadModel {
 
     do {
       let result = try await fetch(library, selection)
-      guard generation == requestGeneration, !Task.isCancelled else { return }
+      guard generation == requestGeneration, library.isActive, !Task.isCancelled else { return }
       reports = result
       isStale = false
     } catch {
