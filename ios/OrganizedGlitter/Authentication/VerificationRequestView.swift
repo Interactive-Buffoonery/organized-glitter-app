@@ -60,7 +60,7 @@ struct VerificationRequestView: View {
         .accessibilityIdentifier("verificationConfirmation")
 
       Text(
-        "Open the verification link from email to finish. Native confirmation through a universal link is not available in this app yet."
+        "Open the verification link in your email to finish."
       )
       .font(.karla(.footnote))
       .multilineTextAlignment(.center)
