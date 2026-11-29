@@ -206,6 +206,51 @@ struct OverviewLoadingTests {
     #expect(!model.items.contains { ["project-1", "project-2"].contains($0.recordID) })
   }
 
+  @Test func alternateSortConsidersProjectsBeyondTheRecentPreview() async throws {
+    let library = try localFeatureLibrary()
+    for index in 1...12 {
+      try await library.store.ingest(.diamond(featureProject(
+        "project-\(index)", title: "Project \(index)", status: "progress",
+        updated: "2026-09-\(10 + index)")), scope: library.scope)
+    }
+    let model = OverviewModel(library: library)
+    await model.load()
+    #expect(model.snapshot.activeDiamonds == 12)
+    #expect(model.items.first?.recordID == "project-12")
+    model.sort = .oldestActivity
+    #expect(model.items.first?.recordID == "project-1")
+    model.sort = .nameAscending
+    #expect(model.items.prefix(3).map(\.recordID) == ["project-1", "project-2", "project-3"])
+    model.sort = .nameDescending
+    #expect(model.items.first?.recordID == "project-12")
+  }
+
+  @Test func snapshotCountsOnlyCompletedRecordsForTheLocalMonthAndSelectedCraft() throws {
+    let now = try #require(ISO8601DateFormatter().date(from: "2026-10-01T00:30:00Z"))
+    let zone = try #require(TimeZone(identifier: "America/New_York"))
+    let page = try JSONDecoder().decode(ColoringPageRecord.self, from: Data(#"""
+      {"id":"finished","book":"book","page_number":1,"status":"completed","photos":[],
+       "completed_at":"2026-09-01","created":"2026-08-01","updated":"2026-09-01"}
+      """#.utf8))
+    let snapshot = OverviewSnapshot(items: [
+      .diamond(featureProject("active", title: "Active", status: "progress")),
+      .diamond(featureProject("finished", title: "Finished", status: "completed",
+        dateCompleted: "2026-09-30 00:00:00.000Z")),
+      .diamond(featureProject("next-month", title: "October", status: "completed",
+        dateCompleted: "2026-10-01")),
+      .diamond(featureProject("reopened", title: "Reopened", status: "progress",
+        dateCompleted: "2026-09-01")),
+      .book(featureBook("book", title: "Book", status: "completed")),
+      .page(featurePage("active-page", book: "book", number: 2, status: "in_progress")),
+      .page(page),
+    ], now: now, timeZone: zone)
+    #expect(snapshot.activeDiamonds == 2)
+    #expect(snapshot.activePages == 1)
+    #expect(snapshot.completed(in: .all) == 2)
+    #expect(snapshot.completed(in: .diamond) == 1)
+    #expect(snapshot.completed(in: .coloring) == 1)
+  }
+
   @Test func reloadReflectsLocalRecordChanges() async throws {
     let library = try localFeatureLibrary()
     let project = featureProject("project", title: "Active", status: "progress")

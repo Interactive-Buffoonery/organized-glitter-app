@@ -27,6 +27,28 @@ final class OverviewUITests: XCTestCase {
     element.exists && !element.frame.isEmpty && app.frame.contains(element.frame)
   }
 
+  func testOverviewCraftAndSortPersistAcrossLaunches() {
+    let app = launch("design")
+    let craft = app.buttons["overview.craft"]
+    let sort = app.buttons["overview.sort"]
+    XCTAssertTrue(craft.waitForExistence(timeout: 5))
+
+    func select(_ title: String, in menu: XCUIElement) {
+      menu.tap()
+      app.buttons[title].tap()
+    }
+
+    select("Coloring", in: craft)
+    select("Name A to Z", in: sort)
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(craft.waitForExistence(timeout: 5))
+    XCTAssertEqual(craft.value as? String, "Coloring")
+    XCTAssertEqual(sort.value as? String, "Name A to Z")
+    select("All crafts", in: craft)
+    select("Recent activity", in: sort)
+  }
+
   func testCraftingStreakTogglePersistsAndOpensNotes() throws {
     let app = XCUIApplication()
     app.launchArguments = [
