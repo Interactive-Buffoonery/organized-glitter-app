@@ -3,6 +3,7 @@ import Foundation
 enum PocketBaseFilter {
   enum Field: String {
     case id
+    case slot
     case user
     case status
     case title

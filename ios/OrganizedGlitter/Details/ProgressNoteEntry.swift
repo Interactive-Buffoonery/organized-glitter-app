@@ -373,6 +373,7 @@ struct ProgressNoteEditor: View {
   @Environment(\.theme) private var theme
 
   let model: LibraryItemDetailModel
+  var initialDay: String? = nil
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
   @State private var date: String?
@@ -395,9 +396,7 @@ struct ProgressNoteEditor: View {
           Section("Progress") {
             DatePicker("Date", selection: pickerDate, displayedComponents: .date)
               .environment(\.calendar, Calendar(identifier: .gregorian))
-              .onAppear {
-                if date == nil { date = DetailDateOnly.string(from: .now, timeZone: accountTimeZone) }
-              }
+              .onAppear { if date == nil { date = selectedDay } }
             TextField("Caption (optional)", text: $content, axis: .vertical)
               .lineLimit(3...8)
             Text("Add a photo, a caption, or both.")
@@ -566,7 +565,7 @@ struct ProgressNoteEditor: View {
   }
 
   private var selectedDay: String {
-    date ?? DetailDateOnly.string(from: .now, timeZone: accountTimeZone)
+    date ?? initialDay ?? DetailDateOnly.string(from: .now, timeZone: accountTimeZone)
   }
 
   private var pickerDate: Binding<Date> {

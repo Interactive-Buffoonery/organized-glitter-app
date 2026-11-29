@@ -2,10 +2,12 @@
 
 Account offers **Crafting streak**, with the description **Lets you track your
 consecutive crafting days!** Choose Off (default), Show on Home, or Show in Notes.
-Home opens Notes; the Notes header indicator is a noninteractive status.
-A known zero uses the theme-accent outline flame without a number. Positive
-counts use the filled accent flame and count. Unavailable data uses a neutral
-ellipsis and never implies zero.
+On Home, tapping the count opens Notes. The Notes count is a status. When any
+of the last seven days counted, both placements show that week through today.
+Each day offers a progress note with its date prefilled. A missed day can be
+marked manually, and a manual mark can be undone. Automatic activity takes
+precedence if a day has both. A known zero has an outline flame, while loading
+and unavailable states use an ellipsis.
 
 The mode is local to this installation and signed-in user, stored under
 `crafting-streak-mode.<userID>`. On first use, the retained legacy
@@ -13,20 +15,19 @@ The mode is local to this installation and signed-in user, stored under
 to off. Any existing new value wins; invalid values display off. The legacy
 key remains untouched for older app versions. No backend preference changes.
 
-The indicator reads only the active LibrarySession's complete downloaded
-snapshot. Both crafts count before feed filters, using the existing NotesFeed
-parent eligibility. Failed initial or rejected snapshots are unavailable;
-a complete downloaded snapshot remains usable while stale or offline, with the
-existing library sync context also exposed in the indicator's accessibility value.
-Account close makes the indicator unavailable.
+The streak reads both owned progress-note collections, PocketBase's
+`crafting_activity` slots from the past 400 days, and all owned
+`crafting_day_marks`. It reads only the needed fields and rejects incomplete
+or inconsistent pagination. An offline or failed read shows unavailable.
+The streak is refreshed on return to the surface, foregrounding, reconnection,
+and changes to the library. Manual marks are online-only and use the shared
+PocketBase create/delete rules.
 
-PocketBase date fields carry a time suffix. As in the existing native date-only
-contract, extract their leading saved day without interpreting them as instants.
-Distinct valid Gregorian `yyyy-MM-dd` date labels then count consecutively
-through today or yesterday in the account timezone. Future dates cannot extend
-the streak. Gregorian day arithmetic uses date labels rather than elapsed hours.
-The indicator updates every minute and resumes with the current day. Account
-refreshes and timezone setting changes supply the latest account timezone.
+Saved note dates and manual marks are calendar labels. Activity slots are UTC
+instants projected into the account timezone. Distinct days count consecutively
+through today or yesterday, and date arithmetic is independent of DST. The day
+display updates once a minute. The server decides which operations create
+activity, including accepted mobile writes covered by the server hooks.
 
 New notes default to the account's current day. The editor retains a date string,
 materializes it in the picker's timezone for display, and extracts the components

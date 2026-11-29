@@ -106,6 +106,7 @@ struct AppShellView: View {
             logEditor: $homeLogEditor,
             loggedItemID: homeRevealedLoggedItemID,
             refreshGeneration: homeRefreshGeneration,
+            craftingStreak: craftingStreakMode.wrappedValue == .home ? streakView(for: .home) : nil,
             onLibraryRequest: { request in
               libraryRequest = request
               selectedTab =
@@ -122,15 +123,6 @@ struct AppShellView: View {
                 isShowingAccount = true
               }
               .accessibilityIdentifier("account.open")
-            }
-            if craftingStreakMode.wrappedValue == .home {
-              ToolbarSpacer(.fixed, placement: .topBarLeading)
-              ToolbarItem(placement: .topBarLeading) {
-                CraftingStreakButton(
-                  library: library,
-                  timeZone: accountTimeZone,
-                  onNotesRequest: { selectedTab = .notes })
-              }
             }
             ToolbarItem(placement: .topBarTrailing) {
               CreateMenu(
@@ -177,8 +169,7 @@ struct AppShellView: View {
           NotesFeedView(
             library: library,
             verticals: accountPreferences.verticals,
-            showCraftingStreak: craftingStreakMode.wrappedValue == .notes,
-            streakTimeZone: accountTimeZone,
+            craftingStreak: craftingStreakMode.wrappedValue == .notes ? streakView(for: .notes) : nil,
             onAddNote: presentNoteTargetPicker
           )
           .navigationDestination(for: LibraryItem.self) { item in
@@ -315,11 +306,24 @@ struct AppShellView: View {
       })
   }
 
+  private func streakView(for tab: AppTab) -> CraftingStreakView {
+    CraftingStreakView(
+      library: library, timeZone: accountTimeZone,
+      isVisible: selectedTab == tab && (tab != .home || homePath.isEmpty && !isShowingAccount),
+      onNotesRequest: tab == .home ? { selectedTab = .notes } : nil,
+      onAddNote: { presentNoteTargetPicker(initialDay: $0) })
+  }
+
   private func presentNoteTargetPicker() {
+    presentNoteTargetPicker(initialDay: nil)
+  }
+
+  private func presentNoteTargetPicker(initialDay: String?) {
     formDrawer.present(detents: [.medium, .large]) {
       NoteTargetPicker(
         library: library,
         verticals: accountPreferences.verticals,
+        initialDay: initialDay,
         onSaved: { libraryRefresh.bump() })
     }
   }
