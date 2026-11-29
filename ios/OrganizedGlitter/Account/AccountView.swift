@@ -11,6 +11,7 @@ struct AccountView: View {
   let client: PocketBaseClient
   @Bindable var preferences: AccountPreferencesModel
   @Binding var showCraftingStreak: Bool
+  let onLibraryRequest: (LibraryRequest) -> Void
   @State private var passwordAuthenticationEnabled: Bool?
 
   var body: some View {
@@ -136,8 +137,8 @@ struct AccountView: View {
         AccountSection {
           NavigationLink {
             ManageListsView(
-              library: library, userID: preferences.user.id,
-              verticals: preferences.verticals)
+              library: library, verticals: preferences.verticals,
+              onLibraryRequest: onLibraryRequest)
           } label: {
             AccountNavigationRow {
               Label("Manage lists", systemImage: "list.bullet")

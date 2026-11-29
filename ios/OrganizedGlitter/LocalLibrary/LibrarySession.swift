@@ -24,6 +24,7 @@ final class LibrarySession {
   private var localWrites = 0
   private var writeWaiters: [CheckedContinuation<Void, Never>] = []
   private var onlineRecords: Set<LocalRecordKey> = []
+  private var tagResolutions: [ListKind: [String: Task<NamedRelationRecord, Error>]] = [:]
   private var photoRecoveryRecords: Set<LocalRecordKey> = []
 
   private(set) var spinHistory: [SpinHistoryRecord] = []
@@ -318,6 +319,67 @@ final class LibrarySession {
     )
     try checkActive()
     pauseWrites()
+  }
+
+  func listEntries<Record: Decodable & Sendable>(kind: ListKind) async throws -> [Record] {
+    try checkActive()
+    let entries: [Record] = try await client.allRecords(
+      collection: kind.collection,
+      filter: PocketBaseFilter.equals(.user, userID), sort: "+name,+id")
+    try checkActive()
+    return entries
+  }
+
+  func createOrReuseTag(kind: ListKind, name: String) async throws -> NamedRelationRecord {
+    precondition(kind.isTag)
+    let name = TagNames.trimmed(name)
+    let key = TagNames.key(name)
+    guard !key.isEmpty else { throw APIError.validation("Enter a name.") }
+    try checkWritable()
+    guard connectionAvailable != false else { throw APIError.offline }
+
+    // Serialize same-name lookups and creates for this session. A later caller
+    // rechecks the list so legacy exact spellings still resolve independently.
+    while let pending = tagResolutions[kind]?[key] {
+      _ = await pending.result
+      try checkWritable()
+    }
+    let resolution = Task {
+      defer { tagResolutions[kind]?[key] = nil }
+      return try await resolveTag(kind: kind, name: name)
+    }
+    tagResolutions[kind, default: [:]][key] = resolution
+    let result = try await withTaskCancellationHandler {
+      try await resolution.value
+    } onCancel: {
+      resolution.cancel()
+    }
+    try checkActive()
+    return result
+  }
+
+  private func resolveTag(kind: ListKind, name: String) async throws -> NamedRelationRecord {
+    if let match = TagNames.match(name, in: try await listEntries(kind: kind)) {
+      return match
+    }
+    if let message = kind.nameValidationMessage(name) {
+      throw APIError.validation(message)
+    }
+    do {
+      return try await create(collection: kind.collection, body: kind.createBody(name: name, userID: userID))
+    } catch let error as APIError {
+      // Another client may have won the race, or the response may have
+      // been lost. Reconcile with a read and never replay the POST.
+      switch error {
+      case .validation, .conflict, .offline, .server, .tryLater, .decoding:
+        if let latest: [NamedRelationRecord] = try? await listEntries(kind: kind),
+           let match = TagNames.match(name, in: latest) {
+          return match
+        }
+      default: break
+      }
+      throw error
+    }
   }
 
   func create<Record: Decodable & Sendable>(

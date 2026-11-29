@@ -4,8 +4,8 @@ struct ManageListsView: View {
   @Environment(\.theme) private var theme
 
   let library: LibrarySession
-  let userID: String
   let verticals: VerticalPreferences
+  let onLibraryRequest: (LibraryRequest) -> Void
 
   var body: some View {
     List {
@@ -24,7 +24,7 @@ struct ManageListsView: View {
   private func rows(_ kinds: [ListKind]) -> some View {
     ForEach(kinds) { kind in
       NavigationLink {
-        ListEntriesView(library: library, userID: userID, kind: kind)
+        ListEntriesView(library: library, kind: kind, onLibraryRequest: onLibraryRequest)
       } label: {
         Label(kind.title, systemImage: kind.systemImage)
       }
@@ -38,22 +38,25 @@ struct ListEntriesView: View {
   @Environment(\.connectionAvailable) private var connectionAvailable
 
   let library: LibrarySession
-  let userID: String
   let kind: ListKind
+  let onLibraryRequest: (LibraryRequest) -> Void
 
-  @State private var entries: [NamedRelationRecord]?
+  @State private var entries: [ManagedListEntry]?
   @State private var errorMessage: String?
   @State private var busy = false
   @State private var showNameAlert = false
-  @State private var editing: NamedRelationRecord?
+  @State private var editing: ManagedListEntry?
+  @State private var mediumEditor: MediumEditorPresentation?
   @State private var name = ""
-  @State private var deletion: NamedRelationRecord?
+  @State private var deletion: ManagedListEntry?
   @State private var showDeleteConfirmation = false
   @State private var usage: ListUsagePresentation?
 
   private var canWrite: Bool { connectionAvailable && !busy && entries != nil }
 
   var body: some View {
+    let artistCounts = kind == .artist && library.hasSnapshot
+      ? ManagedListEntry.artistCounts(in: library.items, userID: library.userID) : nil
     List {
       Section {
         if let entries {
@@ -65,8 +68,7 @@ struct ListEntriesView: View {
                 : "Add one here or while editing a record."))
           }
           ForEach(entries, id: \.id) { entry in
-            Text(entry.name)
-              .foregroundStyle(theme.cardForeground)
+            entryRow(entry, projectCount: artistCounts.map { $0[entry.id, default: 0] })
               .swipeActions(allowsFullSwipe: false) { actions(entry) }
               .contextMenu { actions(entry) }
           }
@@ -96,9 +98,7 @@ struct ListEntriesView: View {
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         Button("Add \(kind.singular.lowercased())", systemImage: "plus") {
-          editing = nil
-          name = ""
-          showNameAlert = true
+          showEditor(for: nil)
         }
         .disabled(!canWrite)
       }
@@ -111,10 +111,10 @@ struct ListEntriesView: View {
         .accessibilityLabel("\(kind.singular) name")
       Button("Cancel", role: .cancel) {}
       Button("Save") { Task { await save() } }
-        .disabled(!canWrite || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          || kind.nameValidationMessage(name) != nil)
+        .disabled(!canWrite || trimmedName.isEmpty
+          || (editing != nil && kind.nameValidationMessage(name) != nil))
     } message: {
-      if let validation = kind.nameValidationMessage(name) {
+      if editing != nil, let validation = kind.nameValidationMessage(name) {
         Text(validation)
       }
     }
@@ -127,6 +127,10 @@ struct ListEntriesView: View {
       }
       .disabled(!canWrite)
       Button("Cancel", role: .cancel) {}
+    }
+    .sheet(item: $mediumEditor) { presentation in
+      ColoringMediumForm(library: library, entry: presentation.entry,
+        entries: entries?.map(\.relation) ?? [], onSave: upsert)
     }
     .sheet(item: $usage) { presentation in
       NavigationStack {
@@ -156,14 +160,81 @@ struct ListEntriesView: View {
     }
   }
 
-  private func actions(_ entry: NamedRelationRecord) -> some View {
-    Group {
-      Button("Rename", systemImage: "pencil") {
-        editing = entry
-        name = entry.name
-        showNameAlert = true
+  private var trimmedName: String {
+    kind.isTag ? TagNames.trimmed(name) : name.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  @ViewBuilder
+  private func entryRow(_ entry: ManagedListEntry, projectCount: Int?) -> some View {
+    if kind == .artist, let projectCount, projectCount > 0 {
+      Button {
+        onLibraryRequest(LibraryRequest(artistID: entry.id))
+      } label: {
+        HStack {
+          entryLabel(entry, projectCount: projectCount)
+          Spacer()
+          Image(systemName: "chevron.forward")
+            .font(.karla(.caption))
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
       }
-      .accessibilityLabel("Rename \(entry.name)")
+      .buttonStyle(.plain)
+    } else {
+      entryLabel(entry, projectCount: projectCount)
+    }
+  }
+
+  private func entryLabel(_ entry: ManagedListEntry, projectCount: Int?) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(entry.name)
+        .foregroundStyle(theme.cardForeground)
+      if kind == .artist {
+        Group {
+          if let projectCount {
+            if projectCount == 0 { Text("No projects") }
+            else if projectCount == 1 { Text("1 project") }
+            else { Text("\(projectCount) projects") }
+          } else {
+            Text("Project count unavailable")
+          }
+        }
+        .font(.karla(.caption))
+        .foregroundStyle(.secondary)
+      }
+      if kind == .medium {
+        VStack(alignment: .leading, spacing: 4) {
+          if let type = entry.mediumType { Text(type.label) }
+          if let brand = entry.brand, !brand.isEmpty { Text(brand) }
+          if let count = entry.colorCount, count > 0 {
+            LabeledContent("Color count", value: String(count))
+          }
+          if let notes = entry.notes, !notes.isEmpty { Text(notes) }
+        }
+        .font(.karla(.subheadline))
+        .foregroundStyle(.secondary)
+      }
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private func showEditor(for entry: ManagedListEntry?) {
+    if kind == .medium {
+      mediumEditor = MediumEditorPresentation(entry: entry)
+    } else {
+      editing = entry
+      name = entry?.name ?? ""
+      showNameAlert = true
+    }
+  }
+
+  private func actions(_ entry: ManagedListEntry) -> some View {
+    Group {
+      Button(kind == .medium ? "Edit" : "Rename", systemImage: "pencil") {
+        showEditor(for: entry)
+      }
+      .accessibilityLabel(kind == .medium ? "Edit \(entry.name)" : "Rename \(entry.name)")
       Button("Delete", systemImage: "trash", role: .destructive) {
         Task { await checkUsage(entry) }
       }
@@ -172,15 +243,19 @@ struct ListEntriesView: View {
     .disabled(!canWrite)
   }
 
+  private func upsert(_ saved: ManagedListEntry) {
+    var updated = (entries ?? []).filter { $0.id != saved.id }
+    updated.append(saved)
+    entries = updated.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+  }
+
   private func load() async {
     guard !busy else { return }
     busy = true
     defer { busy = false }
     errorMessage = nil
     do {
-      entries = try await library.client.allRecords(
-        collection: kind.collection,
-        filter: PocketBaseFilter.equals(.user, userID), sort: "+name")
+      entries = try await library.listEntries(kind: kind)
     } catch APIError.cancelled {
     } catch {
       errorMessage = message(error, action: "Loading")
@@ -189,10 +264,15 @@ struct ListEntriesView: View {
 
   private func save() async {
     guard canWrite else { return }
-    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let validation = kind.nameValidationMessage(trimmed) ?? ListEntryNames.validation(
-      trimmed, entries: entries ?? [], excluding: editing?.id
-    ) {
+    let trimmed = trimmedName
+    let relations = entries?.map(\.relation) ?? []
+    let validation = if kind.isTag {
+      editing.flatMap { ListEntryNames.tagRenameValidation(
+        trimmed, entry: $0.relation, entries: relations, kind: kind) }
+    } else {
+      ListEntryNames.validation(trimmed, entries: relations, excluding: editing?.id)
+    }
+    if let validation {
       errorMessage = validation
       return
     }
@@ -200,24 +280,25 @@ struct ListEntriesView: View {
     defer { busy = false }
     errorMessage = nil
     do {
-      let saved: NamedRelationRecord
+      let saved: ManagedListEntry
       if let editing {
         saved = try await library.updateOnline(
           collection: kind.collection, id: editing.id, body: kind.renameBody(name: trimmed))
+      } else if kind.isTag {
+        let tag = try await library.createOrReuseTag(kind: kind, name: trimmed)
+        saved = ManagedListEntry(id: tag.id, name: tag.name)
       } else {
         saved = try await library.create(
-          collection: kind.collection, body: kind.createBody(name: trimmed, userID: userID))
+          collection: kind.collection, body: kind.createBody(name: trimmed, userID: library.userID))
       }
-      var updated = (entries ?? []).filter { $0.id != saved.id }
-      updated.append(saved)
-      entries = updated.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+      upsert(saved)
     } catch APIError.cancelled {
     } catch {
       errorMessage = message(error, action: "Saving")
     }
   }
 
-  private func checkUsage(_ entry: NamedRelationRecord) async {
+  private func checkUsage(_ entry: ManagedListEntry) async {
     guard canWrite else { return }
     busy = true
     defer { busy = false }
@@ -244,7 +325,7 @@ struct ListEntriesView: View {
     }
   }
 
-  private func fetchUsage(_ entry: NamedRelationRecord) async throws -> ListUsagePresentation {
+  private func fetchUsage(_ entry: ManagedListEntry) async throws -> ListUsagePresentation {
     let result: RecordList<ListUsageRecord> = try await library.client.list(
       collection: kind.usageCollection, perPage: 20,
       filter: kind.usageFilter(entryID: entry.id), sort: "+id",
@@ -254,7 +335,7 @@ struct ListEntriesView: View {
       total: result.totalItems)
   }
 
-  private func delete(_ entry: NamedRelationRecord) async {
+  private func delete(_ entry: ManagedListEntry) async {
     guard canWrite else { return }
     busy = true
     defer { busy = false }
@@ -279,7 +360,24 @@ struct ListEntriesView: View {
   }
 }
 
+private struct MediumEditorPresentation: Identifiable {
+  let id = UUID()
+  let entry: ManagedListEntry?
+}
+
 enum ListEntryNames {
+  static func tagRenameValidation(
+    _ name: String, entry: NamedRelationRecord, entries: [NamedRelationRecord], kind: ListKind
+  ) -> String? {
+    if let message = kind.nameValidationMessage(name) { return message }
+    let key = TagNames.key(name)
+    guard !key.isEmpty else { return "Enter a name." }
+    if key != TagNames.key(entry.name), entries.contains(where: { TagNames.key($0.name) == key }) {
+      return "An entry with that name already exists in this list."
+    }
+    return nil
+  }
+
   static func validation(
     _ name: String, entries: [NamedRelationRecord], excluding id: String? = nil
   ) -> String? {

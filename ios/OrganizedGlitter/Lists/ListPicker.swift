@@ -104,6 +104,7 @@ private struct ListOptionList: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.theme) private var theme
   @State private var errorMessage: String?
+  @State private var isLoading = false
   @State private var isCreating = false
   @State private var newName = ""
   @State private var usingDownloadedOptions = false
@@ -145,13 +146,10 @@ private struct ListOptionList: View {
                 .buttonStyle(.borderless)
                 .frame(minWidth: 44, minHeight: 44)
                 .foregroundStyle(theme.primary)
-                .disabled(trimmedNewName.isEmpty || kind.nameValidationMessage(newName) != nil)
+                .disabled(trimmedNewName.isEmpty || isLoading)
                 .accessibilityLabel("Add \(kind.singular.lowercased())")
                 .accessibilityIdentifier("taxonomy.add")
               }
-            }
-            if let validation = kind.nameValidationMessage(newName) {
-              AccessibleErrorLabel(message: validation)
             }
           } footer: {
             NeedsConnectionHint()
@@ -181,7 +179,7 @@ private struct ListOptionList: View {
   }
 
   private var trimmedNewName: String {
-    newName.trimmingCharacters(in: .whitespacesAndNewlines)
+    kind.isTag ? TagNames.trimmed(newName) : newName.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private func selectionRow(id: String, name: String) -> some View {
@@ -215,17 +213,16 @@ private struct ListOptionList: View {
   }
 
   private func load() async {
+    guard !isLoading, !isCreating else { return }
+    isLoading = true
+    defer { isLoading = false }
     errorMessage = nil
     if options == nil {
       options = ListOptions.fromDownloadedLibrary(
         library.items, kind: kind, userID: userID)
     }
     do {
-      let records: [NamedRelationRecord] = try await library.client.allRecords(
-        collection: kind.collection,
-        filter: PocketBaseFilter.equals(.user, userID),
-        sort: "+name"
-      )
+      let records: [NamedRelationRecord] = try await library.listEntries(kind: kind)
       options = records
       usingDownloadedOptions = false
     } catch APIError.cancelled {
@@ -246,7 +243,7 @@ private struct ListOptionList: View {
 
   private func create() async {
     let name = trimmedNewName
-    guard !name.isEmpty, kind.nameValidationMessage(name) == nil, !isCreating else {
+    guard !name.isEmpty, !isLoading, !isCreating else {
       return
     }
 
@@ -255,11 +252,14 @@ private struct ListOptionList: View {
     defer { isCreating = false }
 
     do {
-      let created: NamedRelationRecord = try await library.create(
-        collection: kind.collection,
-        body: kind.createBody(name: name, userID: userID)
-      )
-      var updated = options ?? []
+      let created: NamedRelationRecord
+      if kind.isTag {
+        created = try await library.createOrReuseTag(kind: kind, name: name)
+      } else {
+        created = try await library.create(
+          collection: kind.collection, body: kind.createBody(name: name, userID: userID))
+      }
+      var updated = (options ?? []).filter { $0.id != created.id }
       let index =
         updated.firstIndex {
           created.name.localizedCaseInsensitiveCompare($0.name) == .orderedAscending

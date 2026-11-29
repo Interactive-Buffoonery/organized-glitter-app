@@ -105,12 +105,7 @@ struct AppShellView: View {
             logEditor: $homeLogEditor,
             loggedItemID: homeRevealedLoggedItemID,
             refreshGeneration: homeRefreshGeneration,
-            onLibraryRequest: { request in
-              libraryRequest = request
-              selectedTab =
-                request.section == .pages ? .search
-                : sizeClass == .regular ? .shelf(request.section, status: request.status) : .library
-            },
+            onLibraryRequest: openLibrary,
             onNotesRequest: { selectedTab = .notes },
             onSessionExpired: { await model.expireSession() }
           )
@@ -279,7 +274,20 @@ struct AppShellView: View {
   private var accountView: some View {
     AccountView(
       appModel: model, library: library, client: client, preferences: accountPreferences,
-      showCraftingStreak: $showCraftingStreak)
+      showCraftingStreak: $showCraftingStreak,
+      onLibraryRequest: openLibrary)
+  }
+
+  private func openLibrary(_ request: LibraryRequest) {
+    isShowingAccount = false
+    libraryRequest = request
+    if request.section == .pages {
+      selectedTab = .search
+    } else if sizeClass == .regular {
+      selectedTab = request.status.map { .shelf(request.section, status: $0) } ?? .craft(request.section)
+    } else {
+      selectedTab = .library
+    }
   }
 
   /// iPad pushes Account onto Home as its own page; iPhone keeps the sheet.

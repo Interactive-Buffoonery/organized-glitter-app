@@ -100,9 +100,13 @@ enum ListKind: String, CaseIterable, Identifiable, Sendable {
   }
 
   func nameValidationMessage(_ name: String) -> String? {
-    guard isTag, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      Self.slug(for: name).isEmpty else { return nil }
-    return "Use at least one letter or number."
+    guard isTag else { return nil }
+    let trimmed = TagNames.trimmed(name)
+    if trimmed.utf16.count > 100 { return "Use 100 characters or fewer." }
+    if !trimmed.isEmpty, Self.slug(for: trimmed).isEmpty {
+      return "Use at least one letter or number."
+    }
+    return nil
   }
 
   /// Matches the web app's `generateSlug`.
