@@ -1291,11 +1291,19 @@ extension LibrarySession {
           result.issues.append(.init(row: row.row, message: "Project saved. Refresh the library to see it on this device."))
         }
         var linked: Set<String> = []
+        var rejectedTags = 0
         for tag in row.tags {
-          guard let id = try await csvListID(tag, kind: .diamondTag, lists: &lists),
-            linked.insert(id).inserted else { continue }
-          let _: CSVCreatedLink = try await csvCreate(
-            collection: ListKind.diamondTag.usageCollection, body: ["project": saved.id, "tag": id])
+          do {
+            guard let id = try await csvListID(tag, kind: .diamondTag, lists: &lists),
+              linked.insert(id).inserted else { continue }
+            let _: CSVCreatedLink = try await csvCreate(
+              collection: ListKind.diamondTag.usageCollection, body: ["project": saved.id, "tag": id])
+          } catch APIError.validation(_), APIError.conflict, APIError.notFound {
+            rejectedTags += 1
+          }
+        }
+        if rejectedTags > 0 {
+          result.issues.append(.init(row: row.row, message: "Project saved. Some tags could not be added."))
         }
       } catch {
         if !savedProject { result.failed += 1 }
