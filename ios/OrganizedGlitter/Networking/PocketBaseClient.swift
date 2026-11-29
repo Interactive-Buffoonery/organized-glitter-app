@@ -1048,6 +1048,66 @@ actor PocketBaseClient {
     return URLSession(configuration: configuration)
   }
 
+  func archiveRequest<Response: Decodable & Sendable>(
+    scope: LocalAccountScope,
+    path: String,
+    query: [URLQueryItem] = [],
+    method: String = "GET",
+    json: ArchiveObject? = nil,
+    multipart: PocketBaseMultipartForm? = nil
+  ) async throws -> Response {
+    try Task.checkCancellation()
+    let account = try deletionAuthentication(scope: scope)
+    if method != "GET", account.user.verified != true { throw APIError.emailUnverified }
+    let body = try multipart.map(PocketBaseRequestBody.init(multipart:))
+      ?? json.map(PocketBaseRequestBody.init(json:))
+    let generation = sessionGeneration
+    let response: Response = try await requestEncoded(
+      path: path, queryItems: query, method: method, body: body,
+      canRefreshAuthentication: method == "GET")
+    guard sessionGeneration == generation else { throw ArchiveError.accountChanged }
+    try Task.checkCancellation()
+    return response
+  }
+
+  func archiveFileToken(scope: LocalAccountScope) async throws -> String {
+    _ = try deletionAuthentication(scope: scope)
+    let generation = sessionGeneration
+    let token = try await fileToken()
+    guard sessionGeneration == generation else { throw ArchiveError.accountChanged }
+    guard !token.isEmpty else { throw ArchiveError.invalidResponse }
+    return token
+  }
+
+  func archivePhoto(
+    scope: LocalAccountScope, collection: String, id: String, filename: String, token: String
+  ) async throws -> Data {
+    try Task.checkCancellation()
+    _ = try deletionAuthentication(scope: scope)
+    let generation = sessionGeneration
+    let url = fileURL(collection: collection, recordID: id, filename: filename, token: token)
+    var request = URLRequest(url: url)
+    request.cachePolicy = .reloadIgnoringLocalCacheData
+    let (bytes, response) = try await urlSession.bytes(
+      for: request, delegate: ArchiveNoRedirect())
+    guard let http = response as? HTTPURLResponse else { throw APIError.server }
+    guard (200..<300).contains(http.statusCode) else {
+      throw APIError.from(statusCode: http.statusCode, body: Data())
+    }
+    guard response.expectedContentLength <= Int64(ArchiveLimits.entry) else { throw ArchiveError.limit }
+    var data = Data()
+    for try await byte in bytes {
+      guard data.count < ArchiveLimits.entry else { throw ArchiveError.limit }
+      data.append(byte)
+      if data.count.isMultiple(of: ArchiveLimits.chunk) {
+        try Task.checkCancellation()
+        guard sessionGeneration == generation else { throw ArchiveError.accountChanged }
+      }
+    }
+    guard sessionGeneration == generation else { throw ArchiveError.accountChanged }
+    return data
+  }
+
   private func request<Response: Decodable>(
     path: String,
     queryItems: [URLQueryItem] = [],

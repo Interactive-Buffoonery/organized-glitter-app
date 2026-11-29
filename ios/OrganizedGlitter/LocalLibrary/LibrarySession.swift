@@ -21,6 +21,7 @@ final class LibrarySession {
   private var active = true
   private var acceptsChanges = true
   private var onlineWrites = 0
+  private var restoringArchive = false
   private var localWrites = 0
   private var writeWaiters: [CheckedContinuation<Void, Never>] = []
   private var onlineRecords: Set<LocalRecordKey> = []
@@ -1071,8 +1072,22 @@ final class LibrarySession {
     if removingData {
       try await store.removeScope(scope)
       try await client.removeDownloadedArtwork(scope: scope)
+      try ArchiveRecovery.remove(scope: scope)
       try await store.finishRemoval(scope: scope)
     }
+  }
+
+  func checkArchiveAccess(writing: Bool) throws {
+    if writing { try checkWritable() } else { try checkActive() }
+  }
+
+  func withArchiveRestore<T>(_ operation: () async throws -> T) async throws -> T {
+    guard !restoringArchive else { throw LibrarySessionError.onlineWriteInProgress }
+    restoringArchive = true
+    defer { restoringArchive = false }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite() }
+    return try await operation()
   }
 
   private func beginOnlineWrite() async throws {
