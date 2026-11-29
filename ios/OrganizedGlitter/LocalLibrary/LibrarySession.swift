@@ -21,6 +21,7 @@ final class LibrarySession {
   private var active = true
   private var acceptsChanges = true
   private var onlineWrites = 0
+  private var restoringArchive = false
   private var localWrites = 0
   private var writeWaiters: [CheckedContinuation<Void, Never>] = []
   private var onlineRecords: Set<LocalRecordKey> = []
@@ -635,13 +636,17 @@ final class LibrarySession {
   }
 
   func refreshPagePhotos() async throws {
+    try await refreshLibrarySnapshot(schedulePendingSync: true)
+  }
+
+  func refreshLibrarySnapshot(schedulePendingSync: Bool) async throws {
     do {
       try checkActive()
       guard await client.isAuthenticated(as: userID) else { throw APIError.cancelled }
       try await beginOnlineWrite()
       defer {
         endOnlineWrite(refreshLibrary: false)
-        if hasQueuedChanges { scheduleSync() }
+        if schedulePendingSync, hasQueuedChanges { scheduleSync() }
       }
       let snapshot = try await client.mobileSnapshot(userID: userID)
       try checkActive()
@@ -1067,8 +1072,22 @@ final class LibrarySession {
     if removingData {
       try await store.removeScope(scope)
       try await client.removeDownloadedArtwork(scope: scope)
+      try ArchiveRecovery.remove(scope: scope)
       try await store.finishRemoval(scope: scope)
     }
+  }
+
+  func checkArchiveAccess(writing: Bool) throws {
+    if writing { try checkWritable() } else { try checkActive() }
+  }
+
+  func withArchiveRestore<T>(_ operation: () async throws -> T) async throws -> T {
+    guard !restoringArchive else { throw LibrarySessionError.onlineWriteInProgress }
+    restoringArchive = true
+    defer { restoringArchive = false }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite() }
+    return try await operation()
   }
 
   private func beginOnlineWrite() async throws {
@@ -1088,6 +1107,13 @@ final class LibrarySession {
     onlineWrites -= 1
     resumeWriteWaitersIfIdle()
     if refreshLibrary, onlineWrites == 0, active { Task { try? await refresh(force: true) } }
+  }
+
+  func withBulkPhotoWriteBatch(_ operation: () async throws -> Void) async throws {
+    guard onlineWrites == 0 else { throw LibrarySessionError.onlineWriteInProgress }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite() }
+    try await operation()
   }
 
   private func reserveOnlineRecord(
@@ -1170,5 +1196,202 @@ enum LibrarySessionError: LocalizedError {
     case .photoActionNeedsReview: "Review the refreshed photos before changing this page again."
     case .onlineWriteInProgress: "Wait for the current save to finish, then try again."
     }
+  }
+}
+
+extension LibrarySession {
+  func exportCSV(_ target: LibraryCSVExport, timeZone: TimeZone) async throws -> Data {
+    try checkWritable()
+    let owner = PocketBaseFilter.equals(.user, userID)
+    do {
+      let data: Data
+      switch target {
+      case .diamondProjects:
+        let projects = try await csvProjects(includeTags: true)
+        data = try await Task.detached { try LibraryCSVExport.diamondProjects(projects) }.value
+      case .coloringBooks, .coloringPages:
+        let records: [ColoringBookRecord] = try await client.allRecords(
+          collection: "coloring_books", filter: owner, sort: "-updated,id",
+          expand: "publisher,illustrator,coloring_book_tags_via_book.tag", requiringUserID: userID)
+        let books = records.filter { $0.user == userID }
+        if target == .coloringBooks {
+          data = try await Task.detached { try LibraryCSVExport.coloringBooks(books) }.value
+        } else {
+          async let pages: [ColoringPageRecord] = client.allRecords(
+            collection: "coloring_pages", filter: PocketBaseFilter.equals(.bookUser, userID),
+            sort: "book,page_number,id", expand: "mediums", requiringUserID: userID)
+          async let notes: [CSVPageNote] = client.allRecords(
+            collection: "coloring_page_progress_notes", filter: owner, sort: "id", requiringUserID: userID)
+          let (loadedPages, loadedNotes) = try await (pages, notes)
+          let ownedNotes = loadedNotes.filter { $0.user == userID }.map(\.page)
+          data = try await Task.detached {
+            try LibraryCSVExport.coloringPages(loadedPages, books: books, notePageIDs: ownedNotes, timeZone: timeZone)
+          }.value
+        }
+      }
+      try checkWritable()
+      guard await client.isAuthenticated(as: userID) else { throw APIError.cancelled }
+      try checkWritable()
+      return data
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  func importProjectCSV(
+    _ plan: ProjectCSVImport,
+    onProgress: (Int) -> Void
+  ) async throws -> ProjectCSVImportResult {
+    do {
+      return try await runProjectCSVImport(plan, onProgress: onProgress)
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  private func runProjectCSVImport(
+    _ plan: ProjectCSVImport,
+    onProgress: (Int) -> Void
+  ) async throws -> ProjectCSVImportResult {
+    guard onlineWrites == 0 else { throw LibrarySessionError.onlineWriteInProgress }
+    try await beginOnlineWrite()
+    var needsRefresh = false
+    defer { endOnlineWrite(refreshLibrary: needsRefresh) }
+    let projects = try await csvProjects(includeTags: false)
+    var duplicates = ProjectCSVDuplicates(source: plan.source, projects: projects)
+    var lists: [ListKind: [String: String]] = [:]
+    var result = ProjectCSVImportResult(skippedRows: plan.skipped, issues: plan.warnings)
+    for (index, row) in plan.projects.enumerated() {
+      if Task.isCancelled || !acceptsChanges {
+        result.unchecked = plan.projects.count - index
+        break
+      }
+      if duplicates.contains(row) {
+        result.duplicates += 1
+        onProgress(index + 1)
+        continue
+      }
+      needsRefresh = true
+      var sentProject = false
+      var savedProject = false
+      do {
+        let companyID = try await csvListID(row.company, kind: .company, lists: &lists)
+        let artistID = try await csvListID(row.artist, kind: .artist, lists: &lists)
+        sentProject = true
+        let saved: DiamondProjectRecord = try await csvCreate(
+          collection: "projects", body: row.createBody(userID: userID, companyID: companyID, artistID: artistID))
+        guard saved.user == userID else { throw APIError.decoding }
+        savedProject = true
+        result.imported += 1
+        analytics?.record(.created, collection: "projects", accountID: userID)
+        do { try await store.ingest(.diamond(saved), scope: scope) }
+        catch {
+          result.issues.append(.init(row: row.row, message: "Project saved. Refresh the library to see it on this device."))
+        }
+        var linked: Set<String> = []
+        var rejectedTags = 0
+        for tag in row.tags {
+          do {
+            guard let id = try await csvListID(tag, kind: .diamondTag, lists: &lists),
+              linked.insert(id).inserted else { continue }
+            let _: CSVCreatedLink = try await csvCreate(
+              collection: ListKind.diamondTag.usageCollection, body: ["project": saved.id, "tag": id])
+          } catch APIError.validation(_), APIError.conflict, APIError.notFound {
+            rejectedTags += 1
+          }
+        }
+        if rejectedTags > 0 {
+          result.issues.append(.init(row: row.row, message: "Project saved. Some tags could not be added."))
+        }
+      } catch {
+        if !savedProject { result.failed += 1 }
+        let apiError = error as? APIError
+        let uncertain = apiError?.leavesWriteUncertain == true
+        let message: String
+        if savedProject { message = "Project saved. Some tags may need to be added in the library." }
+        else if sentProject && uncertain { message = "Save could not be confirmed. Check your library before retrying." }
+        else { message = "Project couldn’t be imported. Check the row and try again." }
+        result.issues.append(.init(row: row.row, message: message))
+        if uncertain || apiError == .unauthenticated || apiError == .forbidden || error is CancellationError {
+          result.unchecked = plan.projects.count - index - 1
+          onProgress(index + 1)
+          if apiError == .unauthenticated || apiError == .forbidden {
+            // Expiration waits for active writes, so recovery runs after the defer.
+            Task { await recoverHistoryAuthentication(after: error) }
+          }
+          break
+        }
+      }
+      onProgress(index + 1)
+    }
+
+    if needsRefresh && acceptsChanges && !Task.isCancelled {
+      try? await loadLocal()
+      generation &+= 1
+    }
+    return result
+  }
+
+  private func csvProjects(includeTags: Bool) async throws -> [DiamondProjectRecord] {
+    let projects: [DiamondProjectRecord] = try await client.allRecords(
+      collection: "projects", filter: PocketBaseFilter.equals(.user, userID), sort: "-updated,id",
+      expand: includeTags ? "company,artist,project_tags_via_project.tag" : "company",
+      requiringUserID: userID)
+    try checkWritable()
+    return projects.filter { $0.user == userID }
+  }
+
+  private func csvListID(
+    _ name: String, kind: ListKind, lists: inout [ListKind: [String: String]]
+  ) async throws -> String? {
+    guard !name.isEmpty else { return nil }
+    let key = ProjectCSVDuplicates.normalized(name)
+    if lists[kind] == nil { lists[kind] = try await csvListIDs(kind) }
+    if let existing = lists[kind]?[key] { return existing }
+
+    guard kind.nameValidationMessage(name) == nil else { throw APIError.validation("Invalid tag name.") }
+    do {
+      let record: NamedRelationRecord = try await csvCreate(
+        collection: kind.collection, body: kind.createBody(name: name, userID: userID))
+      lists[kind]?[key] = record.id
+      return record.id
+    } catch let error as APIError {
+      // Another client may have added the same name while this import was running.
+      switch error {
+      case .validation, .conflict:
+        lists[kind] = try await csvListIDs(kind)
+        if let existing = lists[kind]?[key] { return existing }
+      default: break
+      }
+      throw error
+    }
+  }
+
+  private func csvListIDs(_ kind: ListKind) async throws -> [String: String] {
+    let records: [NamedRelationRecord] = try await client.allRecords(
+      collection: kind.collection, filter: PocketBaseFilter.equals(.user, userID),
+      sort: "id", requiringUserID: userID)
+    return Dictionary(records.map { (ProjectCSVDuplicates.normalized($0.name), $0.id) },
+      uniquingKeysWith: { first, _ in first })
+  }
+
+  private func csvCreate<Record: Decodable & Sendable>(
+    collection: String, body: some Encodable & Sendable
+  ) async throws -> Record {
+    try checkWritable()
+    return try await client.create(
+      collection: collection, body: body,
+      canRefreshAuthentication: false, requiringUserID: userID)
+  }
+
+  private struct CSVCreatedLink: Decodable, Sendable {
+    let id: String
+  }
+
+  private struct CSVPageNote: Decodable, Sendable {
+    let user: String
+    let page: String
   }
 }

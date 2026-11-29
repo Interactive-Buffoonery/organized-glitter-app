@@ -1,0 +1,551 @@
+import CryptoKit
+import Foundation
+
+struct ArchiveLegacySelection: Sendable {
+  var diamonds = true
+  var coloring = true
+}
+
+struct ArchiveRecovery {
+  struct Receipt: Codable {
+    let id: String
+    let archiveCreated: Bool
+    var confirmed: Bool
+  }
+
+  private let directory: URL
+
+  init(scope: LocalAccountScope, fingerprint: String) throws {
+    var path = try Self.accountDirectory(scope).appending(path: fingerprint, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true,
+      attributes: [.protectionKey: FileProtectionType.complete])
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try path.setResourceValues(values)
+    directory = path
+  }
+
+  static func remove(scope: LocalAccountScope) throws {
+    let url = try accountDirectory(scope)
+    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+  }
+
+  private static func accountDirectory(_ scope: LocalAccountScope) throws -> URL {
+    try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+      appropriateFor: nil, create: true)
+      .appending(path: "ArchiveRecovery", directoryHint: .isDirectory)
+      .appending(path: hash(scope.storageKey), directoryHint: .isDirectory)
+  }
+
+  static func hash(_ text: String) -> String {
+    SHA256.hash(data: Data(text.utf8)).archiveHex
+  }
+
+  func read(_ ref: String) throws -> Receipt? {
+    let file = path(ref)
+    do { return try JSONDecoder().decode(Receipt.self, from: Data(contentsOf: file)) }
+    catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+  }
+
+  func save(_ ref: String, _ receipt: Receipt) throws {
+    try JSONEncoder().encode(receipt).write(to: path(ref), options: [.atomic, .completeFileProtection])
+  }
+
+  private func path(_ ref: String) -> URL { directory.appending(path: Self.hash(ref)) }
+}
+
+@MainActor
+final class ArchiveLegacyRestore {
+  private struct Parent {
+    let archive: ArchiveObject
+    let stored: ArchiveObject?
+    var receipt: ArchiveRecovery.Receipt
+  }
+
+  private let transport: ArchiveTransport
+  private let archive: LegacyArchive
+  private let zip: ArchiveZIP
+  private let selection: ArchiveLegacySelection
+  private var report = ArchiveRestoreReport()
+  private var mediumMap: [String: String] = [:]
+  private var nameCache: [String: [String: [ArchiveObject]]] = [:]
+
+  init(transport: ArchiveTransport, archive: LegacyArchive, zip: ArchiveZIP, selection: ArchiveLegacySelection) {
+    self.transport = transport
+    self.archive = archive
+    self.zip = zip
+    self.selection = selection
+  }
+
+  func run(progress: (Int, Int) -> Void) async throws -> ArchiveRestoreReport {
+    let zip = self.zip
+    try await PreparedArchives.background {
+      for (path, entry) in zip.entries where path != "manifest.json" {
+        _ = try zip.digest(entry)
+      }
+    }
+    if selection.coloring, archive.version == 4 {
+      let value: ArchiveObject
+      do { value = try await transport.get(ArchiveTransport.EndPoint.capabilities) }
+      catch APIError.notFound { throw ArchiveError.serverUpdate }
+      guard value.list("restoreSchemaVersions").contains(.number(4)) else { throw ArchiveError.serverUpdate }
+    }
+    return try await transport.library.withArchiveRestore {
+      report.warnings = archive.warningCount
+      let recovery = try ArchiveRecovery(scope: transport.library.scope, fingerprint: archive.fingerprint)
+      let total = (selection.diamonds ? archive.projects.count : 0)
+        + (selection.coloring ? archive.books.count + archive.mediums.count : 0)
+      var completed = 0
+      progress(0, total)
+      do {
+        if selection.diamonds {
+          let stored = try await transport.rows("projects", filter: transport.owner,
+            fields: "id,title,source_url,user")
+          let plan = try parents(archive.projects, stored: stored, project: true, recovery: recovery)
+          for parent in plan {
+            try await perform("Diamond project", parent.archive) {
+              try await self.restoreProject(parent, recovery: recovery)
+            }
+            completed += 1
+            progress(completed, total)
+          }
+        }
+        if selection.coloring {
+          for medium in archive.mediums {
+            try await perform("Coloring medium", medium) {
+              try await self.restoreMedium(medium)
+            }
+            completed += 1
+            progress(completed, total)
+          }
+          let stored = try await transport.rows("coloring_books", filter: transport.owner,
+            expand: "publisher,illustrator",
+            fields: "id,title,total_pages,user,expand.publisher.name,expand.illustrator.name")
+          let plan = try parents(archive.books, stored: stored, project: false, recovery: recovery)
+          for parent in plan {
+            try await perform("Coloring book", parent.archive) {
+              try await self.restoreBook(parent, recovery: recovery)
+            }
+            completed += 1
+            progress(completed, total)
+          }
+        }
+      } catch {
+        report.stopped = true
+        report.issue(ArchiveRestore.message(error))
+      }
+      return report
+    }
+  }
+
+  private func perform(_ label: String, _ row: ArchiveObject, _ operation: () async throws -> Void) async throws {
+    do {
+      try transport.library.checkArchiveAccess(writing: true)
+      try await operation()
+    } catch {
+      if ArchiveRestore.stops(error) { throw error }
+      let location = row.text("title").isEmpty ? label : "\(label) “\(row.text("title"))”"
+      report.issue("\(location): \(ArchiveRestore.message(error))")
+    }
+  }
+
+  private func parents(
+    _ rows: [ArchiveObject], stored: [ArchiveObject], project: Bool, recovery: ArchiveRecovery
+  ) throws -> [Parent] {
+    guard stored.allSatisfy({ $0.text("user") == transport.library.userID && ArchivePart.isID($0.text("id")) })
+    else { throw ArchiveError.accountChanged }
+    let storedByID = Dictionary(grouping: stored) { $0.text("id") }
+    let byNaturalKey = Dictionary(grouping: stored) { parentKey($0, project: project, stored: true) }
+    let plannedIDs = Set(rows.map { identity($0.text("ref")) })
+    var claimed = Set<String>()
+    var receipts: [String: ArchiveRecovery.Receipt] = [:]
+    for row in rows {
+      let ref = row.text("ref")
+      if let receipt = try recovery.read(ref) {
+        guard claimed.insert(receipt.id).inserted else { throw ArchiveError.conflict }
+        receipts[ref] = receipt
+      }
+    }
+    var result: [Parent] = []
+    for row in rows {
+      let ref = row.text("ref")
+      let id = identity(ref)
+      let key = parentKey(row, project: project, stored: false)
+      if var receipt = receipts[ref] {
+        let selected = storedByID[receipt.id]?.first
+        if selected == nil && receipt.confirmed
+          || selected.map({ parentKey($0, project: project, stored: true) != key }) == true {
+          report.issue("“\(row.text("title"))” has a changed or missing restore target.")
+          continue
+        }
+        if selected != nil { receipt.confirmed = true }
+        result.append(Parent(archive: row, stored: selected, receipt: receipt))
+        continue
+      }
+      let own = storedByID[id]?.first
+      let candidates = (byNaturalKey[key] ?? []).filter {
+        !claimed.contains($0.text("id")) && !plannedIDs.contains($0.text("id"))
+      }
+      if own.map({ parentKey($0, project: project, stored: true) != key }) == true
+        || (own == nil && candidates.count > 1) {
+        report.issue("“\(row.text("title"))” has an ambiguous restore target.")
+        continue
+      }
+      let match = own ?? candidates.first
+      let receipt = ArchiveRecovery.Receipt(id: match?.text("id") ?? id,
+        archiveCreated: own != nil || match == nil, confirmed: match != nil)
+      guard claimed.insert(receipt.id).inserted else {
+        report.issue("“\(row.text("title"))” shares a restore target with another record.")
+        continue
+      }
+      result.append(Parent(archive: row, stored: match, receipt: receipt))
+    }
+    return result
+  }
+
+  private func parentKey(_ row: ArchiveObject, project: Bool, stored: Bool) -> [String] {
+    if project { return [normalized(row.text("title")), normalized(row.text(stored ? "source_url" : "sourceUrl"))] }
+    let relationNames = ["publisher", "illustrator"].map { relation in
+      stored ? row["expand"]?.object?[relation]?.object?.text("name") ?? "" : row.text(relation)
+    }
+    return ([row.text("title")] + relationNames).map(normalized)
+  }
+
+  private func identity(_ ref: String) -> String {
+    String(ArchiveRecovery.hash("\(transport.library.userID)\0\(archive.fingerprint)\0\(ref)").prefix(15))
+  }
+
+  private func normalized(_ text: String) -> String {
+    text.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+
+  private func restoreProject(_ plan: Parent, recovery: ArchiveRecovery) async throws {
+    let project = plan.archive
+    let ref = project.text("ref")
+    var receipt = plan.receipt
+    try recovery.save(ref, receipt)
+    if plan.stored == nil {
+      var row = project.subset("title status kitCategory drillShape width height totalDiamonds colorCount datePurchased dateReceived dateStarted dateCompleted generalNotes sourceUrl")
+      row["id"] = .string(receipt.id)
+      row["company"] = try await named("companies", name: project.text("company"), fields: [:]).map(ArchiveValue.string)
+      row["artist"] = try await named("artists", name: project.text("artist"), fields: [:]).map(ArchiveValue.string)
+      let files = try await photo(project.text("coverPhotoPath"), field: "image")
+      let restored = try await transport.mutate(ArchiveTransport.EndPoint.projects,
+        multipart: ArchiveTransport.form(row, files: files))
+      guard restored.text("id") == receipt.id, restored.text("status") == project.text("status")
+      else { throw ArchiveError.invalidResponse }
+      receipt.confirmed = true
+      try recovery.save(ref, receipt)
+      report.projects += 1
+      report.photos += files.count
+    } else { report.matched += 1 }
+
+    if receipt.archiveCreated {
+      try await tags(project.strings("tags"), parentID: receipt.id, coloring: false)
+    }
+    try await notes(project.objects("progressNotes"), parentID: receipt.id, coloring: false)
+  }
+
+  private func restoreBook(_ plan: Parent, recovery: ArchiveRecovery) async throws {
+    let book = plan.archive
+    let ref = book.text("ref")
+    var receipt = plan.receipt
+    try recovery.save(ref, receipt)
+    let id = receipt.id
+    let currentPages: [ArchiveObject]
+    if receipt.archiveCreated {
+      let total = book["totalPages"]?.int ?? 0
+      var pages: [ArchiveObject] = []
+      if plan.stored != nil { report.matched += 1 }
+      for first in stride(from: 1, through: total, by: 100) {
+        let count = min(100, total - first + 1)
+        var body: ArchiveObject = [
+          "archiveFingerprint": .string(archive.fingerprint), "archiveBookRef": .string(ref),
+          "title": book["title"] ?? .null, "totalPages": .number(Double(total)),
+          "firstPage": .number(Double(first)), "pageCount": .number(Double(count)),
+          "allowCreate": .bool(first == 1 && !receipt.confirmed),
+        ]
+        let files: [PocketBaseMultipartFile]
+        if first == 1 && !receipt.confirmed {
+          body.merge(book.subset("series theme isbn publicationYear edition language sourceUrl datePurchased dateReceived dateStarted dateCompleted bookFormat notes isMystery status completedPages completionPercentage lastActivityAt")) { first, _ in first }
+          body["publisher"] = try await named("book_publishers", name: book.text("publisher"), fields: [:]).map(ArchiveValue.string)
+          body["illustrator"] = try await named("book_illustrators", name: book.text("illustrator"), fields: [:]).map(ArchiveValue.string)
+          files = try await photo(book.text("coverPhotoPath"), field: "cover_image")
+        } else { files = [] }
+        let response = try await transport.mutate(ArchiveTransport.EndPoint.books,
+          multipart: ArchiveTransport.form(body, files: files))
+        let batch = response.objects("pages")
+        guard response.text("bookId") == id, response["created"]?.bool != nil, batch.count == count,
+          Set(batch.compactMap { $0["pageNumber"]?.int }) == Set(first..<(first + count)),
+          batch.allSatisfy({ $0.text("bookId") == id && ArchivePart.isID($0.text("id")) })
+        else { throw ArchiveError.invalidResponse }
+        receipt.confirmed = true
+        try recovery.save(ref, receipt)
+        if response["created"]?.bool == true {
+          report.books += 1
+          report.photos += files.count
+        }
+        pages.append(contentsOf: batch)
+      }
+      currentPages = pages
+      try await tags(book.strings("tags"), parentID: id, coloring: true)
+    } else {
+      report.matched += 1
+      currentPages = try await transport.rows("coloring_pages",
+        filter: PocketBaseFilter.equals(.book, id), limit: 100_000).map(Self.pageDTO)
+    }
+
+    let indexed = Dictionary(grouping: currentPages) { $0["pageNumber"]?.int ?? 0 }
+    for page in book.objects("pages") {
+      let number = page["pageNumber"]?.int ?? 0
+      guard let matches = indexed[number], matches.count == 1, let current = matches.first else {
+        report.issue("“\(book.text("title"))”, page \(number): No matching page is available.")
+        continue
+      }
+      try await restorePage(page, current: current, book: book.text("title"))
+    }
+    if receipt.archiveCreated {
+      _ = try await transport.mutate(ArchiveTransport.EndPoint.bookMetrics, body: ["bookId": .string(id)])
+    }
+  }
+
+  private static func pageDTO(_ row: ArchiveObject) -> ArchiveObject {
+    var result = row.subset("id status photos")
+    let keys = [
+      "book": "bookId", "page_number": "pageNumber", "mediums": "mediumIds",
+      "revealed_subject": "revealedSubject", "revealed_at": "revealedAt",
+      "started_at": "startedAt", "completed_at": "completedAt", "created": "createdAt", "updated": "updatedAt",
+    ]
+    for (key, mapped) in keys { result[mapped] = row[key] }
+    return result
+  }
+
+  private func restorePage(_ page: ArchiveObject, current: ArchiveObject, book: String) async throws {
+    let id = current.text("id")
+    let number = page["pageNumber"]?.int ?? 0
+    guard ArchivePart.isID(id) else { throw ArchiveError.invalidResponse }
+    let prefix = "“\(book)”, page \(number)"
+    let mediums = page.strings("mediumRefs").compactMap { mediumMap[$0] }
+    report.warnings += page.strings("mediumRefs").count - mediums.count
+    if page.strings("mediumRefs").isEmpty && !page.strings("mediumIds").isEmpty { report.warnings += 1 }
+    var intended = metadata(page)
+    intended["mediumIds"] = .array(Set(mediums).sorted().map(ArchiveValue.string))
+    let currentSnapshot = metadata(current)
+    if currentSnapshot != intended {
+      let untouched = current.text("createdAt") == current.text("updatedAt")
+        && current.text("status") == "not_started" && current.strings("mediumIds").isEmpty
+        && ["revealedSubject", "revealedAt", "startedAt", "completedAt"].allSatisfy { current.text($0).isEmpty }
+      if untouched && !current.text("updatedAt").isEmpty && current.strings("photos").isEmpty {
+        var baseline = currentSnapshot
+        baseline["updatedAt"] = .string(current.text("updatedAt"))
+        do {
+          let outcome = try await transport.mutate(ArchiveTransport.EndPoint.pageMetadata,
+            body: ["pageId": .string(id), "baseline": .object(baseline), "intended": .object(intended)])
+          guard ["updated", "already_applied"].contains(outcome.text("outcome")) else {
+            throw ArchiveError.invalidResponse
+          }
+        } catch {
+          if ArchiveRestore.stops(error) { throw error }
+          report.issue("\(prefix): \(ArchiveRestore.message(error))")
+        }
+      } else {
+        report.issue("\(prefix): Existing page details differ. They were kept.")
+      }
+    }
+
+    try await perform("\(prefix) photos", [:]) {
+      try await self.gallery(page.strings("photoPaths"), current: current.strings("photos"), id: id)
+    }
+    if let reference = page["colorReference"]?.object {
+      try await perform("\(prefix) color reference", [:]) {
+        try await self.reference(reference, pageRef: page.text("ref"), id: id)
+      }
+    }
+    if let keys = page["colorKeys"]?.array, !keys.isEmpty {
+      try await perform("\(prefix) color keys", [:]) {
+        let response = try await self.transport.mutate(ArchiveTransport.EndPoint.keys, body: [
+          "pageId": .string(id), "pageRef": .string(page.text("ref")),
+          "keys": .array(keys), "archiveFingerprint": .string(self.archive.fingerprint),
+        ])
+        switch response.text("outcome") {
+        case "skipped": self.report.warnings += 1
+        case "created", "already_applied": break
+        default: throw ArchiveError.invalidResponse
+        }
+      }
+    }
+    try await perform("\(prefix) progress notes", [:]) {
+      try await self.notes(page.objects("progressNotes"), parentID: id, coloring: true)
+    }
+  }
+
+  private func metadata(_ row: ArchiveObject) -> ArchiveObject {
+    [
+      "status": .string(row.text("status")),
+      "mediumIds": .array(Set(row.strings("mediumIds")).sorted().map(ArchiveValue.string)),
+      "revealedSubject": .string(row.text("revealedSubject")),
+      "revealedAt": .string(row.text("revealedAt")),
+      "startedAt": .string(String(row.text("startedAt").prefix(10))),
+      "completedAt": .string(String(row.text("completedAt").prefix(10))),
+    ]
+  }
+
+  private func gallery(_ references: [String], current: [String], id: String) async throws {
+    let paths = references.filter { zip.entries[$0] != nil }
+    guard !paths.isEmpty else { return }
+    let url = ArchiveTransport.records("coloring_pages", id)
+    let marker = { (path: String) in "ogarchive_" + String(ArchiveRecovery.hash(self.archive.fingerprint + ":" + path).prefix(20)) }
+    let originals = paths.map { archive.files[$0]?.text("originalFilename") ?? "" }
+    let ownedPrefix = Swift.zip(current, paths).enumerated().allSatisfy { index, pair in
+      pair.0 == originals[index] || pair.0.hasPrefix(marker(pair.1) + "_")
+    }
+    guard ownedPrefix else { throw ArchiveError.conflict }
+    report.alreadyAppliedPhotos += min(current.count, paths.count)
+    guard current.count < paths.count else { return }
+
+    var expected = current
+    for path in paths.dropFirst(current.count) {
+      guard let file = try await photo(path, field: "photos+").first else {
+        throw ArchiveError.missingPhoto
+      }
+      let suffix = URL(fileURLWithPath: file.fileName).pathExtension
+      let named = PocketBaseMultipartFile(fieldName: file.fieldName,
+        fileName: "\(marker(path)).\(suffix)", contentType: file.contentType, data: file.data)
+      let latest = try await transport.get(url)
+      guard latest.strings("photos") == expected else { throw ArchiveError.conflict }
+      let saved = try await transport.mutate(url, method: "PATCH",
+        multipart: PocketBaseMultipartForm(files: [named]))
+      let photos = saved.strings("photos")
+      guard photos.count == expected.count + 1, photos.starts(with: expected),
+        photos.last?.hasPrefix(marker(path) + "_") == true
+      else { throw ArchiveError.invalidResponse }
+      expected = photos
+      report.photos += 1
+    }
+  }
+
+  private func reference(_ reference: ArchiveObject, pageRef: String, id: String) async throws {
+    let paths = reference.strings("photoPaths")
+    let route = "/api/coloring/pages/\(id)/color-reference"
+    for index in 0..<max(1, paths.count) {
+      let files = paths.isEmpty ? [] : try await photo(paths[index], field: "photos")
+      if !paths.isEmpty && files.isEmpty { throw ArchiveError.missingPhoto }
+      let form = PocketBaseMultipartForm(fields: [
+        "action": "restore", "notes": reference.text("notes"),
+        "restoreKey": "\(archive.fingerprint):\(pageRef)", "restoreOffset": String(index),
+      ], files: files)
+      let response = try await transport.mutate(route, multipart: form)
+      guard let added = response["addedPhotoCount"]?.int, (0...files.count).contains(added),
+        response["reference"]?.object?.text("id").isEmpty == false
+      else { throw ArchiveError.invalidResponse }
+      report.photos += added
+      report.alreadyAppliedPhotos += files.count - added
+    }
+  }
+
+  private func restoreMedium(_ row: ArchiveObject) async throws {
+    var body = row.subset("type brand notes")
+    body["color_count"] = row["colorCount"]
+    let id = try await named("coloring_mediums", name: row.text("name"), fields: body)
+    guard let id else { throw ArchiveError.invalidManifest }
+    mediumMap[row.text("ref")] = id
+  }
+
+  private func named(_ collection: String, name: String, fields: ArchiveObject) async throws -> String? {
+    let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !title.isEmpty else { return nil }
+    if nameCache[collection] == nil {
+      let rows = try await transport.rows(collection, filter: transport.owner, fields: "id,name,user")
+      guard rows.allSatisfy({ $0.text("user") == transport.library.userID }) else {
+        throw ArchiveError.accountChanged
+      }
+      nameCache[collection] = Dictionary(grouping: rows) { normalized($0.text("name")) }
+    }
+    let key = normalized(name)
+    if let matches = nameCache[collection]?[key], !matches.isEmpty {
+      guard matches.count == 1, let id = matches.first?.text("id"), ArchivePart.isID(id)
+      else { throw ArchiveError.conflict }
+      return id
+    }
+    let id = identity("taxonomy:\(collection):\(key)")
+    var body = fields
+    body["name"] = .string(title)
+    body["user"] = .string(transport.library.userID)
+    body["id"] = .string(id)
+    let response = try await transport.mutate(ArchiveTransport.records(collection), body: body)
+    let saved = response.text("id")
+    guard ArchivePart.isID(saved), response.text("user") == transport.library.userID
+    else { throw ArchiveError.invalidResponse }
+    nameCache[collection]?[key] = [response]
+    return saved
+  }
+
+  private func tags(_ names: [String], parentID: String, coloring: Bool) async throws {
+    guard !names.isEmpty else { return }
+    let join = coloring ? "coloring_book_tags" : "project_tags"
+    let field = coloring ? "book" : "project"
+    let kind: ListKind = coloring ? .coloringTag : .diamondTag
+    let rows = try await transport.rows(join, filter: PocketBaseFilter.equals(coloring ? .book : .project, parentID),
+      fields: "tag")
+    var existing = Set(rows.map { $0.text("tag") })
+    for name in names {
+      guard let tag = try await named(kind.collection, name: name, fields: [
+        "color": .string("#6B7280"), "slug": .string(ListKind.slug(for: name)),
+      ]),
+        !existing.contains(tag)
+      else { continue }
+      let response = try await transport.mutate(ArchiveTransport.records(join), body: [
+        field: .string(parentID), "tag": .string(tag),
+        "id": .string(identity("join:\(parentID):\(tag)")),
+      ])
+      guard response.text("tag") == tag, response.text(field) == parentID else { throw ArchiveError.invalidResponse }
+      existing.insert(tag)
+    }
+  }
+
+  private func notes(_ notes: [ArchiveObject], parentID: String, coloring: Bool) async throws {
+    guard !notes.isEmpty else { return }
+    let field = coloring ? "page" : "project"
+    let collection = coloring ? "coloring_page_progress_notes" : "progress_notes"
+    let current = try await transport.rows(collection,
+      filter: PocketBaseFilter.equals(coloring ? .page : .project, parentID),
+      fields: "id,content,date,image")
+    func key(_ row: ArchiveObject, image: Bool) -> [String] {
+      [String(row.text("date").prefix(10)), row.text("content").trimmingCharacters(in: .whitespacesAndNewlines),
+        image ? "image" : "text"]
+    }
+    var existing = Set(current.map { key($0, image: !$0.text("image").isEmpty) })
+    let ids = Set(current.map { $0.text("id") })
+    for note in notes {
+      let id = identity(note.text("ref"))
+      let image = note.text("imagePath")
+      let available = !image.isEmpty && zip.entries[image] != nil
+      let noteKey = key(note, image: available)
+      if ids.contains(id) || existing.contains(noteKey) {
+        report.matched += 1
+        continue
+      }
+      let files = try await photo(image, field: "image")
+      var row = note.subset("content date")
+      row["id"] = .string(id)
+      row[field] = .string(parentID)
+      if coloring { row["user"] = .string(transport.library.userID) }
+      let response = try await transport.mutate(ArchiveTransport.records(collection),
+        multipart: ArchiveTransport.form(row, files: files))
+      guard response.text("id") == id, response.text(field) == parentID else { throw ArchiveError.invalidResponse }
+      report.notes += 1
+      report.photos += files.count
+      existing.insert(noteKey)
+    }
+  }
+
+  private func photo(_ path: String, field: String) async throws -> [PocketBaseMultipartFile] {
+    let zip = self.zip
+    guard !path.isEmpty, zip.entries[path] != nil else { return [] }
+    let declaration = archive.files[path]
+    return [try await PreparedArchives.background {
+      try zip.upload(path, field: field, originalFilename: declaration?["originalFilename"]?.string,
+        type: declaration?["contentType"]?.string)
+    }]
+  }
+}

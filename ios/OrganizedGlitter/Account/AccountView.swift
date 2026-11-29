@@ -143,6 +143,15 @@ struct AccountView: View {
               Label("Manage lists", systemImage: "list.bullet")
             }
           }
+
+          NavigationLink {
+            AccountDataView(library: library, timezone: preferences.user.timezone)
+          } label: {
+            AccountNavigationRow {
+              Label("Data", systemImage: "tray.and.arrow.up")
+            }
+          }
+          .accessibilityIdentifier("account.data")
         }
 
         AccountSection(title: "Home") {
