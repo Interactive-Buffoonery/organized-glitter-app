@@ -54,6 +54,23 @@ struct AccountDataView: View {
       if let result { resultSection(result) }
 
       Section {
+        NavigationLink {
+          BulkPhotoImportView(library: library)
+        } label: {
+          Label("Import photos", systemImage: "photo.on.rectangle.angled")
+        }
+        .accessibilityIdentifier("account.data.importPhotos")
+        NavigationLink {
+          ArchiveTransferView(library: library)
+        } label: {
+          Label("Backup and restore", systemImage: "archivebox")
+        }
+        .accessibilityIdentifier("account.data.archives")
+      }
+      .disabled(actionsDisabled)
+      .listRowBackground(theme.card)
+
+      Section {
         ForEach(LibraryCSVExport.allCases) { target in
           Button {
             export(target)
