@@ -375,15 +375,27 @@ final class LibraryItemDetailModel {
   }
 
   func updateProgressNote(_ note: ProgressNoteItem, content: String, date: Date) async -> String? {
+    await updateProgressNote(note, fields: [
+      "content": .string(content.trimmingCharacters(in: .whitespacesAndNewlines)),
+      "date": .string(DetailDateOnly.string(from: date)),
+    ], action: "edit")
+  }
+
+  func removeProgressNotePhoto(_ note: ProgressNoteItem) async -> String? {
+    guard let filename = note.image?.nonEmpty,
+      progressNotes.first(where: { $0.id == note.id })?.image == filename
+    else { return "This photo has changed. Refresh and try again." }
+    return await updateProgressNote(note, fields: ["image": .null], action: "photo removal")
+  }
+
+  private func updateProgressNote(
+    _ note: ProgressNoteItem, fields: [String: LocalJSONValue], action: String
+  ) async -> String? {
     guard !isMutating, unresolvedWriteState == nil,
       progressNotes.contains(where: { $0.id == note.id })
     else { return "This note is unavailable. Refresh and try again." }
     isMutating = true
     defer { isMutating = false }
-    let fields = [
-      "content": content.trimmingCharacters(in: .whitespacesAndNewlines),
-      "date": DetailDateOnly.string(from: date),
-    ]
     do {
       let saved: ProgressNoteItem
       switch note {
@@ -399,15 +411,16 @@ final class LibraryItemDetailModel {
       mergeProgressNote(saved)
       mutationErrorMessage = nil
       return nil
-    } catch let error as APIError where error.leavesWriteUncertain && error != .decoding {
-      unresolvedNoteAction = "edit"
+    } catch let error as APIError where error.leavesWriteUncertain {
+      unresolvedNoteAction = action
       unresolvedWriteState = .needsRefresh
       _ = await reconcileUnresolvedWrite()
       return mutationErrorMessage
     } catch {
       return error.userMessage(
         permission: "Your account does not have permission to edit this note.",
-        fallback: "The note could not be saved. Try again.")
+        offline: APIError.needsConnection("Changing a progress note"),
+        fallback: "The change could not be saved. Try again.")
     }
   }
 

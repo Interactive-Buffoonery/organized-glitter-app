@@ -446,6 +446,37 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("colorkeys-ax5-entry")
   }
 
+  func testDiamondProgressNotePhotoRemovalKeepsCaption() {
+    let app = launchFixture()
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    removeProgressPhoto("design-note-1", caption: "The flowers are starting to take shape.", in: app)
+
+  }
+
+  func testColoringProgressNotePhotoRemovalKeepsCaption() {
+    let app = launchFixture()
+    openFirstDesignPage(in: app)
+    removeProgressPhoto("design-page-note-1", caption: "The first colors are in place.", in: app)
+  }
+
+  private func removeProgressPhoto(_ id: String, caption: String, in app: XCUIApplication) {
+    let actions = button("progressNote.actions.\(id)", in: app)
+    makeHittable(actions, in: app)
+    actions.tap()
+    let remove = button("progressNote.removePhoto", in: app)
+    XCTAssertTrue(remove.waitForExistence(timeout: 5))
+    remove.tap()
+    let confirm = button("progressNote.confirmRemovePhoto", in: app)
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+    confirm.tap()
+    XCTAssertTrue(app.staticTexts[caption].waitForExistence(timeout: 5))
+    makeHittable(actions, in: app)
+    actions.tap()
+    XCTAssertTrue(app.buttons["Edit note"].waitForExistence(timeout: 5))
+    XCTAssertFalse(remove.exists)
+  }
+
   func testPagePhotoViewerPromotesAndDeletesAnAttachment() throws {
     let app = XCUIApplication()
     app.launchArguments = ["-ui-testing-authenticated", "-overview-fixture", "design", "-fixture-page-photo-actions"]
