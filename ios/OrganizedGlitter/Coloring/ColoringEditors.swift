@@ -39,10 +39,10 @@ struct ColoringBookDraft: Equatable {
     theme = book?.theme ?? ""
     sourceURL = book?.sourceURL ?? ""
     tags = Set(book?.tags.map(\.id) ?? [])
-    datePurchased = book?.datePurchased.flatMap { DetailDateOnly.date($0) }
-    dateReceived = book?.dateReceived.flatMap { DetailDateOnly.date($0) }
-    dateStarted = book?.dateStarted.flatMap { DetailDateOnly.date($0) }
-    dateCompleted = book?.dateCompleted.flatMap { DetailDateOnly.date($0) }
+    datePurchased = book?.datePurchased.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    dateReceived = book?.dateReceived.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    dateStarted = book?.dateStarted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    dateCompleted = book?.dateCompleted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
   }
 
   var sourceValidationMessage: String? {
@@ -74,10 +74,10 @@ struct ColoringBookDraft: Equatable {
       && language == (record.language ?? "")
       && theme == (record.theme ?? "")
       && sourceURL == (record.sourceURL ?? "")
-      && datePurchased == record.datePurchased.flatMap { DetailDateOnly.date($0) }
-      && dateReceived == record.dateReceived.flatMap { DetailDateOnly.date($0) }
-      && dateStarted == record.dateStarted.flatMap { DetailDateOnly.date($0) }
-      && dateCompleted == record.dateCompleted.flatMap { DetailDateOnly.date($0) }
+      && DetailDateOnly.sameDay(datePurchased, record.datePurchased.flatMap { DetailDateOnly.date($0, timeZone: .gmt) })
+      && DetailDateOnly.sameDay(dateReceived, record.dateReceived.flatMap { DetailDateOnly.date($0, timeZone: .gmt) })
+      && DetailDateOnly.sameDay(dateStarted, record.dateStarted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) })
+      && DetailDateOnly.sameDay(dateCompleted, record.dateCompleted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) })
   }
 }
 
@@ -140,11 +140,11 @@ struct ColoringBookEditor: View {
             TextField("Title", text: $draft.title)
             TextField("Series", text: $draft.series)
 
-            Picker("Status", selection: $draft.status) {
-              ForEach(BookStatus.allCases, id: \.self) { status in
-                Text(status.label).tag(status.rawValue)
-              }
-            }
+            CompletionStatusPicker<BookStatus>(
+              status: $draft.status, savedStatus: savedBook?.status ?? baseline.status,
+              completionDate: draft.dateCompleted,
+              savedDate: savedBook == nil ? baseline.dateCompleted : draft.dateCompleted,
+              kind: .book)
 
             LabeledContent("Total pages") {
               TextField("Total pages", value: $draft.totalPages, format: .number)
@@ -220,12 +220,10 @@ struct ColoringBookEditor: View {
           }
           .disabled(savedBook != nil || isSaving)
 
-          Section("Dates") {
-            dateRow("Purchased", selection: $draft.datePurchased)
-            dateRow("Received", selection: $draft.dateReceived)
-            dateRow("Started", selection: $draft.dateStarted)
-            dateRow("Completed", selection: $draft.dateCompleted)
-          }
+          LifecycleDatesSection(
+            purchased: $draft.datePurchased, received: $draft.dateReceived,
+            started: $draft.dateStarted, completed: $draft.dateCompleted,
+            today: DetailDateOnly.pickerToday(in: library.dateTimeZone), receivesAfterPurchase: true)
           .disabled(savedBook != nil || isSaving)
 
           Section("Notes") {
@@ -286,29 +284,6 @@ struct ColoringBookEditor: View {
     }
   }
 
-  @ViewBuilder
-  private func dateRow(_ label: String, selection: Binding<Date?>) -> some View {
-    if let date = selection.wrappedValue {
-      HStack {
-        DatePicker(label, selection: Binding(
-          get: { selection.wrappedValue ?? date },
-          set: { selection.wrappedValue = $0 }), displayedComponents: .date)
-        Button("Clear \(label.lowercased()) date", systemImage: "xmark.circle.fill") {
-          selection.wrappedValue = nil
-        }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
-        .foregroundStyle(.secondary)
-      }
-    } else {
-      LabeledContent(label) {
-        Button("Add") { selection.wrappedValue = Date() }
-          .foregroundStyle(theme.primary)
-          .accessibilityLabel("Add \(label.lowercased()) date")
-      }
-    }
-  }
-
   private func save() async {
     guard draft.isValid, !isSaving else {
       return
@@ -319,11 +294,7 @@ struct ColoringBookEditor: View {
     defer { isSaving = false }
 
     let write = ColoringBookWrite.make(
-      userID: userID,
-      baseline: baseline,
-      draft: draft,
-      isCreate: book == nil
-    )
+      userID: userID, baseline: baseline, draft: draft, isCreate: book == nil)
 
     do {
       let saved: ColoringBookRecord
@@ -341,6 +312,7 @@ struct ColoringBookEditor: View {
         saved = try await library.create(collection: "coloring_books", body: write)
       }
       savedBook = saved
+      draft.status = saved.status
       do {
         if draft.tags != confirmedTagIDs {
           let submittedTags = draft.tags
@@ -571,10 +543,10 @@ struct ColoringBookWrite: Encodable, Sendable {
         language: draft.language,
         theme: draft.theme,
         sourceURL: sourceURL,
-        datePurchased: draft.datePurchased.map { DetailDateOnly.string(from: $0) } ?? "",
-        dateReceived: draft.dateReceived.map { DetailDateOnly.string(from: $0) } ?? "",
-        dateStarted: draft.dateStarted.map { DetailDateOnly.string(from: $0) } ?? "",
-        dateCompleted: draft.dateCompleted.map { DetailDateOnly.string(from: $0) } ?? ""
+        datePurchased: DetailDateOnly.write(draft.datePurchased, replacing: baseline.datePurchased, isCreate: true),
+        dateReceived: DetailDateOnly.write(draft.dateReceived, replacing: baseline.dateReceived, isCreate: true),
+        dateStarted: DetailDateOnly.write(draft.dateStarted, replacing: baseline.dateStarted, isCreate: true),
+        dateCompleted: DetailDateOnly.write(draft.dateCompleted, replacing: baseline.dateCompleted, isCreate: true)
       )
     }
 
@@ -583,7 +555,10 @@ struct ColoringBookWrite: Encodable, Sendable {
       user: nil,
       title: trimmedTitle != baselineTitle ? trimmedTitle : nil,
       series: trimmedSeries != baseline.series ? trimmedSeries : nil,
-      status: draft.status != baseline.status ? draft.status : nil,
+      status: CompletionLifecycle.statusWrite(
+        intended: draft.status, saved: baseline.status,
+        hasNewDate: draft.dateCompleted != nil && !DetailDateOnly.sameDay(draft.dateCompleted, baseline.dateCompleted),
+        isCreate: false),
       totalPages: draft.totalPages != baseline.totalPages ? draft.totalPages : nil,
       publisher: draft.publisher != baseline.publisher ? draft.publisher : nil,
       illustrator: draft.illustrator != baseline.illustrator ? draft.illustrator : nil,
@@ -597,10 +572,10 @@ struct ColoringBookWrite: Encodable, Sendable {
       theme: draft.theme != baseline.theme ? draft.theme : nil,
       sourceURL: sourceURL != DiamondProjectDraft.normalizedSourceURL(baseline.sourceURL)
         ? sourceURL : nil,
-      datePurchased: draft.datePurchased != baseline.datePurchased ? (draft.datePurchased.map { DetailDateOnly.string(from: $0) } ?? "") : nil,
-      dateReceived: draft.dateReceived != baseline.dateReceived ? (draft.dateReceived.map { DetailDateOnly.string(from: $0) } ?? "") : nil,
-      dateStarted: draft.dateStarted != baseline.dateStarted ? (draft.dateStarted.map { DetailDateOnly.string(from: $0) } ?? "") : nil,
-      dateCompleted: draft.dateCompleted != baseline.dateCompleted ? (draft.dateCompleted.map { DetailDateOnly.string(from: $0) } ?? "") : nil
+      datePurchased: DetailDateOnly.write(draft.datePurchased, replacing: baseline.datePurchased, isCreate: false),
+      dateReceived: DetailDateOnly.write(draft.dateReceived, replacing: baseline.dateReceived, isCreate: false),
+      dateStarted: DetailDateOnly.write(draft.dateStarted, replacing: baseline.dateStarted, isCreate: false),
+      dateCompleted: DetailDateOnly.write(draft.dateCompleted, replacing: baseline.dateCompleted, isCreate: false)
     )
   }
 }
@@ -695,11 +670,11 @@ struct ColoringPageEditor: View {
           }
 
           Section {
-            Picker("Status", selection: $draft.status) {
-              ForEach(PageStatus.allCases, id: \.self) { status in
-                Text(status.label).tag(status.rawValue)
-              }
-            }
+            CompletionStatusPicker<PageStatus>(
+              status: $draft.status, savedStatus: baseline.status,
+              completionDate: page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) },
+              savedDate: page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) },
+              kind: .page)
 
             if library.isMysteryBook(page.book) {
               Text("Use Reveal or Edit answer on the page to change its mystery answer.")

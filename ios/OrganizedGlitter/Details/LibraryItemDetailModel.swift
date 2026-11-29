@@ -227,8 +227,7 @@ final class LibraryItemDetailModel {
     }
   }
 
-  /// Plain status PATCH, matching the web. Project and book dates stay as the
-  /// user set them; the server fills page started/completed dates from status.
+  /// Status changes leave the saved lifecycle days intact.
   func setStatus(_ status: String) async -> Bool {
     guard !isMutating, unresolvedWriteState == nil, item.status != status else { return false }
     isMutating = true
@@ -279,11 +278,35 @@ final class LibraryItemDetailModel {
   /// `nil` clears the date. PocketBase stores these as `yyyy-MM-dd`.
   @discardableResult
   func setDate(_ field: String, to date: Date?) async -> Bool {
-    var patch = [field: date.map { DetailDateOnly.string(from: $0) } ?? ""]
-    if case .page = item, field == "completed_at", date != nil {
-      patch["status"] = "completed"
+    let day = date.map { DetailDateOnly.string(from: $0, timeZone: .gmt) }
+    guard !isMutating, unresolvedWriteState == nil,
+      day != DetailDateOnly.day(item.dateValue(for: field))
+    else { return false }
+    if let day {
+      let today = DetailDateOnly.string(from: .now, timeZone: library.dateTimeZone)
+      guard day <= today else {
+        editErrorMessage = "Dates cannot be in the future."
+        return false
+      }
+      let completionField = item.localRecordKey.kind.completionDateField
+      let startedField = completionField == "completed_at" ? "started_at" : "date_started"
+      let started = field == startedField ? day : DetailDateOnly.day(item.dateValue(for: startedField))
+      let completed = field == completionField ? day : DetailDateOnly.day(item.completionDate)
+      let purchased = field == "date_purchased" ? day : DetailDateOnly.day(item.dateValue(for: "date_purchased"))
+      if field == startedField || field == "date_purchased",
+        let purchased, let started, started < purchased
+      {
+        editErrorMessage = "Started date cannot be before purchased date."
+        return false
+      }
+      if field == startedField || field == completionField,
+        let started, let completed, completed < started
+      {
+        editErrorMessage = "Completed date cannot be before started date."
+        return false
+      }
     }
-    return await updateFields(patch)
+    return await updateFields([field: day ?? ""])
   }
 
   private func saveLocally(_ patch: [String: String]) async throws -> LibraryItem {

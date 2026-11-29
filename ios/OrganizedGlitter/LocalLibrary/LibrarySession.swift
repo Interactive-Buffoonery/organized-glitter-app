@@ -54,6 +54,12 @@ final class LibrarySession {
   var onAuthenticationFailure: (@MainActor () async -> Void)?
 
   var userID: String { scope.userID }
+  private(set) var dateTimeZone = TimeZone.gmt
+
+  func updateDateTimeZone(from user: UserRecord) {
+    guard user.id == userID else { return }
+    dateTimeZone = user.timezone.flatMap(TimeZone.init(identifier:)) ?? .gmt
+  }
   var isActive: Bool { active }
   var conflicts: [LocalLibraryEntry] { entries.filter { $0.conflict != nil } }
 
@@ -92,6 +98,25 @@ final class LibrarySession {
   func hidesMysteryThumbnail(for item: LibraryItem) -> Bool {
     guard case .page(let page) = item else { return false }
     return MysteryPagePresentation(page: page, isMystery: isMysteryBook(page.book)).hidesThumbnail
+  }
+
+  private func projectedItems() -> [LibraryItem] {
+    guard hasSnapshot else { return entries.map(\.item) }
+    var completedPageNumbers: [String: [Int]] = [:]
+    for entry in entries where entry.conflict != .deletedOnServer {
+      if case .page(let page) = entry.item, page.status == "completed" {
+        completedPageNumbers[page.book, default: []].append(page.pageNumber)
+      }
+    }
+    return entries.map { entry in
+      guard case .book(var book) = entry.item else { return entry.item }
+      let completed = completedPageNumbers[book.id, default: []].count { $0 <= book.totalPages }
+      book.completedPages = completed
+      book.completionPercentage = book.totalPages > 0
+        ? min(100, 100 * (Double(completed) / Double(book.totalPages))).rounded()
+        : 0
+      return .book(book)
+    }
   }
 
   func shelfCounts(for section: LibrarySection) -> [String: Int] {
@@ -151,10 +176,10 @@ final class LibrarySession {
     photoRecoveryRecords = photoReviews
     entries = projection.entries
     rebuildRandomizerItems()
-    items = entries.map(\.item)
+    hasSnapshot = projection.hasSnapshot
+    items = projectedItems()
     progressNotes = projection.progressNotes
     coloringPageProgressNotes = projection.coloringPageProgressNotes
-    hasSnapshot = projection.hasSnapshot
     pendingCount = projection.entries.filter(\.pending).count + attempts.count
     mediumAttempts = attempts
   }
@@ -278,12 +303,12 @@ final class LibrarySession {
       entries[index] = entry
     } else { entries.append(entry) }
     rebuildRandomizerItems()
-    items = entries.map(\.item)
+    items = projectedItems()
     pendingCount = entries.filter(\.pending).count + mediumAttempts.count
     generation &+= 1
     analytics?.capture(.recordSavedLocally, properties: [
       "record_type": collection, "field_count": patch.count,
-      "status_changed": patch["status"].map { $0 != previousStatus.map(LocalJSONValue.string) } ?? false,
+      "status_changed": previousStatus.map { $0 != entry.item.status } ?? false,
     ], accountID: userID)
     scheduleSync()
     return try Self.decode(entry.item)

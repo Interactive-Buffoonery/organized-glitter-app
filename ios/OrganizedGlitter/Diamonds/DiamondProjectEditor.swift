@@ -15,6 +15,10 @@ struct DiamondProjectDraft: Equatable {
   var colorCount: String
   var sourceURL: String
   var generalNotes: String
+  var datePurchased: Date?
+  var dateReceived: Date?
+  var dateStarted: Date?
+  var dateCompleted: Date?
 
   init(project: DiamondProjectRecord? = nil) {
     company = project?.company ?? ""
@@ -28,6 +32,10 @@ struct DiamondProjectDraft: Equatable {
     generalNotes = project?.generalNotes?.plainTextFromHTML ?? ""
     title = project?.title ?? ""
     status = project?.status ?? "wishlist"
+    datePurchased = project?.datePurchased.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    dateReceived = project?.dateReceived.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    dateStarted = project?.dateStarted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    dateCompleted = project?.dateCompleted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
     kitCategory = project?.kitCategory ?? "full"
     drillShape = project?.drillShape ?? (project == nil ? "round" : "")
   }
@@ -100,6 +108,10 @@ struct DiamondProjectDraft: Equatable {
       && Self.number(colorCount) == Self.number(saved.colorCount)
       && Self.normalizedSourceURL(sourceURL) == Self.normalizedSourceURL(saved.sourceURL)
       && generalNotes == saved.generalNotes
+      && DetailDateOnly.sameDay(datePurchased, saved.datePurchased)
+      && DetailDateOnly.sameDay(dateReceived, saved.dateReceived)
+      && DetailDateOnly.sameDay(dateStarted, saved.dateStarted)
+      && DetailDateOnly.sameDay(dateCompleted, saved.dateCompleted)
   }
 }
 
@@ -170,11 +182,10 @@ struct DiamondProjectEditor: View {
           Section("Project") {
             TextField("Title", text: $draft.title)
 
-            Picker("Status", selection: $draft.status) {
-              ForEach(DiamondStatus.allCases, id: \.self) { status in
-                Text(status.label).tag(status.rawValue)
-              }
-            }
+            CompletionStatusPicker<DiamondStatus>(
+              status: $draft.status, savedStatus: (savedDraft ?? baseline).status,
+              completionDate: draft.dateCompleted, savedDate: (savedDraft ?? baseline).dateCompleted,
+              kind: .project)
 
             Picker("Kit", selection: $draft.kitCategory) {
               Text("Full size").tag("full")
@@ -219,6 +230,11 @@ struct DiamondProjectEditor: View {
               AccessibleErrorLabel(message: message)
             }
           }
+
+          LifecycleDatesSection(
+            purchased: $draft.datePurchased, received: $draft.dateReceived,
+            started: $draft.dateStarted, completed: $draft.dateCompleted,
+            today: DetailDateOnly.pickerToday(in: library.dateTimeZone))
 
           Section("Notes") {
             TextField("General notes", text: $draft.generalNotes, axis: .vertical)
@@ -288,7 +304,8 @@ struct DiamondProjectEditor: View {
         saved = try await library.create(collection: "projects", body: write)
       }
       savedRecord = saved
-      savedDraft = submittedDraft
+      draft.status = saved.status
+      savedDraft = draft
       do {
         if submittedDraft.tagIDs != confirmedTagIDs {
           let submittedTags = submittedDraft.tagIDs
@@ -357,6 +374,10 @@ struct DiamondProjectWrite: Encodable, Sendable {
   let colorCount: Double?
   let sourceURL: String?
   let generalNotes: String?
+  let datePurchased: String?
+  let dateReceived: String?
+  let dateStarted: String?
+  let dateCompleted: String?
 
   enum CodingKeys: String, CodingKey {
     case user, title, status
@@ -367,12 +388,17 @@ struct DiamondProjectWrite: Encodable, Sendable {
     case colorCount = "color_count"
     case sourceURL = "source_url"
     case generalNotes = "general_notes"
+    case datePurchased = "date_purchased"
+    case dateReceived = "date_received"
+    case dateStarted = "date_started"
+    case dateCompleted = "date_completed"
   }
 
   var hasChanges: Bool {
     user != nil || title != nil || status != nil || kitCategory != nil || drillShape != nil
       || company != nil || artist != nil || width != nil || height != nil
       || totalDiamonds != nil || colorCount != nil || sourceURL != nil || generalNotes != nil
+      || datePurchased != nil || dateReceived != nil || dateStarted != nil || dateCompleted != nil
   }
 
   static func make(
@@ -386,7 +412,10 @@ struct DiamondProjectWrite: Encodable, Sendable {
     return DiamondProjectWrite(
       user: isCreate ? userID : nil,
       title: isCreate || title != baselineTitle ? title : nil,
-      status: isCreate || draft.status != baseline.status ? draft.status : nil,
+      status: CompletionLifecycle.statusWrite(
+        intended: draft.status, saved: baseline.status,
+        hasNewDate: draft.dateCompleted != nil && !DetailDateOnly.sameDay(draft.dateCompleted, baseline.dateCompleted),
+        isCreate: isCreate),
       kitCategory: isCreate || draft.kitCategory != baseline.kitCategory ? draft.kitCategory : nil,
       drillShape: isCreate || draft.drillShape != baseline.drillShape ? draft.drillShape : nil,
       company: isCreate || draft.company != baseline.company ? draft.company : nil,
@@ -402,7 +431,11 @@ struct DiamondProjectWrite: Encodable, Sendable {
       sourceURL: isCreate || DiamondProjectDraft.normalizedSourceURL(draft.sourceURL) != DiamondProjectDraft.normalizedSourceURL(baseline.sourceURL)
         ? DiamondProjectDraft.normalizedSourceURL(draft.sourceURL) : nil,
       generalNotes: isCreate || draft.generalNotes != baseline.generalNotes
-        ? DiamondProjectDraft.notesHTML(draft.generalNotes) : nil
+        ? DiamondProjectDraft.notesHTML(draft.generalNotes) : nil,
+      datePurchased: DetailDateOnly.write(draft.datePurchased, replacing: baseline.datePurchased, isCreate: isCreate),
+      dateReceived: DetailDateOnly.write(draft.dateReceived, replacing: baseline.dateReceived, isCreate: isCreate),
+      dateStarted: DetailDateOnly.write(draft.dateStarted, replacing: baseline.dateStarted, isCreate: isCreate),
+      dateCompleted: DetailDateOnly.write(draft.dateCompleted, replacing: baseline.dateCompleted, isCreate: isCreate)
     )
   }
 }

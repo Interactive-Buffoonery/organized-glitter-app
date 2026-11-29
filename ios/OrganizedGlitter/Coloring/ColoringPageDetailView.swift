@@ -43,9 +43,9 @@ struct ColoringPageDetailView: View {
   }
 
   var body: some View {
-    let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0) }
-    let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0) }
-    let today = Date.now
+    let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 18) {
@@ -379,7 +379,7 @@ struct ColoringPageDetailView: View {
     guard !revealControlsDisabled else { return }
     revealErrorMessage = nil
     let isEditing = editingReveal
-    let today = DetailDateOnly.string(from: Date.now)
+    let today = DetailDateOnly.string(from: .now, timeZone: model.library.dateTimeZone)
     do {
       let patch = try isEditing
         ? MysteryRevealWrite.editAnswer(revealDraft)

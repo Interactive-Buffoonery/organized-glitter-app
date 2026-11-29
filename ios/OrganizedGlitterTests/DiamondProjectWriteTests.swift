@@ -59,6 +59,23 @@ struct DiamondProjectWriteTests {
   }
 
   @Test
+  func dateDrivenCompletionKeepsExplicitStatusOutOfTheDateWrite() throws {
+    let baseline = makeBaseline()
+    var draft = baseline
+    draft.dateCompleted = try #require(DetailDateOnly.date("2026-09-17", timeZone: .gmt))
+    draft.status = "onhold"
+    let dateOnly = DiamondProjectWrite.make(
+      userID: "user-1", baseline: baseline, draft: draft, isCreate: false)
+    #expect(try encodedObject(dateOnly) as? [String: String] == ["date_completed": "2026-09-17"])
+
+    draft.status = "destashed"
+    let protected = DiamondProjectWrite.make(
+      userID: "user-1", baseline: baseline, draft: draft, isCreate: false)
+    #expect(try encodedObject(protected) as? [String: String] ==
+      ["date_completed": "2026-09-17", "status": "destashed"])
+  }
+
+  @Test
   func updateWriteOmitsUnchangedDrillShape() throws {
     var draft = baseline
     draft.status = "completed"

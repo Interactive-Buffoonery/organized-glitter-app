@@ -32,6 +32,18 @@ struct DetailDateOnlyTests {
   }
 
   @Test
+  func pickerTodayUsesTheAccountDayAcrossTheInternationalDateLine() throws {
+    let now = try #require(ISO8601DateFormatter().date(from: "2026-09-17T11:00:00Z"))
+    let kiritimati = try #require(TimeZone(identifier: "Pacific/Kiritimati"))
+    let adak = try #require(TimeZone(identifier: "America/Adak"))
+
+    #expect(DetailDateOnly.string(from: DetailDateOnly.pickerToday(in: kiritimati, now: now), timeZone: .gmt)
+      == "2026-09-18")
+    #expect(DetailDateOnly.string(from: DetailDateOnly.pickerToday(in: adak, now: now), timeZone: .gmt)
+      == "2026-09-17")
+  }
+
+  @Test
   func rejectsInvalidLeadingCalendarDate() {
     let formatted = DetailDateOnly.formatted(
       "2026-02-30 00:00:00.000Z",

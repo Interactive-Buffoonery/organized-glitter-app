@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 
 @testable import OrganizedGlitter
@@ -157,6 +158,143 @@ struct LocalLibraryStoreTests {
     let changes = try await store.conflictChanges(scope: scope, key: original.localRecordKey)
     #expect(changes.first?.local == .string("C"))
     #expect(changes.first?.server == .string("D"))
+  }
+
+  @Test
+  func deferredLifecycleEditsKeepTheirOrderAcrossRestart() async throws {
+    let scope = LocalAccountScope(backendURL: backendURL, userID: "user-1")
+    let database = FileManager.default.temporaryDirectory
+      .appending(path: UUID().uuidString).appending(path: "library.store")
+    let original = try project(id: "project-1", user: "user-1", title: "A")
+    let key = original.localRecordKey
+    let first: LocalPendingOperation
+    do {
+      let store = try LocalLibraryStore(databaseURL: database)
+      try await store.ingest(original, scope: scope)
+      _ = try await store.queueEdit(scope: scope, key: key, patch: ["title": .string("B")])
+      first = try #require(await store.nextPendingOperation(scope: scope))
+      let completed = try await store.queueEdit(
+        scope: scope, key: key, patch: ["date_completed": .string("2026-09-17")])
+      #expect(completed.item.status == "completed")
+      let reopened = try await store.queueEdit(
+        scope: scope, key: key, patch: ["status": .string("progress")])
+      #expect(reopened.item.status == "progress")
+    }
+
+    let store = try LocalLibraryStore(databaseURL: database)
+    #expect(try await store.entry(scope: scope, key: key)?.item.status == "progress")
+    #expect(try await store.nextPendingOperation(scope: scope)?.id == first.id)
+    _ = try await store.acknowledge(
+      scope: scope, operationID: first.id, record: project(id: key.id, user: scope.userID, title: "B"))
+    let dateWrite = try #require(await store.nextPendingOperation(scope: scope))
+    #expect(dateWrite.patch == ["date_completed": .string("2026-09-17")])
+    #expect(dateWrite.base["status"] == .string("wishlist"))
+
+    let saved = try project(
+      id: key.id, user: scope.userID, title: "B", status: "completed",
+      dateCompleted: "2026-09-17 00:00:00.000Z")
+    _ = try await store.acknowledge(scope: scope, operationID: dateWrite.id, record: saved)
+    let statusWrite = try #require(await store.nextPendingOperation(scope: scope))
+    #expect(statusWrite.patch == ["status": .string("progress")])
+    #expect(statusWrite.base["status"] == .string("completed"))
+    #expect(statusWrite.base["date_completed"] == .string("2026-09-17 00:00:00.000Z"))
+  }
+
+  @Test
+  func serverArchiveWhileCompletionIsPendingRequiresConflictResolution() async throws {
+    let scope = LocalAccountScope(backendURL: backendURL, userID: "user-1")
+    let store = try LocalLibraryStore.inMemory()
+    let original = try project(id: "project-1", user: scope.userID, title: "A")
+    let key = original.localRecordKey
+    try await store.ingest(original, scope: scope)
+    _ = try await store.queueEdit(
+      scope: scope, key: key, patch: ["date_completed": .string("2026-09-17")])
+    let pending = try #require(await store.nextPendingOperation(scope: scope))
+    let archived = try project(id: key.id, user: scope.userID, title: "A", status: "archived")
+    let conflict = try await store.recordConflict(scope: scope, operationID: pending.id, server: archived)
+    #expect(conflict?.item.status == "archived")
+    #expect(conflict?.conflict == .changedOnServer)
+    #expect(DetailDateOnly.day(conflict?.item.completionDate) == "2026-09-17")
+
+    let kept = try await store.resolveConflict(scope: scope, key: key, retainLocal: true)
+    #expect(kept?.item.status == "archived")
+    let retry = try #require(await store.nextPendingOperation(scope: scope))
+    #expect(retry.id != pending.id)
+    #expect(retry.base["status"] == .string("archived"))
+    #expect(retry.patch == pending.patch)
+  }
+
+  @MainActor
+  @Test
+  func olderPendingPageStatusAndDateOperationsKeepTheirWirePayload() async throws {
+    let scope = LocalAccountScope(backendURL: backendURL, userID: "feature-user")
+    let store = try LocalLibraryStore.inMemory()
+    let book = featureBook("book", title: "Quiet Pages")
+    let page = featurePage("page", book: book.id, number: 1)
+    try await store.ingest(.book(book), scope: scope)
+    let key = LibraryItem.page(page).localRecordKey
+    let encoder = JSONEncoder()
+    let active = LocalPendingOperation(
+      id: UUID(), key: key,
+      base: ["started_at": .null, "completed_at": .null, "revealed_at": .null,
+        "revealed_subject": .null, "status": .string("not_started")],
+      patch: ["completed_at": .string("2026-09-17"), "status": .string("completed")])
+    let context = ModelContext(store.modelContainer)
+    let stored = LocalStoredRecord(
+      key: "\(scope.storageKey)|\(key.kind.rawValue)|\(key.id)", scope: scope.storageKey,
+      kind: key.kind.rawValue, recordID: key.id, serverData: try encoder.encode(page), parentID: book.id)
+    stored.activeData = try encoder.encode(active)
+    stored.nextData = try encoder.encode(["status": LocalJSONValue.string("on_hold")])
+    var nextBase = active.base
+    nextBase.merge(active.patch) { _, written in written }
+    stored.nextBaseData = try encoder.encode(nextBase)
+    context.insert(stored)
+    try context.save()
+
+    let pending = try #require(await store.nextPendingOperation(scope: scope))
+    #expect(pending.id == active.id)
+    #expect(pending.patch == active.patch)
+    let server = featurePage(
+      page.id, book: book.id, number: 1, status: "completed", completedAt: "2026-09-17 00:00:00.000Z")
+    _ = try await store.acknowledge(scope: scope, operationID: pending.id, record: .page(server))
+    let promoted = try #require(await store.nextPendingOperation(scope: scope))
+    #expect(promoted.patch == ["status": .string("on_hold")])
+    #expect(promoted.base["completed_at"] == .string("2026-09-17 00:00:00.000Z"))
+  }
+
+  @MainActor
+  @Test
+  func olderDateOnlyWriteRecognizesTheStatusItsOwnSaveDerived() async throws {
+    let scope = LocalAccountScope(backendURL: backendURL, userID: "user-1")
+    let store = try LocalLibraryStore.inMemory()
+    let original = try project(id: "project-1", user: scope.userID, title: "A")
+    guard case .diamond(let projectRecord) = original else { return }
+    let key = original.localRecordKey
+    let encoder = JSONEncoder()
+    let active = LocalPendingOperation(
+      id: UUID(), key: key,
+      base: ["date_started": .null, "date_completed": .null, "status": .string("wishlist")],
+      patch: ["date_completed": .string("2026-09-17")])
+    let context = ModelContext(store.modelContainer)
+    let stored = LocalStoredRecord(
+      key: "\(scope.storageKey)|\(key.kind.rawValue)|\(key.id)", scope: scope.storageKey,
+      kind: key.kind.rawValue, recordID: key.id, serverData: try encoder.encode(projectRecord))
+    stored.activeData = try encoder.encode(active)
+    stored.nextData = try encoder.encode(["status": LocalJSONValue.string("progress")])
+    var nextBase = active.base
+    nextBase.merge(active.patch) { _, written in written }
+    stored.nextBaseData = try encoder.encode(nextBase)
+    context.insert(stored)
+    try context.save()
+
+    let server = try project(
+      id: key.id, user: scope.userID, title: "A", status: "completed",
+      dateCompleted: "2026-09-17 00:00:00.000Z")
+    let acknowledged = try await store.acknowledge(scope: scope, operationID: active.id, record: server)
+    #expect(acknowledged.conflictTransition == nil)
+    let promoted = try #require(await store.nextPendingOperation(scope: scope))
+    #expect(promoted.patch == ["status": .string("progress")])
+    #expect(promoted.base["status"] == .string("completed"))
   }
 
   @Test
@@ -331,14 +469,16 @@ struct LocalLibraryStoreTests {
   }
 
   private func project(
-    id: String, user: String, title: String, dateStarted: String? = nil
+    id: String, user: String, title: String, dateStarted: String? = nil,
+    status: String = "wishlist", dateCompleted: String? = nil
   ) throws -> LibraryItem {
     var object: [String: Any] = [
-      "id": id, "user": user, "title": title, "status": "wishlist",
+      "id": id, "user": user, "title": title, "status": status,
       "kit_category": "full", "created": "2026-01-01 00:00:00.000Z",
       "updated": "2026-01-01 00:00:00.000Z",
     ]
     if let dateStarted { object["date_started"] = dateStarted }
+    if let dateCompleted { object["date_completed"] = dateCompleted }
     let data = try JSONSerialization.data(withJSONObject: object)
     return .diamond(try JSONDecoder().decode(DiamondProjectRecord.self, from: data))
   }
