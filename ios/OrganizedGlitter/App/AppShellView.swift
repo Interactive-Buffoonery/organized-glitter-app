@@ -51,7 +51,7 @@ struct AppShellView: View {
   let user: UserRecord
   let library: LibrarySession
 
-  @AppStorage private var showCraftingStreak: Bool
+  @AppStorage private var craftingStreakModeValue: String
 
   @Environment(\.scenePhase) private var scenePhase
 
@@ -78,8 +78,9 @@ struct AppShellView: View {
     self.client = client
     self.user = user
     self.library = library
-    _showCraftingStreak = AppStorage(
-      wrappedValue: false, CraftingStreak.preferenceKey(userID: user.id))
+    _craftingStreakModeValue = AppStorage(
+      wrappedValue: CraftingStreak.migrateMode(userID: user.id),
+      CraftingStreak.modeKey(userID: user.id))
     _protectedFiles = State(initialValue: ProtectedFileAccess(client: client))
     _accountPreferences = State(
       initialValue: AccountPreferencesModel(
@@ -105,6 +106,7 @@ struct AppShellView: View {
             logEditor: $homeLogEditor,
             loggedItemID: homeRevealedLoggedItemID,
             refreshGeneration: homeRefreshGeneration,
+            craftingStreak: craftingStreakMode.wrappedValue == .home ? streakView(for: .home) : nil,
             onLibraryRequest: { request in
               libraryRequest = request
               selectedTab =
@@ -121,16 +123,6 @@ struct AppShellView: View {
                 isShowingAccount = true
               }
               .accessibilityIdentifier("account.open")
-            }
-            if showCraftingStreak {
-              ToolbarSpacer(.fixed, placement: .topBarLeading)
-              ToolbarItem(placement: .topBarLeading) {
-                CraftingStreakButton(
-                  library: library,
-                  timeZone: accountPreferences.user.timezone.flatMap { TimeZone(identifier: $0) }
-                    ?? .current,
-                  onNotesRequest: { selectedTab = .notes })
-              }
             }
             ToolbarItem(placement: .topBarTrailing) {
               CreateMenu(
@@ -177,6 +169,7 @@ struct AppShellView: View {
           NotesFeedView(
             library: library,
             verticals: accountPreferences.verticals,
+            craftingStreak: craftingStreakMode.wrappedValue == .notes ? streakView(for: .notes) : nil,
             onAddNote: presentNoteTargetPicker
           )
           .navigationDestination(for: LibraryItem.self) { item in
@@ -250,6 +243,7 @@ struct AppShellView: View {
       }
     }
     .onChange(of: library.generation) { _, _ in libraryRefresh.bump() }
+    .environment(\.noteDefaultTimeZone, accountTimeZone)
     .environment(\.pocketBaseClient, client)
     .environment(\.protectedFiles, protectedFiles)
     .environment(\.connectionAvailable, connectivity.connectionAvailable)
@@ -276,10 +270,20 @@ struct AppShellView: View {
     }
   }
 
+  private var accountTimeZone: TimeZone {
+    accountPreferences.user.timezone.flatMap { TimeZone(identifier: $0) } ?? .autoupdatingCurrent
+  }
+
+  private var craftingStreakMode: Binding<CraftingStreakMode> {
+    Binding(
+      get: { CraftingStreakMode(rawValue: craftingStreakModeValue) ?? .off },
+      set: { craftingStreakModeValue = $0.rawValue })
+  }
+
   private var accountView: some View {
     AccountView(
       appModel: model, library: library, client: client, preferences: accountPreferences,
-      showCraftingStreak: $showCraftingStreak)
+      craftingStreakMode: craftingStreakMode)
   }
 
   /// iPad pushes Account onto Home as its own page; iPhone keeps the sheet.
@@ -302,11 +306,24 @@ struct AppShellView: View {
       })
   }
 
+  private func streakView(for tab: AppTab) -> CraftingStreakView {
+    CraftingStreakView(
+      library: library, timeZone: accountTimeZone,
+      isVisible: selectedTab == tab && (tab != .home || homePath.isEmpty && !isShowingAccount),
+      onNotesRequest: tab == .home ? { selectedTab = .notes } : nil,
+      onAddNote: { presentNoteTargetPicker(initialDay: $0) })
+  }
+
   private func presentNoteTargetPicker() {
+    presentNoteTargetPicker(initialDay: nil)
+  }
+
+  private func presentNoteTargetPicker(initialDay: String?) {
     formDrawer.present(detents: [.medium, .large]) {
       NoteTargetPicker(
         library: library,
         verticals: accountPreferences.verticals,
+        initialDay: initialDay,
         onSaved: { libraryRefresh.bump() })
     }
   }

@@ -144,7 +144,9 @@ struct SpinHistoryTests {
     library.onAuthenticationFailure = { recoveries += 1 }
     HistoryProtocol.getStatus = 401
     HistoryProtocol.refreshStatus = 403
-    await #expect(throws: APIError.forbidden) { _ = try await library.statsSnapshot(year: 2026) }
+    await #expect(throws: APIError.forbidden) {
+      _ = try await library.statsReports(selection: .init(craft: .diamond, time: .year(2026)))
+    }
     #expect(recoveries == 1)
     #expect(HistoryProtocol.refreshCount == 1)
   }

@@ -7,6 +7,7 @@ struct NoteTargetPicker: View {
 
   let library: LibrarySession
   let verticals: VerticalPreferences
+  var initialDay: String? = nil
   var onSaved: () async -> Void = {}
 
   @State private var search = ""
@@ -17,7 +18,7 @@ struct NoteTargetPicker: View {
     Group {
       if let editor {
         ProgressNoteEditor(
-          model: editor,
+          model: editor, initialDay: initialDay,
           onCollectionChanged: {
             try? await library.loadLocal()
             await onSaved()

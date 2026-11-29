@@ -635,6 +635,7 @@ actor PocketBaseClient {
     filter: String? = nil,
     sort: String? = nil,
     expand: String? = nil,
+    fields: String? = nil,
     requiringUserID: String? = nil
   ) async throws -> RecordList<Record> {
     if let requiringUserID, !isAuthenticated(as: requiringUserID) { throw APIError.cancelled }
@@ -652,10 +653,96 @@ actor PocketBaseClient {
       queryItems.append(URLQueryItem(name: "expand", value: expand))
     }
 
+    if let fields, !fields.isEmpty {
+      queryItems.append(URLQueryItem(name: "fields", value: fields))
+    }
+
     return try await request(
       path: "/api/collections/\(collection)/records",
       queryItems: queryItems
     )
+  }
+
+  func craftingHistory(userID: String, now: Date) async throws -> CraftingHistory {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    struct Note: Decodable, Identifiable, Sendable {
+      let id: String
+      let date: String
+    }
+    struct Activity: Decodable, Identifiable, Sendable {
+      let id: String
+      let user: String
+      let slot: String
+    }
+    let owner = PocketBaseFilter.equals(.user, userID)
+    let diamond: [Note] = try await craftingRecords(
+      "progress_notes", userID: userID, filter: PocketBaseFilter.equals(.projectUser, userID),
+      fields: "id,date")
+    let coloring: [Note] = try await craftingRecords(
+      "coloring_page_progress_notes", userID: userID,
+      filter: PocketBaseFilter.all([owner, PocketBaseFilter.equals(.pageBookUser, userID)]),
+      fields: "id,date")
+    let since = PocketBaseDate.string(from: now.addingTimeInterval(-400 * 86_400))
+      .replacingOccurrences(of: "T", with: " ")
+    let activity: [Activity] = try await craftingRecords(
+      "crafting_activity", userID: userID,
+      filter: PocketBaseFilter.all([owner, PocketBaseFilter.greaterThanOrEqual(.slot, since)]),
+      fields: "id,user,slot")
+    let marks: [CraftingDayMark] = try await craftingRecords(
+      CraftingDayMark.collection, userID: userID, filter: owner, fields: "id,user,day")
+    guard activity.allSatisfy({ $0.user == userID }), marks.allSatisfy({ $0.user == userID })
+    else { throw APIError.decoding }
+    return CraftingHistory(
+      noteDays: Set(Set((diamond + coloring).map(\.date)).compactMap(CraftingStreak.savedDay)),
+      slots: activity.compactMap { CraftingStreak.slot($0.slot) },
+      marks: marks.filter { CraftingStreak.savedDay($0.day) == $0.day })
+  }
+
+  private func craftingRecords<Record: Decodable & Identifiable & Sendable>(
+    _ collection: String, userID: String, filter: String, fields: String
+  ) async throws -> [Record] where Record.ID == String {
+    let pageSize = 500
+    var records: [Record] = []
+    var seen: Set<String> = []
+    var expectedTotal: Int?
+    var page = 1
+    while true {
+      try Task.checkCancellation()
+      guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+      let result: RecordList<Record> = try await list(
+        collection: collection, page: page, perPage: pageSize, filter: filter,
+        sort: "id", fields: fields)
+      guard result.page == page, result.perPage == pageSize,
+        (0...10_000).contains(result.totalItems),
+        result.totalPages == (result.totalItems + pageSize - 1) / pageSize,
+        expectedTotal == nil || expectedTotal == result.totalItems,
+        result.items.count == min(pageSize, result.totalItems - records.count)
+      else { throw APIError.decoding }
+      for record in result.items {
+        guard !record.id.isEmpty, seen.insert(record.id).inserted else { throw APIError.decoding }
+      }
+      records.append(contentsOf: result.items)
+      if records.count == result.totalItems { return records }
+      expectedTotal = result.totalItems
+      page += 1
+    }
+  }
+
+  func markCraftingDay(_ day: String, userID: String) async throws -> CraftingDayMark {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    struct Body: Encodable {
+      let user: String
+      let day: String
+    }
+    let mark: CraftingDayMark = try await create(
+      collection: CraftingDayMark.collection, body: Body(user: userID, day: day))
+    guard mark.user == userID, mark.day == day, !mark.id.isEmpty else { throw APIError.decoding }
+    return mark
+  }
+
+  func unmarkCraftingDay(_ id: String, userID: String) async throws {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    try await delete(collection: CraftingDayMark.collection, id: id)
   }
 
   func get<Record: Decodable & Sendable>(
@@ -791,16 +878,67 @@ actor PocketBaseClient {
       queryItems: [URLQueryItem(name: "year", value: String(year))])
   }
 
-  func statsSnapshot(year: Int, userID: String) async throws -> StatsSnapshot {
-    guard authentication?.user.id == userID else { throw APIError.cancelled }
+  func statsReports(selection: StatsSelection, userID: String) async throws -> [StatsReport] {
     let generation = sessionGeneration
-    let diamond = try await diamondStatsSummary(year: year)
+    var reports: [StatsReport] = []
+    for craft in [CraftScope.diamond, .coloring] where selection.craft == .all || selection.craft == craft {
+      guard isAuthenticated(as: userID), generation == sessionGeneration, !Task.isCancelled else {
+        throw APIError.cancelled
+      }
+      reports.append(try await statsReport(craft: craft, time: selection.time))
+    }
     guard generation == sessionGeneration, !Task.isCancelled else { throw APIError.cancelled }
-    let coloring = try await coloringStatsSummary(year: year)
-    guard generation == sessionGeneration, authentication?.user.id == userID,
-      !Task.isCancelled else { throw APIError.cancelled }
-    guard diamond.year == year, coloring.year == year else { throw APIError.decoding }
-    return StatsSnapshot(diamond: diamond, coloring: coloring)
+    return reports
+  }
+
+  private func statsReport(craft: CraftScope, time: StatsTimeScope) async throws -> StatsReport {
+    let year = time.year ?? StatsTimeScope.currentYear
+    let coloring = craft == .coloring
+    let prefix = coloring ? "api/stats/coloring" : "api/stats"
+    let generation = sessionGeneration
+    func checkSession() throws {
+      guard generation == sessionGeneration, !Task.isCancelled else { throw APIError.cancelled }
+    }
+
+    let tiles: [StatsTile]
+    let generatedAt: String
+    if coloring {
+      let summary = try await coloringStatsSummary(year: year)
+      guard summary.year == year else { throw APIError.decoding }
+      tiles = summary.tiles(for: time)
+      generatedAt = summary.generatedAt
+    } else {
+      let summary = try await diamondStatsSummary(year: year)
+      guard summary.year == year else { throw APIError.decoding }
+      tiles = summary.tiles(for: time)
+      generatedAt = summary.generatedAt
+    }
+    try checkSession()
+
+    var monthly: StatsCompletions?
+    if time.year != nil {
+      let response = try await statsCompletions(year: year, coloring: coloring)
+      guard response.year == year else { throw APIError.decoding }
+      monthly = response
+      try checkSession()
+    }
+    let yearly: StatsYearlyCompletions = try await request(path: "\(prefix)/completions/yearly")
+    try checkSession()
+    let timing: StatsTiming = try await request(path: "\(prefix)/completion-times")
+    try checkSession()
+
+    let groups: [StatsCollectionGroup]
+    if coloring {
+      let collection: ColoringStatsCollection = try await request(path: "\(prefix)/collection")
+      groups = collection.groups
+    } else {
+      let collection: DiamondStatsCollection = try await request(path: "\(prefix)/collection")
+      groups = collection.groups
+    }
+    try checkSession()
+    return StatsReport(
+      craft: craft, summary: tiles, monthly: monthly, yearly: yearly,
+      timing: timing, collection: groups, generatedAt: generatedAt)
   }
 
   private func validateStatsYear(_ year: Int) throws {
