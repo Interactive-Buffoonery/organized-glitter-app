@@ -354,6 +354,11 @@
           collections["coloring_pages"]![index] = page
           return FixtureResponse(object: page, status: 200)
         }
+        if request.httpMethod == "POST", let path = request.url?.path,
+          path.hasPrefix("/api/coloring/pages/"), path.hasSuffix("/color-reference") {
+          let pageID = String(path.split(separator: "/").dropLast().last ?? "")
+          return updateColorReference(pageID: pageID, request: request)
+        }
         if request.url?.path == "/api/notes/latest" {
           return latestNotes(request: request)
         }
@@ -458,6 +463,13 @@
           var page = page
           page["mediums"] = [] as [String]
           return page
+        }
+        if ProcessInfo.processInfo.arguments.contains("-fixture-color-reference") {
+          collections[ColorReferenceRecord.collection] = [[
+            "id": "fixture-swatches", "page": "design-page-0", "user": "preview-user",
+            "notes": "Pencils for the leaves.",
+            "photos": ["fixture-strip-1.jpg", "fixture-strip-2.jpg"],
+          ]]
         }
         if ProcessInfo.processInfo.arguments.contains("-fixture-page-photo-actions"),
           var pages = collections["coloring_pages"], !pages.isEmpty {
@@ -679,6 +691,42 @@
         return FixtureResponse(object: record, status: 200)
       }
 
+      private func updateColorReference(pageID: String, request: URLRequest) -> FixtureResponse {
+        let collection = ColorReferenceRecord.collection
+        let upload = multipart(from: request)
+        var rows = collections[collection, default: []]
+        let previous = rows.first { $0["page"] as? String == pageID }
+        var record = previous ?? ["id": "fixture-swatches", "page": pageID, "user": "preview-user"]
+        var notes = record["notes"] as? String ?? ""
+        var photos = record["photos"] as? [String] ?? []
+        switch upload.fields["action"] {
+        case "notes":
+          guard upload.fields["baselineNotes"] == notes else {
+            return FixtureResponse(object: ["message": "Notes changed"], status: 409)
+          }
+          notes = upload.fields["notes"] ?? ""
+        case "remove":
+          photos.removeAll { $0 == upload.fields["filename"] }
+        case "photos":
+          if record["receipt"] as? String != upload.fields["requestId"] {
+            photos += upload.files["photos"] ?? []
+            record["receipt"] = upload.fields["requestId"]
+          }
+        default:
+          return FixtureResponse(object: ["message": "Invalid reference action"], status: 400)
+        }
+        rows.removeAll { $0["page"] as? String == pageID }
+        guard !notes.isEmpty || !photos.isEmpty else {
+          collections[collection] = rows
+          return FixtureResponse(object: ["reference": NSNull()], status: 200)
+        }
+        record["notes"] = notes
+        record["photos"] = photos
+        rows.append(record)
+        collections[collection] = rows
+        return FixtureResponse(object: ["reference": record], status: 200)
+      }
+
       private func update(
         collection: String,
         id: String,
@@ -803,7 +851,8 @@
         {
           return false
         }
-        for relation in ["book", "project"] + (collection == ColorKeys.collection ? ["page"] : []) {
+        let isPageColorCollection = [ColorKeys.collection, ColorReferenceRecord.collection].contains(collection)
+        for relation in ["book", "project"] + (isPageColorCollection ? ["page", "user"] : []) {
           if let value = equalityValue(field: relation, in: filter),
             item[relation] as? String != value
           {

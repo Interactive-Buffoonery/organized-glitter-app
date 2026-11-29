@@ -102,6 +102,7 @@
 		60110AE2287DD34E2F981C8B /* AccountEmailLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 941EA2246248FD7B1ACEBF06 /* AccountEmailLink.swift */; };
 		658890D308EA9DC20CB7ACD2 /* RandomizerNextUp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6FBB6EE594D72377BE8ED6 /* RandomizerNextUp.swift */; };
 		677C36F16CDE821DB69B2174 /* CoverUpload.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCD3D05754AEB5E4718E7BD7 /* CoverUpload.swift */; };
+		67ED0A5458F9E4AA44902F01 /* ColorReferenceSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E21B594261CCD20635D1792 /* ColorReferenceSection.swift */; };
 		683FBC24FC7949EB597728A4 /* Karla.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D739A8FEE421BD0E3289FC0D /* Karla.ttf */; };
 		68C0FC9806C0611D615F48E5 /* StatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5149BA48F7952C790ED3843D /* StatsView.swift */; };
 		68D419A8B6B9C39F6E59D0BA /* LibraryItemDetailModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA27606235E3389778F8BBEA /* LibraryItemDetailModelTests.swift */; };
@@ -128,6 +129,7 @@
 		7AB1C8E0C0AD3BB3AD83520C /* StatsCompletionChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F8071A3C32FED8C0E16D4D9 /* StatsCompletionChart.swift */; };
 		7B77225BDD6B7888A3C1A0D3 /* DetailHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD03178006CC4D181EC25E88 /* DetailHeader.swift */; };
 		7BBD76C2E2FC309C4D778CD8 /* AccountDeletionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC2115AAD10B24723EBCF54 /* AccountDeletionTests.swift */; };
+		7CFF655B4B1EC80C417BCD04 /* ColoringPageColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C44E3588AB88838BFB80D75 /* ColoringPageColors.swift */; };
 		7D75CBBC869499BA095138BA /* CraftingStreakTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A318B2C17B822D44688273C /* CraftingStreakTests.swift */; };
 		7EFBD5D056D07BC5637C0068 /* ThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6514166844D26328882B320 /* ThemeStore.swift */; };
 		7F5BD6B19D638072E887F982 /* LocalSyncTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2360F3205301A955F7A2898C /* LocalSyncTransportTests.swift */; };
@@ -179,6 +181,7 @@
 		A89AC06DF2EA51C683427569 /* AccountEmailConfirmationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D728A77D2BD13D293A66BF90 /* AccountEmailConfirmationView.swift */; };
 		AB3581F0A8DCCF175FA0A3A7 /* PostHogLocalStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3414171E9659991E182E7DEA /* PostHogLocalStorage.swift */; };
 		AD44C19B07940B82138E6C3D /* SymbolCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDC427D4959FC41326C61059 /* SymbolCatalog.swift */; };
+		AE4623E3007CCF72887144E6 /* ColorReference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E4A768FEF1D0573AF65AFAC /* ColorReference.swift */; };
 		B0CB07DD58CA9A94309C5A2D /* StatsLoadModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5004826CE946C03440FBAE19 /* StatsLoadModel.swift */; };
 		B487C0A1F2EF4330C3511E7E /* PocketBaseModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96BDB7B08969A705D31411B4 /* PocketBaseModels.swift */; };
 		B5BB4EFCD8538737F4DD4D65 /* PocketBaseMultipartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07EBA56EF84054FB531D0614 /* PocketBaseMultipartTests.swift */; };
@@ -335,6 +338,7 @@
 		4B66BBA799ABD2A7BF638525 /* BulkPhotoInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BulkPhotoInput.swift; sourceTree = "<group>"; };
 		4BA4E4CDD670B63EB681D20F /* NativeRefinementUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeRefinementUITests.swift; sourceTree = "<group>"; };
 		4DE8DE8513CA782576A89296 /* KarlaTypographyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KarlaTypographyTests.swift; sourceTree = "<group>"; };
+		4E21B594261CCD20635D1792 /* ColorReferenceSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorReferenceSection.swift; sourceTree = "<group>"; };
 		4F9D28127350CFA29235E456 /* PocketBaseClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketBaseClientTests.swift; sourceTree = "<group>"; };
 		5004826CE946C03440FBAE19 /* StatsLoadModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsLoadModel.swift; sourceTree = "<group>"; };
 		512ABFA7EC94F056C621781C /* PocketBaseOAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketBaseOAuth.swift; sourceTree = "<group>"; };
@@ -369,6 +373,7 @@
 		67E2D56704398CEF36DB68F8 /* SymbolPath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SymbolPath.swift; sourceTree = "<group>"; };
 		6B46006AAEF4C7C3CA3FF881 /* LocalLibraryTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLibraryTypes.swift; sourceTree = "<group>"; };
 		6BD7BDF23879C0D2F6038DA2 /* DiamondProjectEditorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiamondProjectEditorTests.swift; sourceTree = "<group>"; };
+		6C44E3588AB88838BFB80D75 /* ColoringPageColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColoringPageColors.swift; sourceTree = "<group>"; };
 		6C50EC0F0E446D63E719ED45 /* BackendContract.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = BackendContract.json; sourceTree = "<group>"; };
 		6CEB18C3DD30C4185010E09D /* RandomizerPageCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RandomizerPageCopy.swift; sourceTree = "<group>"; };
 		6DBA3A97EB4A2243C50C449B /* ColoringEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColoringEditors.swift; sourceTree = "<group>"; };
@@ -420,6 +425,7 @@
 		992DFF2FCFEA9047315D14FE /* OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL.txt; sourceTree = "<group>"; };
 		9A3D9D8C588673C2C32B6E0E /* DiamondProjectEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiamondProjectEditor.swift; sourceTree = "<group>"; };
 		9AAA23B01F0FE65881519282 /* RecordStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordStatus.swift; sourceTree = "<group>"; };
+		9E4A768FEF1D0573AF65AFAC /* ColorReference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorReference.swift; sourceTree = "<group>"; };
 		A04CA4D4863DAC91A01F6544 /* ArchiveManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveManifest.swift; sourceTree = "<group>"; };
 		A094C2A5CFEB63EB6CC2A818 /* LibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTests.swift; sourceTree = "<group>"; };
 		A0EFEA0FDF0D2A4FD5A59E4B /* OfflineSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineSessionTests.swift; sourceTree = "<group>"; };
@@ -533,8 +539,11 @@
 				7EAA27252C27C5DE8FF3C11E /* ColorKeys */,
 				2C2B4F3D4BDDCE126CECB107 /* ColoringBookDetailView.swift */,
 				6DBA3A97EB4A2243C50C449B /* ColoringEditors.swift */,
+				6C44E3588AB88838BFB80D75 /* ColoringPageColors.swift */,
 				07901506737CEE3AEB38D49A /* ColoringPageDetailView.swift */,
 				E879C2B068D2A84DC1DB9885 /* ColoringPageMediumWrite.swift */,
+				9E4A768FEF1D0573AF65AFAC /* ColorReference.swift */,
+				4E21B594261CCD20635D1792 /* ColorReferenceSection.swift */,
 				C70BE3E95572BF2345E66362 /* MysteryPage.swift */,
 				96FC6ED66F6296113BEB717E /* MysteryPagePlaceholder.swift */,
 				0AAE437FD61EA08300830420 /* PageMediumEditor.swift */,
@@ -1255,9 +1264,12 @@
 				2EC3BE5AF709E07D62523B46 /* ColorKeySymbolView.swift in Sources */,
 				CC1C7440E161ED02003DE43E /* ColorKeysModel.swift in Sources */,
 				8FDCA2608FF659386688C891 /* ColorKeysSection.swift in Sources */,
+				AE4623E3007CCF72887144E6 /* ColorReference.swift in Sources */,
+				67ED0A5458F9E4AA44902F01 /* ColorReferenceSection.swift in Sources */,
 				81A535F58978295A957C45AE /* ColoringBookDetailView.swift in Sources */,
 				94E216D13A5F3BCDD2447A3B /* ColoringEditors.swift in Sources */,
 				EED9C6BD01F567A821D97604 /* ColoringMediumForm.swift in Sources */,
+				7CFF655B4B1EC80C417BCD04 /* ColoringPageColors.swift in Sources */,
 				100BE9E76C3F8F819393FE4E /* ColoringPageDetailView.swift in Sources */,
 				55F0675A7496DDB8D63DA5B3 /* ColoringPageMediumWrite.swift in Sources */,
 				8550BA81AF0ADB18FF6EF1BF /* Connectivity.swift in Sources */,

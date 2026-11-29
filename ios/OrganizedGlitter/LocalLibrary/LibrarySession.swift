@@ -1144,6 +1144,42 @@ final class LibrarySession {
     return savedState
   }
 
+  func colorReference(pageID: String) async throws -> ColorReferenceRecord? {
+    try checkActive()
+    do {
+      let records: RecordList<ColorReferenceRecord> = try await client.list(
+        collection: ColorReferenceRecord.collection, perPage: 1, filter: PocketBaseFilter.all([
+          PocketBaseFilter.equals(.page, pageID), PocketBaseFilter.equals(.user, userID),
+        ]))
+      try checkActive()
+      if let reference = records.items.first {
+        guard reference.user == userID, reference.page == pageID else { throw APIError.decoding }
+        return reference
+      }
+      return nil
+    } catch {
+      await recoverColorAuthentication(after: error)
+      throw error
+    }
+  }
+
+  func saveColorReference(pageID: String, change: ColorReferenceChange) async throws -> ColorReferenceRecord? {
+    guard connectionAvailable != false else { throw APIError.offline }
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite(refreshLibrary: false) }
+      let saved = try await client.saveColorReference(pageID: pageID, userID: userID, change: change)
+      try checkActive()
+      if let saved {
+        guard saved.user == userID, saved.page == pageID else { throw APIError.decoding }
+      }
+      return saved
+    } catch {
+      await recoverColorAuthentication(after: error)
+      throw error
+    }
+  }
+
   // Color keys have no offline contract, so they are read and written online
   // and held only by the page that shows them. A 403 here means this page,
   // not the session, so only a 401 signs out.
@@ -1157,7 +1193,7 @@ final class LibrarySession {
       try checkActive()
       return ColorKeys.sorted(keys.filter { $0.user == userID && $0.page == pageID })
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverColorAuthentication(after: error)
       throw error
     }
   }
@@ -1175,7 +1211,7 @@ final class LibrarySession {
       try checkActive()
       return page.items.filter { $0.user == userID && !$0.code.isEmpty }
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverColorAuthentication(after: error)
       throw error
     }
   }
@@ -1183,7 +1219,9 @@ final class LibrarySession {
   /// Creates a key, or updates `original` with only the fields that changed,
   /// and returns the stored record. The server may store a different symbol
   /// than the one sent, so callers use the result.
-  func saveColorKey(_ key: ColorKeyWrite, original: ColorKeyRecord?) async throws -> ColorKeyRecord {
+  func saveColorKey(
+    _ key: ColorKeyWrite, original: ColorKeyRecord?, baseline: ColorKeyWrite? = nil
+  ) async throws -> ColorKeyRecord {
     guard key.user == userID, original.map({ $0.user == userID && $0.page == key.page }) ?? true
     else { throw APIError.forbidden }
     guard connectionAvailable != false else { throw APIError.offline }
@@ -1193,7 +1231,7 @@ final class LibrarySession {
       defer { endOnlineWrite(refreshLibrary: false) }
       let saved: ColorKeyRecord = if let original {
         try await client.update(collection: ColorKeys.collection, id: original.id,
-          body: ColorKeyPatch(original: original.write, changed: key))
+          body: ColorKeyPatch(original: baseline ?? original.write, changed: key))
       } else {
         try await client.create(collection: ColorKeys.collection, body: key)
       }
@@ -1201,7 +1239,7 @@ final class LibrarySession {
       guard saved.user == userID, saved.page == key.page else { throw APIError.decoding }
       return saved
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverColorAuthentication(after: error)
       throw error
     }
   }
@@ -1214,7 +1252,7 @@ final class LibrarySession {
       try await client.delete(collection: ColorKeys.collection, id: id)
       try checkActive()
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverColorAuthentication(after: error)
       throw error
     }
   }
@@ -1232,7 +1270,7 @@ final class LibrarySession {
       guard saved.user == userID else { throw APIError.decoding }
       return saved
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverColorAuthentication(after: error)
       throw error
     }
   }
@@ -1250,12 +1288,12 @@ final class LibrarySession {
       try checkActive()
       return requests.filter { $0.user == userID }
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverColorAuthentication(after: error)
       throw error
     }
   }
 
-  private func recoverColorKeyAuthentication(after error: Error) async {
+  private func recoverColorAuthentication(after error: Error) async {
     guard !Task.isCancelled, error as? APIError == .unauthenticated else { return }
     await onAuthenticationFailure?()
   }

@@ -6,6 +6,7 @@ enum AnalyticsPhotoSurface: String, CaseIterable {
   case coloringBookCover = "coloring_book_cover"
   case coloringPageCover = "coloring_page_cover"
   case coloringPageGallery = "coloring_page_gallery"
+  case coloringPageColorReference = "coloring_page_color_reference"
   case progressNotes = "progress_notes"
   case notesFeed = "notes_feed"
 }

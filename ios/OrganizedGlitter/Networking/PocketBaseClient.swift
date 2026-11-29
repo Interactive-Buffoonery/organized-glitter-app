@@ -923,6 +923,16 @@ actor PocketBaseClient {
     return try await update(collection: "coloring_pages", id: pageID, body: ["photos-": [filename]])
   }
 
+  func saveColorReference(
+    pageID: String, userID: String, change: ColorReferenceChange
+  ) async throws -> ColorReferenceRecord? {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    let response: ColorReferenceResponse = try await requestEncoded(
+      path: "/api/coloring/pages/\(pageID)/color-reference", method: "POST",
+      body: try PocketBaseRequestBody(multipart: change.form))
+    return response.reference
+  }
+
   func diamondStatsSummary(year: Int) async throws -> DiamondStatsSummary {
     try validateStatsYear(year)
     return try await request(
