@@ -183,11 +183,10 @@ struct AccountDataView: View {
   private func issueDetails(_ issues: [ProjectCSVImport.Issue]) -> some View {
     if !issues.isEmpty {
       DisclosureGroup("\(issues.count) import notices") {
-        ForEach(issues.prefix(50).indices, id: \.self) { index in
+        ForEach(issues.indices, id: \.self) { index in
           let issue = issues[index]
           Text("Row \(issue.row) — \(issue.message)")
         }
-        if issues.count > 50 { Text("Showing the first 50 notices.") }
       }
     }
   }

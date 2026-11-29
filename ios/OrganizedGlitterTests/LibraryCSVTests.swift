@@ -14,7 +14,7 @@ struct LibraryCSVTests {
     let row = try #require(parsed.projects.first)
     #expect(parsed.projects.count == 1)
     #expect(parsed.skipped == 1)
-    #expect(parsed.warnings.map(\.row) == [3])
+    #expect(parsed.warnings.map(\.row) == [4])
     #expect(row.title == "=Sketch, no. 1")
     #expect(row.status == .onhold)
     #expect(row.company.isEmpty)
@@ -83,11 +83,25 @@ struct LibraryCSVTests {
   }
 
   @Test
-  func importDatesRejectImpossibleValuesAndResolveISOOffsetInUTC() {
+  func orderDatesRejectImpossibleValuesAndResolveISOOffsetInUTC() {
     #expect(LibraryCSVDate.imported("2026-01-01T00:30:00+02:00") == "2025-12-31")
     #expect(LibraryCSVDate.imported("2026-02-30T01:30:00Z") == nil)
     #expect(LibraryCSVDate.imported("02/30/2026") == nil)
     #expect(LibraryCSVDate.imported("2024-02-29") == "2024-02-29")
+  }
+
+  @Test(arguments: ["\n", "\r", "\r\n"])
+  func projectDatesUseWrittenDayAndPhysicalRow(lineEnding: String) throws {
+    let rows = [
+      "Title,Notes,Date Purchased", "Leap day,,2024-02-29T23:30:00-05:00", "",
+      "Bad date,\"first line", "second line\",2/30/26", "Bad time,,2024-02-29T24:00:01Z",
+      "DAC format,,\"Feb 29, 2024 23:59:00 GMT\"", "Short day,,29-Feb-24",
+      "End of day,,2024-02-29T24:00:00Z", "Bad month,,Febtober 3 2024",
+    ]
+    let parsed = try ProjectCSVImport.parse(rows.joined(separator: lineEnding), source: .organizedGlitter)
+    #expect(parsed.projects.map(\.datePurchased) ==
+      ["2024-02-29", nil, nil, "2024-02-29", "2024-02-29", "2024-02-29", nil])
+    #expect(parsed.warnings.map(\.row) == [4, 6, 10])
   }
 
   @Test

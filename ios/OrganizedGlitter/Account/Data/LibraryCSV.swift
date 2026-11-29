@@ -55,6 +55,8 @@ enum LibraryCSV {
     var field: [UInt8] = []
     var row: [String] = []
     var number = 1
+    var physicalLine = 1
+    var quotedCR = false
     var previousCR = false
 
     func finishField() {
@@ -71,7 +73,8 @@ enum LibraryCSV {
         guard result.count <= projectLimit + 1 else { throw LibraryCSVError.tooManyRows }
       }
       row.removeAll(keepingCapacity: true)
-      number += 1
+      physicalLine += 1
+      number = physicalLine
     }
 
     for byte in text.utf8 {
@@ -80,6 +83,8 @@ enum LibraryCSV {
         if byte == 10 { continue }
       }
       if state == .quoted {
+        if byte == 13 || (byte == 10 && !quotedCR) { physicalLine += 1 }
+        quotedCR = byte == 13
         if byte == 34 { state = .afterQuote }
         else { field.append(byte) }
         continue
@@ -155,6 +160,67 @@ enum LibraryCSV {
 
 enum LibraryCSVDate {
   private static let utc = TimeZone(secondsFromGMT: 0)!
+
+  // Project spreadsheets store calendar days. An optional clock or offset
+  // validates the cell but never moves that day across midnight.
+  static func projectDay(_ value: String) -> (day: String, correctedYear: Bool)? {
+    let yearText, monthText, dayText, suffix: Substring
+    if let match = value.prefixMatch(of: #/(\d{4})([-\/])(\d{1,2})\2(\d{1,2})/#) {
+      (yearText, monthText, dayText) = (match.1, match.3, match.4)
+      suffix = value[match.range.upperBound...]
+    } else if let match = value.prefixMatch(of: #/(\d{1,2})([\/-])(\d{1,2})\2(\d{4}|\d{2})/#) {
+      (yearText, monthText, dayText) = (match.4, match.1, match.3)
+      suffix = value[match.range.upperBound...]
+    } else if let match = value.prefixMatch(of: #/([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/#) {
+      (yearText, monthText, dayText) = (match.3, match.1, match.2)
+      suffix = value[match.range.upperBound...]
+    } else if let match = value.prefixMatch(of: #/(\d{1,2})[-\s]([A-Za-z]{3,9})\.?[-\s](\d{4}|\d{2})/#) {
+      (yearText, monthText, dayText) = (match.3, match.2, match.1)
+      suffix = value[match.range.upperBound...]
+    } else {
+      return nil
+    }
+
+    guard readableTime(suffix), let parsedYear = Int(yearText), let day = Int(dayText) else { return nil }
+    let months = ["january", "february", "march", "april", "may", "june",
+                 "july", "august", "september", "october", "november", "december"]
+    let month = Int(monthText) ?? months.firstIndex { $0.hasPrefix(monthText.lowercased()) }.map { $0 + 1 }
+    let year = yearText.count == 2 ? parsedYear + (parsedYear < 50 ? 2000 : 1900) : parsedYear
+    guard let month, let validYear = correctedYear(year) else { return nil }
+    let date = String(format: "%04d-%02d-%02d", validYear, month, day)
+    guard DetailDateOnly.day(date) != nil else { return nil }
+    return (date, validYear != year)
+  }
+
+  private static func readableTime(_ suffix: Substring) -> Bool {
+    if suffix.isEmpty { return true }
+    guard let match = suffix.wholeMatch(of: #/(?i)(?:T(?=\d{2})|,?\s+)(\d{1,2}):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?(?:\s*([ap]m))?(?:\s*(?:Z|GMT|UTC))?(?:\s*[+-](?:[01]\d|2[0-3]):?[0-5]\d)?/#),
+      let hour = Int(match.1) else { return false }
+    if match.5 != nil { return (1...12).contains(hour) }
+    if hour == 24 {
+      return match.2 == "00" && (match.3 ?? "00") == "00" && (match.4 ?? "").allSatisfy { $0 == "0" }
+    }
+    return hour < 24
+  }
+
+  private static func correctedYear(_ year: Int) -> Int? {
+    if (1900...2100).contains(year) { return year }
+    let now = Calendar(identifier: .gregorian).component(.year, from: Date())
+    var candidates: [Int] = []
+    if (10...999).contains(year) {
+      let century = now / 100 * 100
+      candidates = [century - 100 + year, century + year]
+    } else if year >= 1000 {
+      let digits = Array(String(year))
+      for index in 1..<digits.count {
+        var swapped = digits
+        swapped.swapAt(index - 1, index)
+        if let candidate = Int(String(swapped)) { candidates.append(candidate) }
+      }
+    }
+    return candidates.filter { (max(1900, now - 20)...(now + 10)).contains($0) }
+      .min { abs($0 - now) < abs($1 - now) }
+  }
 
   static func imported(_ value: String) -> String? {
     if value.range(of: #"^\d{4}-\d{2}-\d{2}(?:$|[T ])"#, options: .regularExpression) != nil {

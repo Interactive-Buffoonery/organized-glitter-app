@@ -52,6 +52,14 @@ struct ProjectCSVImport: Sendable {
       func date(_ label: String, _ aliases: String...) -> String? {
         let raw = field(aliases, restore: false)
         guard !raw.isEmpty else { return nil }
+        if source == .organizedGlitter {
+          guard let parsed = LibraryCSVDate.projectDay(raw) else {
+            warn("Invalid \(label) “\(raw)”. Date omitted.")
+            return nil
+          }
+          if parsed.correctedYear { warn("Corrected \(label) “\(raw)” to \(parsed.day).") }
+          return parsed.day
+        }
         let parsed = LibraryCSVDate.imported(raw)
         if parsed == nil { warn("Invalid \(label) omitted.") }
         return parsed
