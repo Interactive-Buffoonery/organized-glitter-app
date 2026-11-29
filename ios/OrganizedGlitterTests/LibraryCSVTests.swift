@@ -1,0 +1,142 @@
+import Foundation
+import Testing
+@testable import OrganizedGlitter
+
+struct LibraryCSVTests {
+  @Test
+  func organizedCSVReadsQuotedTextAndLegacyColumns() throws {
+    let text = "\u{feff}Project Name,State,Brand,Dimensions,Shape,Type of Kit,Purchase Date,Notes,Tags,Colors\r"
+      + "\"'=Sketch, no. 1\",on hold,Other,12 x 18 in,S,mini kit,2026-10-08,"
+      + "\"Line one\rLine \"\"two\"\"\",Space; Forest,1\r"
+      + ",completed,,,,,,,,"
+    let parsed = try ProjectCSVImport.parse(text, source: .organizedGlitter)
+    let row = try #require(parsed.projects.first)
+    #expect(parsed.projects.count == 1)
+    #expect(parsed.skipped == 1)
+    #expect(parsed.warnings.map(\.row) == [3])
+    #expect(row.title == "=Sketch, no. 1")
+    #expect(row.status == .onhold)
+    #expect(row.company.isEmpty)
+    #expect(abs((row.width ?? 0) - 30.48) < 0.001)
+    #expect(abs((row.height ?? 0) - 45.72) < 0.001)
+    #expect(row.drillShape == "square")
+    #expect(row.kit == "mini")
+    #expect(row.datePurchased == "2026-10-08")
+    #expect(row.notes == "Line one\rLine \"two\"")
+    #expect(row.tags == ["Space", "Forest"])
+    #expect(row.colorCount == 1)
+  }
+
+  @Test
+  func importsUTF16AndTabDelimitedRows() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).csv")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try #require("Title\tStatus\r\nGlitter 星\tDone".data(using: .utf16)).write(to: url)
+    let parsed = try ProjectCSVImport.parse(LibraryCSV.read(url), source: .organizedGlitter)
+    #expect(parsed.projects.first?.title == "Glitter 星")
+    #expect(parsed.projects.first?.status == .completed)
+  }
+
+  @Test
+  func rejectsUnterminatedQuotesAndMissingHeader() {
+    #expect(throws: LibraryCSVError.self) {
+      try ProjectCSVImport.parse("Title\n\"Never closed", source: .organizedGlitter)
+    }
+    #expect(throws: LibraryCSVError.self) {
+      try ProjectCSVImport.parse("Title,Date\nKit,2026-11-19", source: .diamondArtClub)
+    }
+  }
+
+  @Test
+  func dacSplitAndDuplicatesUseOrderDate() throws {
+    let text = """
+      Date,Products
+      "November 19, 2026","Fox, with Snow,Moon,Moon"
+      2026-11-20,Moon
+      2025-02-29,Ferns
+      """
+    let parsed = try ProjectCSVImport.parse(text, source: .diamondArtClub)
+    #expect(parsed.projects.map(\.title) == ["Fox, with Snow", "Moon", "Moon", "Moon", "Ferns"])
+    #expect(parsed.projects[0].datePurchased == "2026-11-19")
+    #expect(parsed.projects[4].datePurchased == nil)
+    #expect(parsed.warnings.map(\.row) == [4])
+    #expect(parsed.projects.allSatisfy { $0.company == "Diamond Art Club" && $0.status == .purchased })
+    var existing = featureProject("project-one", title: " moon ")
+    existing.datePurchased = "2026-11-19 00:00:00.000Z"
+    existing.expand = DiamondProjectExpand(company: .init(id: "company", name: "diamond art club"), artist: nil)
+    var matches = ProjectCSVDuplicates(source: .diamondArtClub, projects: [existing])
+    #expect(parsed.projects.map { matches.contains($0) } == [false, true, true, false, false])
+  }
+
+  @Test
+  func projectDuplicatesConsumeOneMatchAndPreserveDifferentSizes() throws {
+    let parsed = try ProjectCSVImport.parse(
+      "Title,Company,Width\nFox,other,20\nFox,other,30\nFox,other,20",
+      source: .organizedGlitter)
+    let existing = try JSONDecoder().decode(DiamondProjectRecord.self, from: Data("""
+      {"id":"p","title":"FOX","user":"owner","status":"wishlist","kit_category":"full",
+      "width":20,"created":"","updated":""}
+      """.utf8))
+    var matches = ProjectCSVDuplicates(source: .organizedGlitter, projects: [existing])
+    #expect(parsed.projects.map { matches.contains($0) } == [true, false, false])
+  }
+
+  @Test
+  func importDatesRejectImpossibleValuesAndResolveISOOffsetInUTC() {
+    #expect(LibraryCSVDate.imported("2026-01-01T00:30:00+02:00") == "2025-12-31")
+    #expect(LibraryCSVDate.imported("2026-02-30T01:30:00Z") == nil)
+    #expect(LibraryCSVDate.imported("02/30/2026") == nil)
+    #expect(LibraryCSVDate.imported("2024-02-29") == "2024-02-29")
+  }
+
+  @Test
+  func diamondExportMatchesWebHeadersAndRoundTripsText() throws {
+    var project = featureProject("p", title: "=SUM(A1,A2)", dateCompleted: "2026-10-30 00:00:00.000Z")
+    project.colorCount = 20
+    project.expand = .init(
+      company: .init(id: "c", name: "North, South"), artist: .init(id: "a", name: "'Studio"),
+      projectTags: [.init(id: "t", expand: .init(tag: .init(id: "t", name: " ＋Flowers")))])
+    let data = try LibraryCSVExport.diamondProjects([project])
+    let csv = String(decoding: data, as: UTF8.self)
+    #expect(csv.hasPrefix(
+      "Title,Status,Company,Artist,Width,Height,Drill Shape,Canvas Type,Drill Type,Total Diamonds,# of Colors,Type of Kit,Source URL,Date Purchased,Date Received,Date Started,Date Completed,General Notes,Tags\n"))
+    #expect(csv.contains("\"'=SUM(A1,A2)\""))
+    #expect(csv.contains("''Studio"))
+    let imported = try #require(ProjectCSVImport.parse(csv, source: .organizedGlitter).projects.first)
+    #expect(imported.title == project.title)
+    #expect(imported.company == "North, South")
+    #expect(imported.artist == "'Studio")
+    #expect(imported.dateCompleted == "2026-10-30")
+    #expect(imported.colorCount == 20)
+    #expect(imported.tags == ["＋Flowers"])
+    #expect(LibraryCSV.escape("\r\n=t") == "\"'\r\n=t\"")
+  }
+
+  @Test
+  func coloringExportsIncludeRelationsCountsAndDateSemantics() throws {
+    var book = featureBook("b", title: "A Book")
+    book.datePurchased = "2026-10-30 00:00:00.000Z"
+    book.expand = .init(
+      publisher: .init(id: "p", name: "Publisher"), illustrator: .init(id: "i", name: "Artist"),
+      bookTags: [.init(id: "t", expand: .init(tag: .init(id: "t", name: "Trees")))])
+    let page = try JSONDecoder().decode(ColoringPageRecord.self, from: Data("""
+      {"id":"p","book":"b","page_number":3,"status":"completed","photos":["a.png","b.png"],
+      "revealed_subject":"Moon","revealed_at":"2026-10-30T02:00:00Z","started_at":"2026-10-29T00:00:00Z",
+      "completed_at":"2026-10-30","created":"","updated":"","mediums":["m","legacy"],
+      "expand":{"mediums":[{"id":"m","name":"Pencil"}]}}
+      """.utf8))
+    let other = featurePage("other", book: "foreign-book", number: 1)
+    let books = try LibraryCSVExport.coloringBooks([book])
+    let pages = try LibraryCSVExport.coloringPages(
+      [page, other], books: [book], notePageIDs: ["p", "p", "other"],
+      timeZone: try #require(TimeZone(identifier: "America/New_York")))
+    #expect(String(decoding: books, as: UTF8.self) == """
+      Title,Publisher,Illustrator,Series,Theme,ISBN,Total Pages,Status,Date Purchased,Date Started,Date Completed,Tags
+      A Book,Publisher,Artist,,,,40,purchased,2026-10-30,,,Trees
+      """)
+    #expect(String(decoding: pages, as: UTF8.self) == """
+      Book Title,Publisher,Illustrator,Page Number,Status,Mediums,Revealed Subject,Revealed At,Started At,Completed At,Photo Count,Progress Note Count
+      A Book,Publisher,Artist,3,completed,Pencil; legacy,Moon,2026-10-29,2026-10-29,2026-10-30,2,2
+      """)
+  }
+}

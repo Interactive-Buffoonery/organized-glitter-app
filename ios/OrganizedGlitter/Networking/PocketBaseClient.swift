@@ -634,8 +634,10 @@ actor PocketBaseClient {
     perPage: Int = 50,
     filter: String? = nil,
     sort: String? = nil,
-    expand: String? = nil
+    expand: String? = nil,
+    requiringUserID: String? = nil
   ) async throws -> RecordList<Record> {
+    if let requiringUserID, !isAuthenticated(as: requiringUserID) { throw APIError.cancelled }
     var queryItems = [
       URLQueryItem(name: "page", value: String(page)),
       URLQueryItem(name: "perPage", value: String(perPage)),
@@ -672,7 +674,8 @@ actor PocketBaseClient {
     collection: String,
     filter: String? = nil,
     sort: String? = nil,
-    expand: String? = nil
+    expand: String? = nil,
+    requiringUserID: String? = nil
   ) async throws -> [Record] {
     var records: [Record] = []
     var page = 1
@@ -684,7 +687,8 @@ actor PocketBaseClient {
         page: page,
         filter: filter,
         sort: sort,
-        expand: expand
+        expand: expand,
+        requiringUserID: requiringUserID
       )
       records.append(contentsOf: result.items)
       totalPages = result.totalPages
@@ -697,9 +701,11 @@ actor PocketBaseClient {
   func create<Record: Decodable & Sendable>(
     collection: String,
     body: some Encodable,
-    canRefreshAuthentication: Bool = true
+    canRefreshAuthentication: Bool = true,
+    requiringUserID: String? = nil
   ) async throws -> Record {
-    try await request(
+    if let requiringUserID, !isAuthenticated(as: requiringUserID) { throw APIError.cancelled }
+    return try await request(
       path: "/api/collections/\(collection)/records",
       method: "POST",
       body: body,
