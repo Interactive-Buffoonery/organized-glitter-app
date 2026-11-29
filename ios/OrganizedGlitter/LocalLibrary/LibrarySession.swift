@@ -342,6 +342,17 @@ final class LibrarySession {
     try checkActive()
   }
 
+  func markColoringWalkthroughSeen() async throws -> UserRecord {
+    guard connectionAvailable != false else { throw APIError.offline }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite(refreshLibrary: false) }
+    let user: UserRecord = try await client.update(
+      collection: "users", id: userID, body: ["coloring_walkthrough_seen": true])
+    try checkActive()
+    guard user.id == userID, user.coloringWalkthroughSeen == true else { throw APIError.decoding }
+    return user
+  }
+
   func updateAvatar(_ photo: ProcessedDetailPhoto?) async throws -> UserRecord {
     guard connectionAvailable != false else { throw APIError.offline }
     try await beginOnlineWrite()

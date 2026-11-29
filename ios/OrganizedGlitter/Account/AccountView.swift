@@ -124,19 +124,7 @@ struct AccountView: View {
           title: "Crafts",
           footer: "At least one craft must be enabled. Turning off a craft hides that craft's Library and Create choices, but does not delete any data."
         ) {
-          Toggle(
-            "Diamond painting",
-            isOn: verticalBinding(\.diamondPainting)
-          )
-          .disabled(preferences.isBusy || (preferences.verticals.diamondPainting && !preferences.verticals.coloringBooks))
-          .accessibilityLabel("Enable diamond painting")
-
-          Toggle(
-            "Coloring",
-            isOn: verticalBinding(\.coloringBooks)
-          )
-          .disabled(preferences.isBusy || (preferences.verticals.coloringBooks && !preferences.verticals.diamondPainting))
-          .accessibilityLabel("Enable coloring")
+          AccountCraftToggles(preferences: preferences)
         }
 
         AccountSection {
@@ -380,16 +368,7 @@ struct AccountView: View {
     Task { _ = await preferences.updateTimezone(identifier) }
   }
 
-  private func verticalBinding(_ keyPath: WritableKeyPath<VerticalPreferences, Bool>) -> Binding<Bool> {
-    Binding(
-      get: { preferences.verticals[keyPath: keyPath] },
-      set: { enabled in
-        var next = preferences.verticals
-        next[keyPath: keyPath] = enabled
-        Task { _ = await preferences.updateVerticals(next) }
-      }
-    )
-  }
+
 }
 
 enum AccountPreferenceInteraction {

@@ -116,6 +116,9 @@ struct AppShellView: View {
             onNotesRequest: { selectedTab = .notes },
             onSessionExpired: { await model.expireSession() }
           )
+          .safeAreaInset(edge: .bottom) {
+            HomeIntroduction(model: model, preferences: accountPreferences, library: library)
+          }
           .navigationDestination(isPresented: isShowingAccount(in: .regular)) { accountView }
           .toolbar {
             ToolbarItem(placement: .topBarLeading) {
