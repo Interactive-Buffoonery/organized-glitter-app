@@ -313,9 +313,16 @@ struct OverviewView: View {
     .accessibilityIdentifier("overview.sort")
   }
 
+  @ViewBuilder
+  private var librarySnapshot: some View {
+    if let scope = CraftScope.all.available(in: verticals) {
+      snapshot(scope)
+    }
+  }
+
   private func snapshot(_ scope: CraftScope) -> some View {
     VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-      Text("This month")
+      Text("Library snapshot")
         .font(.karla(.headline))
         .accessibilityAddTraits(.isHeader)
       if scope.includes(.diamonds) {
@@ -367,7 +374,7 @@ struct OverviewView: View {
         if let hero = items.first {
           let others = Array(items.dropFirst())
           heroCard(hero)
-          snapshot(scope)
+          librarySnapshot
           if sort == .recentActivity {
             pickUpSection("Also in progress · Diamond art", id: "diamonds",
               others.filter { $0.section == .diamonds })
@@ -377,7 +384,7 @@ struct OverviewView: View {
             pickUpSection("Also in progress", id: "sorted", others)
           }
         } else {
-          snapshot(scope)
+          librarySnapshot
           emptyState
         }
       }
