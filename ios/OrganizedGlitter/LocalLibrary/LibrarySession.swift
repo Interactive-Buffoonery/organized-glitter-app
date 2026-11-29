@@ -85,6 +85,43 @@ final class LibrarySession {
     }
   }
 
+  func craftingHistory(now: Date = .now) async throws -> CraftingHistory {
+    try checkActive()
+    guard connectionAvailable != false else { throw APIError.offline }
+    do {
+      let history = try await client.craftingHistory(userID: userID, now: now)
+      try checkActive()
+      return history
+    } catch {
+      try checkActive()
+      await recoverColorKeyAuthentication(after: error)
+      throw error
+    }
+  }
+
+  func setCraftingDayMark(for day: CraftingWeekDay) async throws -> CraftingDayMark? {
+    guard connectionAvailable != false else { throw APIError.offline }
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite(refreshLibrary: false) }
+      let mark: CraftingDayMark?
+      switch day.status {
+      case .none:
+        mark = try await client.markCraftingDay(day.label, userID: userID)
+      case .marked(let id):
+        try await client.unmarkCraftingDay(id, userID: userID)
+        mark = nil
+      case .activity:
+        throw APIError.cancelled
+      }
+      try checkActive()
+      return mark
+    } catch {
+      await recoverColorKeyAuthentication(after: error)
+      throw error
+    }
+  }
+
   func ownedBookTitles() -> [String: String] { bookTitles }
 
   func isMysteryBook(_ id: String) -> Bool { mysteryBookIDs.contains(id) }

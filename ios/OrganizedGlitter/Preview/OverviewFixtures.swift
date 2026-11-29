@@ -443,6 +443,10 @@
             ? (usesDesignData
               ? OverviewFixtureProtocol.designProgressNotes
               : OverviewFixtureProtocol.progressNoteItems) : [],
+          "crafting_activity": scenario == "design" ? [
+            ["id": "fixture-slot", "user": "preview-user",
+              "slot": OverviewFixtureProtocol.designNoteDate(daysAgo: 6) + " 20:00:00.000Z"],
+          ] : [],
           "coloring_page_progress_notes": hasContent && usesDesignData
             ? OverviewFixtureProtocol.designPageProgressNotes : [],
           "coloring_mediums": [
@@ -625,6 +629,11 @@
           }
         case "coloring_mediums":
           record["user"] = "preview-user"
+        case CraftingDayMark.collection:
+          guard record["user"] as? String == "preview-user",
+            let day = record["day"] as? String, CraftingStreak.savedDay(day) == day,
+            collections[collection]?.contains(where: { $0["day"] as? String == day }) != true
+          else { return FixtureResponse(object: ["message": "Invalid fixture mark"], status: 400) }
         case "user_dashboard_settings", "randomizer_spins":
           break
         case ColorKeys.collection:
@@ -1013,8 +1022,10 @@
     }
 
     private static func designNoteDate(daysAgo: Int) -> String {
-      let date = Calendar.current.date(byAdding: .day, value: -daysAgo, to: .now) ?? .now
-      return DetailDateOnly.string(from: date)
+      var calendar = Calendar(identifier: .gregorian)
+      calendar.timeZone = TimeZone(identifier: "America/New_York")!
+      let date = calendar.date(byAdding: .day, value: -daysAgo, to: .now) ?? .now
+      return DetailDateOnly.string(from: date, timeZone: calendar.timeZone)
     }
 
     private static var designProgressNotes: [[String: Any]] {

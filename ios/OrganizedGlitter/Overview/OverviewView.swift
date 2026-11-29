@@ -184,6 +184,7 @@ struct OverviewView: View {
   @Binding private var logEditor: LibraryItemDetailModel?
   let loggedItemID: LibraryItem.ID?
   let refreshGeneration: Int
+  let craftingStreak: CraftingStreakView?
   let verticals: VerticalPreferences
   let onLibraryRequest: (LibraryRequest) -> Void
   let onNotesRequest: () -> Void
@@ -194,6 +195,7 @@ struct OverviewView: View {
     logEditor: Binding<LibraryItemDetailModel?>,
     loggedItemID: LibraryItem.ID?,
     refreshGeneration: Int,
+    craftingStreak: CraftingStreakView?,
     onLibraryRequest: @escaping (LibraryRequest) -> Void,
     onNotesRequest: @escaping () -> Void,
     onSessionExpired: @escaping @MainActor @Sendable () async -> Void = {}
@@ -206,6 +208,7 @@ struct OverviewView: View {
     _logEditor = logEditor
     self.loggedItemID = loggedItemID
     self.refreshGeneration = refreshGeneration
+    self.craftingStreak = craftingStreak
     self.verticals = verticals
     self.onLibraryRequest = onLibraryRequest
     self.onNotesRequest = onNotesRequest
@@ -215,6 +218,7 @@ struct OverviewView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         greeting
+        craftingStreak
         content
       }
       .padding(.horizontal, 20)
