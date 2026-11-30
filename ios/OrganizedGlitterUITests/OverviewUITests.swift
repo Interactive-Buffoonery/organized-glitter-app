@@ -35,7 +35,7 @@ final class OverviewUITests: XCTestCase {
 
     func select(_ title: String, in menu: XCUIElement) {
       menu.tap()
-      app.buttons[title].tap()
+      app.tapPresentedMenuChoice(title)
     }
 
     select("Coloring", in: craft)
