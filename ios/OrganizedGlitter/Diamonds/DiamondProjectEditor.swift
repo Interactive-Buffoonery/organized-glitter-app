@@ -240,6 +240,7 @@ struct DiamondProjectEditor: View {
         }
         .listRowBackground(theme.card)
       }
+      .accessibilityIdentifier("editor.project.form")
       .disabled(isSaving)
       .themedScrollBackground()
       .navigationTitle(project == nil ? "New Project" : "Edit Project")

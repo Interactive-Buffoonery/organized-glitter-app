@@ -133,12 +133,14 @@ struct LifecycleDatesSection: View {
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
+        .accessibilityIdentifier("editor.date.\(label.lowercased()).clear")
       }
     } else {
       LabeledContent(label) {
         Button("Add") { selection.wrappedValue = min(today, maximum) }
           .buttonStyle(.borderless)
           .accessibilityLabel("Add \(label.lowercased()) date")
+          .accessibilityIdentifier("editor.date.\(label.lowercased()).add")
       }
     }
   }

@@ -167,7 +167,10 @@ final class NativeRefinementUITests: XCTestCase {
   func testLeavingDatedCompletedRequiresConfirmationAndKeepsTheDate() {
     let app = launchFixture()
     openLibrary(app)
-    openCard(named: "Golden-Eyed Tabby", in: app)
+    let kit = app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Golden-Eyed Tabby,")).firstMatch
+    makeHittable(kit, in: app)
+    kit.tap()
     let status = button("detail.status", in: app)
     XCTAssertTrue(status.waitForExistence(timeout: 5))
     XCTAssertEqual(status.value as? String, "Completed")
@@ -198,25 +201,27 @@ final class NativeRefinementUITests: XCTestCase {
     openLibrary(app)
     openCard(named: "Summer Garden Blooms", in: app)
     button("detail.edit", in: app).tap()
-    let status = app.buttons["editor.status"].firstMatch
+    let formList = app.collectionViews["editor.project.form"].firstMatch
+    XCTAssertTrue(formList.waitForExistence(timeout: 5))
+    let status = formList.buttons["editor.status"].firstMatch
     XCTAssertTrue(status.waitForExistence(timeout: 5))
     XCTAssertEqual(status.value as? String, "In progress")
 
-    let add = app.buttons["Add completed date"].firstMatch
-    makeHittable(add, in: app)
+    let add = button("editor.date.completed.add", in: app)
+    makeHittable(add, in: app, scrolling: formList)
     add.tap()
-    let clear = app.buttons["Clear completed date"].firstMatch
+    let clear = button("editor.date.completed.clear", in: app)
     XCTAssertTrue(clear.waitForExistence(timeout: 3))
     let form = app.navigationBars["Edit Project"]
     XCTAssertTrue(form.exists)
     let hint = app.staticTexts["Clear the new completion date to choose another status."]
-    for _ in 0..<5 where !hint.isHittable { app.swipeDown() }
+    for _ in 0..<5 where !hint.isHittable { formList.swipeDown() }
     XCTAssertTrue(hint.exists)
     XCTAssertEqual(status.value as? String, "Completed")
 
-    makeHittable(clear, in: app)
+    makeHittable(clear, in: app, scrolling: formList)
     clear.tap()
-    for _ in 0..<5 where !status.isHittable { app.swipeDown() }
+    for _ in 0..<5 where !status.isHittable { formList.swipeDown() }
     XCTAssertEqual(status.value as? String, "In progress")
     XCTAssertFalse(hint.exists)
   }
@@ -697,7 +702,8 @@ final class NativeRefinementUITests: XCTestCase {
       ? sheetButton : app.buttons.matching(identifier: label).firstMatch
   }
 
-  private func makeHittable(_ element: XCUIElement, in app: XCUIApplication) {
+  private func makeHittable(_ element: XCUIElement, in app: XCUIApplication, scrolling container: XCUIElement? = nil) {
+    let scrollArea = container ?? app
     // XCUITest reports an element under the translucent navigation bar as hittable,
     // but a tap at its center lands on the bar. Rows not built yet sit below.
     let bar = app.navigationBars.firstMatch
@@ -705,7 +711,7 @@ final class NativeRefinementUITests: XCTestCase {
       element.isHittable && (!bar.exists || element.frame.midY >= bar.frame.maxY)
     }
     for _ in 0..<8 where !isReachable() {
-      if element.exists, element.frame.midY < app.frame.midY { app.swipeDown() } else { app.swipeUp() }
+      if element.exists, element.frame.midY < scrollArea.frame.midY { scrollArea.swipeDown() } else { scrollArea.swipeUp() }
     }
     XCTAssertTrue(isReachable())
   }

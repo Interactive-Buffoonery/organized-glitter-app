@@ -103,6 +103,7 @@ struct CompletionStatusPicker<Status: RecordStatus>: View {
         Text(option.label).tag(option.rawValue)
       }
     }
+    .accessibilityValue(Status.label(for: displayed))
     .accessibilityIdentifier("editor.status")
     .confirmCompletionStatus($pendingStatus, kind: kind) { status = $0 }
     if hasNewDate, displayed == "completed" {
