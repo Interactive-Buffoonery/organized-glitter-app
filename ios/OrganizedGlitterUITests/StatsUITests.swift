@@ -28,7 +28,7 @@ final class StatsUITests: XCTestCase {
     let craft = app.buttons["stats.craft"]
     XCTAssertTrue(craft.waitForExistence(timeout: 5))
     craft.tap()
-    app.buttons["Coloring"].tap()
+    app.tapPresentedMenuChoice("Coloring")
     let books = app.otherElements.matching(NSPredicate(format: "label == %@", "Total books")).firstMatch
     XCTAssertTrue(books.waitForExistence(timeout: 5))
     XCTAssertEqual(books.value as? String, "12")

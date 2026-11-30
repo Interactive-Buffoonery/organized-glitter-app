@@ -484,6 +484,17 @@ extension XCUIElement {
 }
 
 extension XCUIApplication {
+  func tapPresentedMenuChoice(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+    let matches = buttons.matching(NSPredicate(format: "label == %@", title))
+    XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 5), file: file, line: line)
+    // The iPad sidebar can expose the same title beneath the menu.
+    guard let choice = matches.allElementsBoundByIndex.last(where: { $0.isHittable }) else {
+      XCTFail("Menu choice is not hittable: " + title, file: file, line: line)
+      return
+    }
+    choice.tap()
+  }
+
   /// iPhone dismisses the Account sheet; iPad pops the Account page off Home.
   func closeAccount() {
     let account = navigationBars["Account"]
