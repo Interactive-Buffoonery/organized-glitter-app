@@ -168,7 +168,7 @@ final class BulkPhotoImportModel {
         for index in selected {
           guard !Task.isCancelled, isConnected else { break }
           attempted += 1
-          let attempt = await importRow(rows[index])
+          let attempt = try await importRow(at: index)
           rows[index].outcome = attempt.outcome
           if attempt.stop { break }
         }
@@ -180,7 +180,8 @@ final class BulkPhotoImportModel {
     }
   }
 
-  private func importRow(_ row: BulkPhotoReviewRow) async -> (outcome: BulkPhotoReviewRow.Outcome, stop: Bool) {
+  private func importRow(at index: Int) async throws -> (outcome: BulkPhotoReviewRow.Outcome, stop: Bool) {
+    let row = rows[index]
     guard let url = row.source.url, let type = row.type, let id = row.targetID else {
       return (.skipped("Choose a photo and record to include."), false)
     }
@@ -207,6 +208,10 @@ final class BulkPhotoImportModel {
       try await library.writeBulkPhoto(photo, type: type, id: id, date: row.date, note: row.note)
       return (.imported, false)
     } catch let error as APIError {
+      if error == .unauthenticated || (type == .pagePhoto && error == .forbidden) {
+        rows[index].outcome = .failed(message(for: error))
+        throw error
+      }
       if error.leavesWriteUncertain { return (.unconfirmed, true) }
       return (.failed(message(for: error)), shouldStop(error))
     } catch let error as LibrarySessionError {
@@ -300,7 +305,7 @@ extension LibrarySession {
     case .bookCover:
       let _: ColoringBookRecord = try await update(collection: "coloring_books", id: id, multipart: form)
     case .pagePhoto:
-      _ = try await appendPagePhoto(id: id, multipart: form)
+      _ = try await uploadPagePhoto(id: id, multipart: form)
     case .pageNote:
       let _: ColoringProgressNoteRecord = try await create(collection: "coloring_page_progress_notes", multipart: form)
     }

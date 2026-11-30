@@ -892,6 +892,15 @@ final class LibrarySession {
   }
 
   func appendPagePhoto(id: String, multipart: PocketBaseMultipartForm) async throws -> ColoringPageRecord {
+    do {
+      return try await uploadPagePhoto(id: id, multipart: multipart)
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  func uploadPagePhoto(id: String, multipart: PocketBaseMultipartForm) async throws -> ColoringPageRecord {
     var markedForReview = false
     var serverAccepted = false
     do {
@@ -931,7 +940,6 @@ final class LibrarySession {
       if !serverAccepted {
         captureOnlineFailure(error, operation: .addPhoto, collection: "coloring_pages")
       }
-      await recoverHistoryAuthentication(after: error)
       throw error
     }
   }
@@ -1654,9 +1662,14 @@ final class LibrarySession {
 
   func withBulkPhotoWriteBatch(_ operation: () async throws -> Void) async throws {
     guard onlineWrites == 0 else { throw LibrarySessionError.onlineWriteInProgress }
-    try await beginOnlineWrite()
-    defer { endOnlineWrite() }
-    try await operation()
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite() }
+      try await operation()
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
   }
 
   private func reserveOnlineRecord(
