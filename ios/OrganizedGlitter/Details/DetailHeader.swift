@@ -137,7 +137,7 @@ private extension View {
       Button("Change status") { onChange(status) }
     } message: { _ in
       let subject = kind.subject
-      let ending = kind == .book ? "." : " and this \(subject) still counts as finished."
+      let ending = kind == .project ? " and this \(subject) still counts as finished." : "."
       Text("Did you mean to change this \(subject)'s status? The completion date will be kept" + ending)
     }
   }

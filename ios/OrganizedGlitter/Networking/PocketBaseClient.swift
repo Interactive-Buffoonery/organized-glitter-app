@@ -1010,17 +1010,19 @@ actor PocketBaseClient {
     try checkSession()
 
     let groups: [StatsCollectionGroup]
+    var mostCommonSize: String?
     if coloring {
       let collection: ColoringStatsCollection = try await request(path: "\(prefix)/collection")
       groups = collection.groups
     } else {
       let collection: DiamondStatsCollection = try await request(path: "\(prefix)/collection")
       groups = collection.groups
+      mostCommonSize = collection.mostCommonSize
     }
     try checkSession()
     return StatsReport(
       craft: craft, summary: tiles, monthly: monthly, yearly: yearly,
-      timing: timing, collection: groups, generatedAt: generatedAt)
+      timing: timing, collection: groups, generatedAt: generatedAt, mostCommonSize: mostCommonSize)
   }
 
   private func validateStatsYear(_ year: Int) throws {

@@ -141,7 +141,8 @@ struct StatsValueRow: View {
 
   static func duration(_ days: Double?) -> String {
     guard let days else { return "No data" }
-    return days.formatted(.number.precision(.fractionLength(0...1))) + (days == 1 ? " day" : " days")
+    let rounded = (days * 10).rounded() / 10
+    return rounded.formatted(.number.precision(.fractionLength(0...1))) + (rounded == 1 ? " day" : " days")
   }
 }
 
