@@ -97,13 +97,16 @@ final class AnalyticsPreferenceUITests: XCTestCase {
     expanded.name = largeText ? "Analytics expanded at largest Dynamic Type" : "Analytics expanded"
     expanded.lifetime = .keepAlways
     add(expanded)
+    let navigationBar = app.navigationBars["Account"]
+    let list = app.scrollViews["account.list"]
     for _ in 0..<6 {
-      if details.isHittable { break }
-      app.scrollViews["account.list"].swipeDown(velocity: .slow)
+      if details.isHittable && details.frame.midY > navigationBar.frame.maxY { break }
+      list.swipeDown(velocity: .slow)
     }
     XCTAssertTrue(details.isHittable)
+    XCTAssertGreaterThan(details.frame.midY, navigationBar.frame.maxY)
     details.tap()
-    XCTAssertFalse(history.exists)
+    XCTAssertTrue(history.waitForNonExistence(timeout: 5))
   }
 
   private func launchFixture(largeText: Bool = false, offline: Bool = false) -> XCUIApplication {
