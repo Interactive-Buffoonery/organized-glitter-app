@@ -128,20 +128,33 @@ struct LifecycleDatesSection: View {
           in: min(lower, selected)...max(maximum, selected), displayedComponents: .date)
           .environment(\.timeZone, .gmt)
           .environment(\.calendar, Calendar(identifier: .gregorian))
-        Button("Clear \(label.lowercased()) date", systemImage: "xmark.circle.fill") {
+        Button {
           selection.wrappedValue = nil
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.rect)
         }
-        .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
+        .accessibilityLabel("Clear \(label.lowercased()) date")
         .accessibilityIdentifier("editor.date.\(label.lowercased()).clear")
       }
     } else {
-      LabeledContent(label) {
-        Button("Add") { selection.wrappedValue = min(today, maximum) }
-          .buttonStyle(.borderless)
-          .accessibilityLabel("Add \(label.lowercased()) date")
-          .accessibilityIdentifier("editor.date.\(label.lowercased()).add")
+      Button {
+        selection.wrappedValue = min(today, maximum)
+      } label: {
+        HStack {
+          Text(label)
+          Spacer()
+          Text("Add")
+            .foregroundStyle(.tint)
+        }
+        .frame(minHeight: 44)
+        .contentShape(.rect)
       }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Add \(label.lowercased()) date")
+      .accessibilityIdentifier("editor.date.\(label.lowercased()).add")
     }
   }
 }
