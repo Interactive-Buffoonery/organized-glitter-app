@@ -90,10 +90,8 @@ struct LibraryCSVTests {
       Fox,25.1,https://example.test/Kit?q=Blue
       Fox,40,
       """, source: .organizedGlitter)
-    var sparse = featureProject("sparse", title: "Fox")
-    sparse.width = nil
-    var detailed = featureProject("detailed", title: "Fox")
-    detailed.width = 25
+    let sparse = featureProject("sparse", title: "Fox")
+    var detailed = featureProject("detailed", title: "Fox", width: 25)
     detailed.sourceURL = "HTTPS://example.test:443/Kit/?q=Blue"
     let matches = ProjectCSVDuplicates(source: .organizedGlitter, projects: [sparse, detailed])
     #expect(matches.matchingIndices(in: parsed.projects) == [1, 2])
@@ -112,9 +110,7 @@ struct LibraryCSVTests {
     #expect(parsed.projects.map(\.height) == [50.8, 25.4])
     #expect(parsed.warnings.map(\.row) == [2, 3])
     for name in [title, shorter] {
-      var project = featureProject("old", title: name)
-      project.width = nil
-      project.height = nil
+      let project = featureProject("old", title: name)
       #expect(ProjectCSVDuplicates(source: .organizedGlitter, projects: [project])
         .matchingIndices(in: parsed.projects) == [0])
     }

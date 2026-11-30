@@ -63,9 +63,8 @@ struct LibraryItemDetailModelTests {
     let finish = try #require(await library.store.nextPendingOperation(scope: library.scope))
     #expect(finish.patch == ["status": .string("completed")])
     #expect(await model.setStatus("in_progress"))
-    var dated = page
-    dated.status = "completed"
-    dated.completedAt = "2026-11-29 00:00:00.000Z"
+    let date = "2026-11-29 00:00:00.000Z"
+    let dated = featurePage(page.id, book: book.id, number: 1, status: "completed", completedAt: date)
     let accepted = try await library.store.acknowledge(
       scope: library.scope, operationID: finish.id, record: .page(dated))
     #expect(accepted.conflictTransition == nil)
@@ -73,9 +72,9 @@ struct LibraryItemDetailModelTests {
     #expect(reopen.base["completed_at"] == .null)
     #expect(reopen.base["status"] == .string("completed"))
     #expect(reopen.patch == ["status": .string("in_progress")])
-    dated.status = "in_progress"
+    let activePage = featurePage(page.id, book: book.id, number: 1, status: "in_progress", completedAt: date)
     let reopened = try await library.store.acknowledge(
-      scope: library.scope, operationID: reopen.id, record: .page(dated))
+      scope: library.scope, operationID: reopen.id, record: .page(activePage))
     guard case .page(let saved) = reopened.entry?.item else { Issue.record("Expected saved page"); return }
     #expect(saved.completedAt == dated.completedAt)
     #expect(saved.status == "in_progress")
