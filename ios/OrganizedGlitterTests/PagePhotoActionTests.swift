@@ -56,7 +56,7 @@ struct PagePhotoActionTests {
     try await library.close(removingData: false)
   }
 
-  @Test(arguments: [401, 403], ["refresh", "main", "upload"])
+  @Test(arguments: [401, 403], ["refresh", "main", "upload", "bulk upload"])
   func photoAuthenticationFailureUnwindsWrites(status: Int, operation: String) async throws {
     let (library, _) = try await setup()
     var recovered = false
@@ -69,6 +69,11 @@ struct PagePhotoActionTests {
       switch operation {
       case "main":
         _ = try await library.changePagePhoto(id: "page", filename: "second.jpg", setMain: true)
+      case "bulk upload":
+        let photo = ProcessedDetailPhoto(data: Data([1]), fileName: "new.jpg", contentType: "image/jpeg")
+        try await library.withBulkPhotoWriteBatch {
+          try await library.writeBulkPhoto(photo, type: .pagePhoto, id: "page", date: "", note: "")
+        }
       case "upload":
         _ = try await library.appendPagePhoto(id: "page", multipart: PocketBaseMultipartForm(files: [
           PocketBaseMultipartFile(fieldName: "photos+", fileName: "new.jpg", contentType: "image/jpeg", data: Data([1]))
