@@ -65,8 +65,8 @@ struct LibraryCSVTests {
     var existing = featureProject("project-one", title: " moon ")
     existing.datePurchased = "2026-11-19 00:00:00.000Z"
     existing.expand = DiamondProjectExpand(company: .init(id: "company", name: "diamond art club"), artist: nil)
-    var matches = ProjectCSVDuplicates(source: .diamondArtClub, projects: [existing])
-    #expect(parsed.projects.map { matches.contains($0) } == [false, true, true, false, false])
+    let matches = ProjectCSVDuplicates(source: .diamondArtClub, projects: [existing])
+    #expect(matches.matchingIndices(in: parsed.projects) == [1, 2])
   }
 
   @Test
@@ -78,8 +78,46 @@ struct LibraryCSVTests {
       {"id":"p","title":"FOX","user":"owner","status":"wishlist","kit_category":"full",
       "width":20,"created":"","updated":""}
       """.utf8))
-    var matches = ProjectCSVDuplicates(source: .organizedGlitter, projects: [existing])
-    #expect(parsed.projects.map { matches.contains($0) } == [true, false, false])
+    let matches = ProjectCSVDuplicates(source: .organizedGlitter, projects: [existing])
+    #expect(matches.matchingIndices(in: parsed.projects) == [0])
+  }
+
+  @Test
+  func matchingReservesTheClosestKitForTheMostDetailedRow() throws {
+    let parsed = try ProjectCSVImport.parse("""
+      Title,Width,Source URL
+      Fox,,
+      Fox,25.1,https://example.test/Kit?q=Blue
+      Fox,40,
+      """, source: .organizedGlitter)
+    var sparse = featureProject("sparse", title: "Fox")
+    sparse.width = nil
+    var detailed = featureProject("detailed", title: "Fox")
+    detailed.width = 25
+    detailed.sourceURL = "HTTPS://example.test:443/Kit/?q=Blue"
+    let matches = ProjectCSVDuplicates(source: .organizedGlitter, projects: [sparse, detailed])
+    #expect(matches.matchingIndices(in: parsed.projects) == [1, 2])
+  }
+
+  @Test
+  func longTitlesMatchOriginalOrShortenedAndInchSizesRound() throws {
+    let title = String(repeating: "x", count: 205)
+    let shorter = String(repeating: "x", count: 197) + "..."
+    let word = String(repeating: "a", count: 155)
+    let csv = "Title,Dimensions\n\(title),10.125\" x 20\n\(word) \(word),5 cm x 10″"
+    let parsed = try ProjectCSVImport.parse(csv, source: .organizedGlitter)
+    #expect(parsed.projects.map(\.title) == [shorter, word])
+    #expect(parsed.projects.first?.originalTitle == title)
+    #expect(parsed.projects.map(\.width) == [25.72, 5])
+    #expect(parsed.projects.map(\.height) == [50.8, 25.4])
+    #expect(parsed.warnings.map(\.row) == [2, 3])
+    for name in [title, shorter] {
+      var project = featureProject("old", title: name)
+      project.width = nil
+      project.height = nil
+      #expect(ProjectCSVDuplicates(source: .organizedGlitter, projects: [project])
+        .matchingIndices(in: parsed.projects) == [0])
+    }
   }
 
   @Test
@@ -182,7 +220,8 @@ struct LibraryCSVTests {
     #expect(result.duplicates == 1)
     #expect(result.failed == 1)
     #expect(result.unchecked == 1)
-    #expect(result.issues.map(\.row) == [3, 4])
+    #expect(result.issues.map(\.row) == [2, 3, 4])
+    #expect(result.issues.first?.message == "Duplicate skipped: Existing")
     #expect(CSVImportProtocol.writes.withLock { $0 } == [
       "project:feature-user:Saved", "tag:feature-user:Trees", "link:saved:trees",
       "link:saved:upper", "link:saved:mixed", "link:saved:double-space",

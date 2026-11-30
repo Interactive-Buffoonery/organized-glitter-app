@@ -1803,17 +1803,24 @@ extension LibrarySession {
     var needsRefresh = false
     defer { endOnlineWrite(refreshLibrary: needsRefresh) }
     let projects = try await csvProjects(includeTags: false)
-    var duplicates = ProjectCSVDuplicates(source: plan.source, projects: projects)
+    let duplicates = try await Task.detached {
+      try Task.checkCancellation()
+      return ProjectCSVDuplicates(source: plan.source, projects: projects).matchingIndices(in: plan.projects)
+    }.value
+    let matchedRows = Set(duplicates.map { plan.projects[$0].row })
     var lists: [ListKind: [String: String]] = [:]
     var knownTags: [NamedRelationRecord]?
-    var result = ProjectCSVImportResult(skippedRows: plan.skipped, issues: plan.warnings)
+    var result = ProjectCSVImportResult(skippedRows: plan.skipped, issues: plan.warnings.filter {
+      plan.source != .organizedGlitter || !matchedRows.contains($0.row)
+    })
     for (index, row) in plan.projects.enumerated() {
       if Task.isCancelled || !acceptsChanges {
         result.unchecked = plan.projects.count - index
         break
       }
-      if duplicates.contains(row) {
+      if duplicates.contains(index) {
         result.duplicates += 1
+        result.issues.append(.init(row: row.row, message: "Duplicate skipped: " + (row.originalTitle ?? row.title)))
         onProgress(index + 1)
         continue
       }

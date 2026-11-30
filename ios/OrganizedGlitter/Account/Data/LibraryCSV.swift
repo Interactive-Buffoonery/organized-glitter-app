@@ -44,8 +44,7 @@ enum LibraryCSV {
     return text
   }
 
-  // A quote can only open a field or escape another quote. Delimiters and
-  // line endings inside a quoted field belong to the value.
+  // Some kit spreadsheets use a literal inch mark after a digit in unquoted dimensions.
   static func rows(in text: String) throws -> [(number: Int, cells: [String])] {
     enum FieldState { case start, unquoted, quoted, afterQuote }
     let text = text.first == "\u{feff}" ? text.dropFirst() : text[...]
@@ -95,6 +94,8 @@ enum LibraryCSV {
         state = .quoted
       case 34 where state == .start:
         state = .quoted
+      case 34 where state == .unquoted && field.last.map({ (48...57).contains($0) }) == true:
+        field.append(byte)
       case delimiter:
         guard row.count < 127 else { throw LibraryCSVError.malformed(number) }
         finishField()

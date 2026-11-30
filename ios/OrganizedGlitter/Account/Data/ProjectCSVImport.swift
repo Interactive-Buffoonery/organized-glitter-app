@@ -98,7 +98,12 @@ struct ProjectCSVImport: Sendable {
           warn("Project has no title. Row skipped.")
           continue
         }
-        var project = ProjectCSVRow(row: row, title: title)
+        let storedTitle = shortenedTitle(title)
+        var project = ProjectCSVRow(row: row, title: storedTitle)
+        if storedTitle != title {
+          project.originalTitle = title
+          warn("Title shortened to the 200 character limit.")
+        }
         let company = value("company", "manufacturer", "brand")
         let artist = value("artist", "creator", "designer")
         project.company = company.lowercased() == "other" ? "" : company
@@ -130,7 +135,7 @@ struct ProjectCSVImport: Sendable {
           if parts.count == 2 {
             let inches = parts[1].range(of: inchSuffix, options: .regularExpression) != nil
             project.width = dimension(parts[0], inches: inches)
-            project.height = dimension(parts[1])
+            project.height = dimension(parts[1], inches: parts[0].range(of: inchSuffix, options: .regularExpression) != nil)
           }
           if !dimensions.isEmpty && (project.width == nil || project.height == nil) {
             project.width = nil
@@ -186,7 +191,7 @@ struct ProjectCSVImport: Sendable {
     "full", "full drill", "full-drill", "full sized", "full sized kit", "full_sized_kit",
     "full coverage", "full size", "large", "big",
   ]
-  private static let inchSuffix = #"\s*(?:inches|inch|in|")\s*$"#
+  private static let inchSuffix = #"\s*(?:inches|inch|in\.?|"|”|″)\s*$"#
 
   private static func dimension(_ raw: String, inches: Bool = false) -> Double? {
     let text = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -197,8 +202,24 @@ struct ProjectCSVImport: Sendable {
       .replacingOccurrences(of: cmSuffix, with: "", options: .regularExpression)
     guard numeric.range(of: #"^\d+(?:\.\d+)?$"#, options: .regularExpression) != nil,
       let value = Double(numeric) else { return nil }
-    let centimeters = (hasInches || (inches && !hasCentimeters)) ? value * 2.54 : value
+    let centimeters = (hasInches || (inches && !hasCentimeters)) ? (value * 2.54 * 100).rounded() / 100 : value
     return centimeters.isFinite && centimeters >= 0 && centimeters <= 1_000 ? centimeters : nil
+  }
+
+  private static func shortenedTitle(_ title: String) -> String {
+    guard title.utf16.count > 200 else { return title }
+    var length = 0
+    var prefix = ""
+    var hardPrefix = ""
+    var wordBoundary: String?
+    for character in title {
+      if character == " ", length > 140, length < 200 { wordBoundary = prefix }
+      length += character.utf16.count
+      guard length <= 200 else { break }
+      prefix.append(character)
+      if length <= 197 { hardPrefix = prefix }
+    }
+    return wordBoundary?.trimmingCharacters(in: .whitespaces) ?? hardPrefix + "..."
   }
 
   private static func count(_ raw: String, maximum: Int) -> Int? {
@@ -211,6 +232,7 @@ struct ProjectCSVImport: Sendable {
 struct ProjectCSVRow: Sendable {
   let row: Int
   let title: String
+  var originalTitle: String?
   var company = ""
   var artist = ""
   var status = DiamondStatus.wishlist
@@ -273,26 +295,70 @@ struct ProjectCSVDuplicates {
     }
   }
 
-  private let source: ProjectCSVSource
-  private var existing: [Key: [DiamondProjectRecord]]
-  private var seenDAC: Set<Key> = []
+  private enum Detail {
+    case length(Double)
+    case text(String)
 
-  init(source: ProjectCSVSource, projects: [DiamondProjectRecord]) {
-    self.source = source
-    existing = Dictionary(grouping: projects) { project in
-      Key(title: project.title, company: project.expand?.company?.name,
-          day: source == .diamondArtClub ? Self.purchaseDay(project.datePurchased) : nil)
+    func agrees(with other: Self) -> Bool {
+      switch (self, other) {
+      case let (.length(a), .length(b)): (abs(a - b) * 100).rounded() <= 10
+      case let (.text(a), .text(b)): a == b
+      default: false
+      }
     }
   }
 
-  mutating func contains(_ row: ProjectCSVRow) -> Bool {
-    let key = Key(title: row.title, company: row.company, day: source == .diamondArtClub ? row.datePurchased : nil)
+  private let source: ProjectCSVSource
+  private let projects: [DiamondProjectRecord]
+
+  init(source: ProjectCSVSource, projects: [DiamondProjectRecord]) {
+    self.source = source
+    self.projects = projects
+  }
+
+  func matchingIndices(in rows: [ProjectCSVRow]) -> Set<Int> {
     if source == .diamondArtClub {
-      return !seenDAC.insert(key).inserted || existing[key] != nil
+      var seen = Set(projects.map {
+        Key(title: $0.title, company: $0.expand?.company?.name, day: $0.datePurchased.flatMap(LibraryCSVDate.imported))
+      })
+      return Set(rows.indices.filter {
+        let row = rows[$0]
+        return !seen.insert(Key(title: row.title, company: row.company, day: row.datePurchased)).inserted
+      })
     }
-    guard let match = existing[key]?.firstIndex(where: { Self.matches(row, $0) }) else { return false }
-    existing[key]?.remove(at: match)
-    return true
+
+    var library: [Key: [[Detail?]]] = [:]
+    for project in projects {
+      let key = Key(title: project.title, company: project.expand?.company?.name)
+      library[key, default: []].append(Self.details(
+        project.width, project.height, project.drillShape, project.sourceURL, project.datePurchased))
+    }
+    let details = rows.map { Self.details($0.width, $0.height, $0.drillShape, $0.sourceURL, $0.datePurchased) }
+    let known = details.map { $0.compactMap { $0 }.count }
+    let order = rows.indices.sorted { known[$0] == known[$1] ? $0 < $1 : known[$0] > known[$1] }
+    var matches: Set<Int> = []
+    for index in order {
+      let row = rows[index]
+      for title in [row.originalTitle, row.title].compactMap({ $0 }) {
+        let key = Key(title: title, company: row.company)
+        var bestIndex: Int?
+        var bestScore = -1
+        for (candidate, kit) in (library[key] ?? []).enumerated() {
+          let score = Self.agreement(details[index], kit)
+          if score > bestScore {
+            bestIndex = candidate
+            bestScore = score
+            if score == known[index] { break }
+          }
+        }
+        if let bestIndex {
+          library[key]?.remove(at: bestIndex)
+          matches.insert(index)
+          break
+        }
+      }
+    }
+    return matches
   }
 
   static func normalized(_ name: String) -> String {
@@ -300,33 +366,45 @@ struct ProjectCSVDuplicates {
       .joined(separator: " ").lowercased()
   }
 
-  private static func matches(_ row: ProjectCSVRow, _ project: DiamondProjectRecord) -> Bool {
-    compatible(row.width, project.width) && compatible(row.height, project.height)
-      && compatible(row.drillShape, project.drillShape)
-      && compatible(canonicalURL(row.sourceURL), canonicalURL(project.sourceURL))
-      && compatible(row.datePurchased, purchaseDay(project.datePurchased))
+  private static func details(
+    _ width: Double?, _ height: Double?, _ shape: String?, _ url: String?, _ purchased: String?
+  ) -> [Detail?] {
+    func length(_ value: Double?) -> Detail? {
+      guard let value, value > 0 else { return nil }
+      return .length(value)
+    }
+    func text(_ value: String?) -> Detail? {
+      guard let value, !value.isEmpty else { return nil }
+      return .text(value)
+    }
+    return [length(width), length(height), text(normalized(shape ?? "")), text(canonicalURL(url)),
+            text(purchased.map { String($0.prefix(10)) })]
   }
 
-  private static func purchaseDay(_ value: String?) -> String? {
-    value.flatMap(LibraryCSVDate.imported)
+  private static func agreement(_ row: [Detail?], _ kit: [Detail?]) -> Int {
+    var shared = 0
+    for (a, b) in zip(row, kit) {
+      guard let a, let b else { continue }
+      guard a.agrees(with: b) else { return -1 }
+      shared += 1
+    }
+    return shared
   }
 
   private static func canonicalURL(_ value: String?) -> String? {
-    guard let value, !value.isEmpty else { return nil }
-    guard var components = URLComponents(string: value) else { return value }
-    components.scheme = components.scheme?.lowercased()
-    components.host = components.host?.lowercased()
-    let url = components.string ?? value
-    return url.hasSuffix("/") ? String(url.dropLast()) : url
-  }
-
-  private static func compatible(_ lhs: String?, _ rhs: String?) -> Bool {
-    guard let lhs, !lhs.isEmpty, let rhs, !rhs.isEmpty else { return true }
-    return lhs == rhs
-  }
-
-  private static func compatible(_ lhs: Double?, _ rhs: Double?) -> Bool {
-    guard let lhs, lhs > 0, let rhs, rhs > 0 else { return true }
-    return abs(lhs - rhs) <= 0.1
+    guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+    guard var parts = URLComponents(string: value), let host = parts.host else { return value }
+    parts.scheme = parts.scheme?.lowercased()
+    parts.host = host.lowercased()
+    if (parts.scheme == "https" && parts.port == 443) || (parts.scheme == "http" && parts.port == 80) {
+      parts.port = nil
+    }
+    parts.user = nil
+    parts.password = nil
+    if parts.percentEncodedPath.isEmpty { parts.percentEncodedPath = "/" }
+    else if parts.percentEncodedPath.count > 1 && parts.percentEncodedPath.hasSuffix("/") {
+      parts.percentEncodedPath.removeLast()
+    }
+    return parts.string ?? value
   }
 }
