@@ -52,6 +52,36 @@ struct LibraryItemDetailModelTests {
     try await library.close(removingData: false)
   }
 
+  @Test func reopenQueuedBeforeCompletionResponseUsesOriginalBase() async throws {
+    let library = try localFeatureLibrary()
+    let book = featureBook("book", title: "Quiet Pages")
+    let page = featurePage("page", book: book.id, number: 1)
+    try await library.store.ingest(.book(book), scope: library.scope)
+    try await library.store.ingest(.page(page), scope: library.scope)
+    let model = LibraryItemDetailModel(item: .page(page), library: library)
+    #expect(await model.setStatus("completed"))
+    let finish = try #require(await library.store.nextPendingOperation(scope: library.scope))
+    #expect(finish.patch == ["status": .string("completed")])
+    #expect(await model.setStatus("in_progress"))
+    var dated = page
+    dated.status = "completed"
+    dated.completedAt = "2026-11-29 00:00:00.000Z"
+    let accepted = try await library.store.acknowledge(
+      scope: library.scope, operationID: finish.id, record: .page(dated))
+    #expect(accepted.conflictTransition == nil)
+    let reopen = try #require(await library.store.nextPendingOperation(scope: library.scope))
+    #expect(reopen.base["completed_at"] == .null)
+    #expect(reopen.base["status"] == .string("completed"))
+    #expect(reopen.patch == ["status": .string("in_progress")])
+    dated.status = "in_progress"
+    let reopened = try await library.store.acknowledge(
+      scope: library.scope, operationID: reopen.id, record: .page(dated))
+    guard case .page(let saved) = reopened.entry?.item else { Issue.record("Expected saved page"); return }
+    #expect(saved.completedAt == dated.completedAt)
+    #expect(saved.status == "in_progress")
+    try await library.close(removingData: false)
+  }
+
   @Test(arguments: ["started_at", "completed_at"])
   func pageDateEditsQueueOnlyTheDateAndProjectCompletion(field: String) async throws {
     let library = try localFeatureLibrary()

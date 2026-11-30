@@ -620,18 +620,23 @@ actor LocalLibraryStore: ModelActor {
       }
       if remaining.isEmpty { continue }
 
-      let changedSinceQueued = fields.contains { field in
+      let changedFields = fields.filter { field in
         guard let expected = edit.base[field], let actual = serverValues[field] else { return true }
         if expected == actual { return false }
         // Legacy overlays used the unexpanded request string after a date write.
         return actual != storedDateValue(expected, field: field)
       }
-      if changedSinceQueued {
+      // Only the server knows whether a follow-up status edit can cross a generated finish date.
+      let checkGeneratedDateOnServer = active.key.kind == .page && changedFields == ["completed_at"]
+        && remaining.count == 1 && remaining["status"] != nil
+        && edit.base["status"] == .string("completed")
+        && (edit.base["completed_at"] == .null || edit.base["completed_at"] == .string(""))
+      if !changedFields.isEmpty && !checkGeneratedDateOnServer {
         conflictTransition = LocalConflictTransition(key: active.key, fieldCount: remaining.count)
       }
       promoted = LocalPendingOperation(
         id: UUID(), key: active.key,
-        base: changedSinceQueued ? edit.base : serverValues, patch: remaining)
+        base: changedFields.isEmpty ? serverValues : edit.base, patch: remaining)
       break
     }
 
