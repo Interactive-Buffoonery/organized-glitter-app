@@ -112,7 +112,7 @@ struct StatsView: View {
           tiles(report.summary, generatedAt: report.generatedAt)
           StatsCompletionChart(report: report)
           timing(report.timing.rows(for: report.craft))
-          collection(report.collection)
+          collection(report)
         }
       }
       Text("Stats include synced changes. Changes waiting to sync aren’t included.")
@@ -192,12 +192,15 @@ struct StatsView: View {
     .statsPanel()
   }
 
-  private func collection(_ groups: [StatsCollectionGroup]) -> some View {
+  private func collection(_ report: StatsReport) -> some View {
     VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
       Text("Collection breakdown (all time)")
         .font(.karla(.headline))
         .accessibilityAddTraits(.isHeader)
-      let populated = groups.filter { !$0.counts.isEmpty }
+      if report.craft == .diamond {
+        StatsValueRow(label: "Most common size", value: report.mostCommonSize ?? "No data")
+      }
+      let populated = report.collection.filter { !$0.counts.isEmpty }
       if populated.isEmpty {
         Text("No collection data yet")
           .foregroundStyle(theme.mutedForeground)

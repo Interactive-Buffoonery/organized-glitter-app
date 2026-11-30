@@ -18,6 +18,12 @@ struct StatsTests {
     #expect(StatsGeneratedTime.date(from: "2026-10-10T12:00:00.000Z") == StatsGeneratedTime.date(from: "2026-10-10T12:00:00Z"))
   }
 
+  @MainActor
+  @Test func roundedDurationUsesSingularForOneDay() {
+    #expect(StatsValueRow.duration(1.04) == "1 day")
+    #expect(StatsValueRow.duration(1.06).hasSuffix(" days"))
+  }
+
   @Test
   func selectedCraftAndTimeUseOnlyTheirPrivateRoutes() async throws {
     StatsURLProtocol.requests = []
@@ -30,6 +36,7 @@ struct StatsTests {
     #expect(monthly.first?.yearly.years.first?.cumulativeCount == 2)
     #expect(monthly.first?.timing.averageStashDwellDays == 0)
     #expect(monthly.first?.timing.averageCompletionDays == nil)
+    #expect(monthly.first?.mostCommonSize == "Medium")
     #expect(monthly.first?.collection.first?.counts.map(\.label) == ["Studio", "Other"])
     #expect(StatsURLProtocol.requests.map(\.url?.path) == [
       "/api/stats/summary", "/api/stats/completions", "/api/stats/completions/yearly",
@@ -139,7 +146,7 @@ struct StatsTests {
   static let diamondYear = StatsSelection(craft: .diamond, time: .year(2026))
   static let yearly = #"{"generatedAt":"2026-10-10T12:00:00Z","total":2,"years":[{"year":2025,"count":2,"cumulativeCount":2}]}"#
   static let timing = #"{"generatedAt":"2026-10-10T12:00:00Z","averageCompletionDays":null,"averageStashDwellDays":0,"averageTimeToStartDays":1.5}"#
-  static let diamondCollection = #"{"topCompanies":[],"topCompaniesGroup":{"items":[{"id":"studio","label":"Studio","count":2}],"total":3,"otherCount":1},"topArtists":[],"topTags":[],"drillShapeSplit":[],"kitCategorySplit":[],"sizeBuckets":[]}"#
+  static let diamondCollection = #"{"topCompanies":[],"topCompaniesGroup":{"items":[{"id":"studio","label":"Studio","count":2}],"total":3,"otherCount":1},"topArtists":[],"topTags":[],"drillShapeSplit":[],"kitCategorySplit":[],"sizeBuckets":[{"key":"unknown","label":"Unknown","count":15},{"key":"medium","label":"Medium","count":3},{"key":"large","label":"Large","count":1}]}"#
   static let coloringCollection = #"{"topPublishers":[{"id":"press","label":"Press","count":3}],"topIllustrators":[],"topTags":[],"topMediums":[],"bookStatusSplit":[],"pageStatusSplit":[],"completionBuckets":[]}"#
 
   static let completions = #"{"generatedAt":"2026-10-10T12:00:00.000Z","year":2026,"total":0,"months":[{"month":1,"label":"Jan","count":0,"previousYearCount":1,"previousYearDelta":-1,"averageCompletionDays":null},{"month":2,"label":"Feb","count":0,"previousYearCount":0,"previousYearDelta":0,"averageCompletionDays":0}]}"#

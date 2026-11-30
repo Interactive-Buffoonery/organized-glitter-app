@@ -115,6 +115,7 @@ struct StatsTimingRow: Equatable, Identifiable, Sendable {
 
 struct StatsCollectionGroup: Equatable, Identifiable, Sendable {
   struct Count: Decodable, Equatable, Sendable {
+    var key: String? = nil
     let label: String
     let count: Int
   }
@@ -152,6 +153,14 @@ struct DiamondStatsCollection: Decodable, Sendable {
   private let drillShapeSplit: [Count]
   private let kitCategorySplit: [Count]
   private let sizeBuckets: [Count]?
+
+  var mostCommonSize: String? {
+    var largest: Count?
+    for bucket in sizeBuckets ?? [] where bucket.key != "unknown" && bucket.count > (largest?.count ?? 0) {
+      largest = bucket
+    }
+    return largest?.label
+  }
 
   var groups: [StatsCollectionGroup] {
     [
@@ -202,6 +211,7 @@ struct StatsReport: Equatable, Identifiable, Sendable {
   let timing: StatsTiming
   let collection: [StatsCollectionGroup]
   let generatedAt: String
+  var mostCommonSize: String? = nil
   var id: CraftScope { craft }
 }
 
