@@ -108,7 +108,52 @@ struct AccountActionsTests {
     #expect(try store.load() == nil)
   }
 
-  private func accountModel() async throws
+  @Test
+  func emailChangeConfirmationExpiresOnlyTheCurrentSessionAndKeepsPendingEdits() async throws {
+    let (model, _, store, localStore) = try await accountModel(
+      baseURL: URL(string: "https://data.organizedglitter.app")!)
+    defer { try? store.clear() }
+    let library = try #require(model.library)
+    let project = featureProject("pending-project", title: "Original", user: "account-owner")
+    try await localStore.ingest(.diamond(project), scope: library.scope)
+    _ = try await localStore.queueEdit(
+      scope: library.scope, key: .init(kind: .project, id: project.id),
+      patch: ["title": .string("Pending title")])
+    try await library.loadLocal()
+    let operation = try #require(await localStore.pendingOperations(scope: library.scope).first)
+    AccountActionProtocol.refreshStatus = 401
+
+    model.setAccountSheetPresented(true)
+    model.open(try #require(URL(string: "https://organizedglitter.app/auth/confirm-email-change/one.two.three")))
+    #expect(model.hasPendingAccountEmailLink)
+    #expect(model.accountEmailDestination == nil)
+    model.setAccountSheetPresented(false)
+    let destination = try #require(model.accountEmailDestination)
+    let signInRequired = try await model.confirmAccountEmail(destination, password: "FixturePassword")
+    #expect(signInRequired)
+    #expect(model.phase == .signedOut)
+    #expect(try store.load() == nil)
+    #expect(AccountActionProtocol.authRequests == 1)
+    #expect(try await localStore.pendingOperations(scope: library.scope).first?.id == operation.id)
+  }
+
+  @Test
+  func verifyingALinkWhileSignedOutDoesNotCreateASession() async throws {
+    let (model, _, store, _) = try await accountModel(
+      baseURL: URL(string: "https://data.organizedglitter.app")!, signsIn: false)
+    defer { try? store.clear() }
+    model.open(try #require(URL(string: "https://organizedglitter.app/auth/verify-email/one.two.three")))
+    let destination = try #require(model.accountEmailDestination)
+    let signInRequired = try await model.confirmAccountEmail(destination, password: nil)
+    #expect(!signInRequired)
+    #expect(model.phase == .signedOut)
+    #expect(try store.load() == nil)
+    #expect(AccountActionProtocol.authRequests == 0)
+  }
+
+  private func accountModel(
+    baseURL: URL = URL(string: "https://example.test")!, signsIn: Bool = true
+  ) async throws
     -> (AppModel, PocketBaseClient, KeychainSessionStore, LocalLibraryStore)
   {
     AccountActionProtocol.reset()
@@ -117,14 +162,16 @@ struct AccountActionsTests {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [AccountActionProtocol.self]
     let client = PocketBaseClient(
-      baseURL: URL(string: "https://example.test")!, sessionStore: store,
+      baseURL: baseURL, sessionStore: store,
       urlSession: URLSession(configuration: configuration))
     let localStore = try LocalLibraryStore.inMemory()
     let model = AppModel(
       client: client, sessionStore: store, themeStore: ThemeStore(), localStore: localStore)
     while model.phase == .restoring { await Task.yield() }
-    await model.signIn(identity: "account@example.test", password: "OldExample1")
-    #expect(model.library != nil)
+    if signsIn {
+      await model.signIn(identity: "account@example.test", password: "OldExample1")
+      #expect(model.library != nil)
+    }
     return (model, client, store, localStore)
   }
 }
@@ -133,6 +180,7 @@ private final class AccountActionProtocol: URLProtocol, @unchecked Sendable {
   nonisolated(unsafe) static var store: KeychainSessionStore?
   nonisolated(unsafe) static var patchStatus = 200
   nonisolated(unsafe) static var reauthStatus = 200
+  nonisolated(unsafe) static var refreshStatus = 503
   nonisolated(unsafe) static var reauthOwner = "account-owner"
   nonisolated(unsafe) static var reauthDelay: TimeInterval = 0
   nonisolated(unsafe) static var authRequests = 0
@@ -142,6 +190,7 @@ private final class AccountActionProtocol: URLProtocol, @unchecked Sendable {
     store = nil
     patchStatus = 200
     reauthStatus = 200
+    refreshStatus = 503
     reauthOwner = "account-owner"
     reauthDelay = 0
     authRequests = 0
@@ -170,7 +219,10 @@ private final class AccountActionProtocol: URLProtocol, @unchecked Sendable {
     } else if request.httpMethod == "PATCH" {
       status = Self.patchStatus
       body = status == 200 ? "accepted response without JSON" : #"{"status":400,"message":"Failed to update record.","data":{"oldPassword":{"code":"validation_invalid_old_password","message":"Missing or invalid old password."}}}"#
-    } else if path.hasSuffix("request-email-change") {
+    } else if path.hasSuffix("auth-refresh") {
+      status = Self.refreshStatus
+    } else if path.hasSuffix("request-email-change") || path.hasSuffix("confirm-email-change")
+      || path.hasSuffix("confirm-verification") {
       status = 204
     } else {
       status = 503

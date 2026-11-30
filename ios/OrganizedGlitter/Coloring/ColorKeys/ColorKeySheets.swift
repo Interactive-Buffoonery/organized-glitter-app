@@ -240,141 +240,144 @@ struct ColorKeySetupSheet: View {
 }
 
 /// Records the color used for one symbol.
-struct ColorKeyEntrySheet: View {
+struct ColorKeyInlineEditor: View {
   @Environment(\.connectionAvailable) private var connectionAvailable
-  @Environment(\.dismiss) private var dismiss
   @Environment(\.theme) private var theme
-  @ScaledMetric(relativeTo: .largeTitle) private var symbolSize: CGFloat = 72
+  @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = 40
   @FocusState private var focusedCode: Bool
 
   let model: ColorKeysModel
+  let initial: ColorKeyWrite
   let id: String?
   let requester: SymbolRequester?
+  @Binding var requestedKey: ColorKeyRecord?
+  let onClose: () -> Void
+  let onSwitch: (ColorKeyRecord) -> Void
   let onSaved: (_ saved: ColorKeyRecord, _ advance: Bool) -> Void
 
   @State private var draft: ColorKeyWrite
   @State private var tried: [TriedColor]
   @State private var errorMessage: String?
+  @State private var showDetails = false
   @State private var isConfirmingDelete = false
   @State private var isChangingSymbol = false
 
   init(model: ColorKeysModel, initial: ColorKeyWrite, id: String?, requester: SymbolRequester? = nil,
-    onSaved: @escaping (_ saved: ColorKeyRecord, _ advance: Bool) -> Void) {
+    requestedKey: Binding<ColorKeyRecord?>, onClose: @escaping () -> Void,
+    onSaved: @escaping (_ saved: ColorKeyRecord, _ advance: Bool) -> Void,
+    onSwitch: @escaping (ColorKeyRecord) -> Void) {
     self.model = model
+    self.initial = initial
     self.id = id
     self.requester = requester
     self.onSaved = onSaved
+    self.onClose = onClose
+    self.onSwitch = onSwitch
+    _requestedKey = requestedKey
     _draft = State(initialValue: initial)
     _tried = State(initialValue: initial.tried.map { TriedColor(text: $0) })
   }
 
   var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          VStack(spacing: 8) {
-            ColorKeySymbolView(id: draft.symbol, size: symbolSize)
-            Text(SymbolCatalog.bundled.accessibilityName(for: draft.symbol))
-              .font(.karla(.headline))
-              .foregroundStyle(theme.foreground)
-              .accessibilityHidden(true)
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 12) {
+        ColorKeySymbolView(id: draft.symbol, size: symbolSize)
+        Button("Change Symbol") { isChangingSymbol = true }
+          .frame(minHeight: 44)
+          .accessibilityIdentifier("colorKeys.entry.changeSymbol")
+      }
+      TextField("Code", text: $draft.code, prompt: Text("Code"))
+        .focused($focusedCode)
+        .textInputAutocapitalization(.characters)
+        .autocorrectionDisabled()
+        .accessibilityIdentifier("colorKeys.entry.code")
+      if focusedCode {
+        ForEach(suggestions, id: \.self) { suggestion in
+          Button { apply(suggestion) } label: {
+            HStack {
+              Text(suggestion.code).foregroundStyle(theme.foreground)
+              Text(suggestion.colorName).foregroundStyle(theme.mutedForeground)
+              Spacer()
+              SwatchDot(hex: suggestion.swatch)
+            }
+            .frame(minHeight: 44)
           }
-          .frame(maxWidth: .infinity)
-          Button("Change Symbol") { isChangingSymbol = true }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .accessibilityIdentifier("colorKeys.entry.changeSymbol")
+          .accessibilityLabel("Use \(suggestion.code) \(suggestion.colorName)")
+          .accessibilityHint("Fills in the color name and swatch")
         }
+      }
+      TextField("Color name", text: $draft.colorName)
+        .accessibilityIdentifier("colorKeys.entry.colorName")
+      ColorPicker("Swatch", selection: swatch, supportsOpacity: false)
+      if !draft.swatch.isEmpty {
+        Button("Remove swatch", role: .destructive) { draft.swatch = "" }
+      }
 
-        Section("Color") {
-          LabeledContent("Code") {
-            TextField("Code", text: $draft.code)
-              .focused($focusedCode)
-              .textInputAutocapitalization(.characters)
-              .autocorrectionDisabled()
-              .accessibilityIdentifier("colorKeys.entry.code")
-          }
-          if focusedCode {
-            ForEach(suggestions, id: \.self) { suggestion in
-              Button { apply(suggestion) } label: {
-                HStack {
-                  Text(suggestion.code).foregroundStyle(theme.foreground)
-                  Text(suggestion.colorName).foregroundStyle(theme.mutedForeground)
-                  Spacer()
-                  SwatchDot(hex: suggestion.swatch)
-                }
+      DisclosureGroup("Tried first and note", isExpanded: $showDetails) {
+        VStack(alignment: .leading, spacing: 8) {
+          ForEach($tried) { $color in
+            HStack {
+              TextField("Color tried", text: $color.text)
+              Button("Remove color tried", systemImage: "minus.circle", role: .destructive) {
+                tried.removeAll { $0.id == color.id }
               }
-              .accessibilityLabel("Use \(suggestion.code) \(suggestion.colorName)")
-              .accessibilityHint("Fills in the color name and swatch")
+              .labelStyle(.iconOnly)
+              .frame(minWidth: 44, minHeight: 44)
             }
           }
-          LabeledContent("Color name") {
-            TextField("Color name", text: $draft.colorName)
-              .accessibilityIdentifier("colorKeys.entry.colorName")
-          }
-          ColorPicker("Swatch", selection: swatch, supportsOpacity: false)
-          if !draft.swatch.isEmpty {
-            Button("Remove swatch", role: .destructive) { draft.swatch = "" }
-          }
-        }
-
-        Section("Tried first") {
-          ForEach(Array($tried.enumerated()), id: \.element.id) { index, $color in
-            TextField("Color tried", text: $color.text)
-              .accessibilityLabel("Color tried \(index + 1)")
-          }
-          .onDelete { tried.remove(atOffsets: $0) }
           Button("Add color tried", systemImage: "plus") { tried.append(TriedColor(text: "")) }
             .disabled(tried.count >= ColorKeys.maxTried)
-        }
-
-        Section("Note") {
           TextField("Note", text: $draft.note, axis: .vertical)
             .lineLimit(3...8)
         }
+        .padding(.top, 8)
+      }
 
-        Section {
-          if let errorMessage { AccessibleErrorLabel(message: errorMessage) }
-          NeedsConnectionHint()
-          Button("Save and next") { Task { await save(advance: true) } }
-            .disabled(!canSave)
-            .accessibilityIdentifier("colorKeys.entry.saveNext")
-          if id != nil {
-            Button("Delete color", role: .destructive) { isConfirmingDelete = true }
-              .disabled(!canSave)
-          }
-        }
+      if let errorMessage { AccessibleErrorLabel(message: errorMessage) }
+      NeedsConnectionHint()
+      if let id, let key = model.keys.first(where: { $0.id == id }), model.key(after: key) != nil {
+        Button("Save and next") { Task { await save(advance: true) } }
+          .disabled(!canSave)
+          .accessibilityIdentifier("colorKeys.entry.saveNext")
       }
-      // The draft is captured once saving starts, so edits then would be lost.
-      .disabled(model.isSaving)
-      .font(.karla(.body))
-      .scrollContentBackground(.hidden)
-      .background(theme.themedBackground.ignoresSafeArea())
-      .navigationTitle(id == nil ? "Add color" : "Edit color")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", role: .cancel) { dismiss() }
-            .disabled(model.isSaving)
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { Task { await save(advance: false) } }
-            .disabled(!canSave)
-            .accessibilityIdentifier("colorKeys.entry.save")
-        }
-      }
-      .sheet(isPresented: $isChangingSymbol) {
-        SymbolPickerSheet(recentSymbols: model.recentSymbols, requester: requester) { symbol in
-          draft.symbol = symbol
-          isChangingSymbol = false
-        }
-      }
-      .confirmationDialog("Delete this color?", isPresented: $isConfirmingDelete,
-        titleVisibility: .visible) {
-        Button("Delete", role: .destructive) { Task { await delete() } }
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) { buttons }
+        VStack(alignment: .leading, spacing: 8) { buttons }
       }
     }
-    .interactiveDismissDisabled(model.isSaving)
+    .textFieldStyle(.roundedBorder)
+    .font(.karla(.body))
+    .padding(.vertical, 12)
+    .disabled(model.isSaving)
+    .sheet(isPresented: $isChangingSymbol) {
+      SymbolPickerSheet(recentSymbols: model.recentSymbols, requester: requester) { symbol in
+        draft.symbol = symbol
+        isChangingSymbol = false
+      }
+    }
+    .confirmationDialog("Delete this color?", isPresented: $isConfirmingDelete,
+      titleVisibility: .visible) {
+      Button("Delete", role: .destructive) { Task { await delete() } }
+    }
+    .onChange(of: requestedKey?.id) {
+      guard let key = requestedKey else { return }
+      requestedKey = nil
+      Task { await save(advance: false, switchingTo: key) }
+    }
     .task { if draft.code.isEmpty { focusedCode = true } }
+  }
+
+  @ViewBuilder
+  private var buttons: some View {
+    Button("Save") { Task { await save(advance: false) } }
+      .buttonStyle(.borderedProminent)
+      .disabled(!canSave)
+      .accessibilityIdentifier("colorKeys.entry.save")
+    Button("Cancel", role: .cancel, action: onClose)
+    if id != nil {
+      Button("Delete color", role: .destructive) { isConfirmingDelete = true }
+        .disabled(!canSave)
+    }
   }
 
   /// A suggestion that matches what's already entered would change nothing.
@@ -397,11 +400,17 @@ struct ColorKeyEntrySheet: View {
     focusedCode = false
   }
 
-  private func save(advance: Bool) async {
+  private func save(advance: Bool, switchingTo next: ColorKeyRecord? = nil) async {
+    guard canSave else { return }
     var write = draft
     write.tried = tried.map(\.text)
-    switch await model.save(write, id: id) {
-    case .success(let saved): onSaved(saved, advance)
+    switch await model.save(write, id: id, baseline: initial) {
+    case .success(let saved):
+      if let next, let current = model.keys.first(where: { $0.id == next.id }) {
+        onSwitch(current)
+      } else {
+        onSaved(saved, advance)
+      }
     case .failure(let failure): errorMessage = failure.message
     }
   }
@@ -409,7 +418,7 @@ struct ColorKeyEntrySheet: View {
   private func delete() async {
     guard let id else { return }
     errorMessage = await model.delete(id: id)
-    if errorMessage == nil { dismiss() }
+    if errorMessage == nil { onClose() }
   }
 }
 

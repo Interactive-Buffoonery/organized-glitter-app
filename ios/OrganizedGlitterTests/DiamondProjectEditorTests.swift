@@ -174,11 +174,9 @@ struct DiamondProjectEditorTests {
   }
 
   @Test
-  func notesEscapeHTMLAndRoundTripParagraphs() {
-    let text = "A & B <tag> \"quoted\"\nNext line\n\nSecond paragraph"
-    let html = DiamondProjectDraft.notesHTML(text)
-    #expect(html == "<p>A &amp; B &lt;tag&gt; &quot;quoted&quot;<br>Next line</p>\n<p>Second paragraph</p>")
-    #expect(html.plainTextFromHTML == text)
-    #expect(DiamondProjectDraft.notesHTML("") == "")
+  func formatsLegacyProjectNotesAndPreservesNewMarkdown() {
+    #expect("<p><strong>Start</strong> with <em>blue</em>.</p>".projectNoteSource == "**Start** with _blue_.")
+    let source = "**Use** A &amp; B, then 2 < 3.\n\n- [Reference](https://example.test)"
+    #expect(source.projectNoteSource == source)
   }
 }

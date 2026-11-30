@@ -7,6 +7,7 @@ struct VerificationRequestView: View {
 
   let client: PocketBaseClient
   let initialEmail: String
+  var openVerificationLink: ((URL) -> Void)? = nil
 
   @State private var email = ""
   @State private var isSending = false
@@ -31,6 +32,10 @@ struct VerificationRequestView: View {
           confirmationContent
         } else {
           requestForm
+        }
+
+        if let openVerificationLink {
+          PasteAccountEmailLink(kind: .verification, open: openVerificationLink)
         }
 
         Button("Back to sign in") { dismiss() }
@@ -60,7 +65,7 @@ struct VerificationRequestView: View {
         .accessibilityIdentifier("verificationConfirmation")
 
       Text(
-        "Open the verification link from email to finish. Native confirmation through a universal link is not available in this app yet."
+        "Open the verification link in your email to finish."
       )
       .font(.karla(.footnote))
       .multilineTextAlignment(.center)

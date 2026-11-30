@@ -140,6 +140,44 @@ final class AccountPreferencesModel {
     }
   }
 
+  func finishWalkthrough(appModel: AppModel, library: LibrarySession) async -> Bool {
+    guard !isBusy, userID == library.userID else { return false }
+    _ = nextUserRequestGeneration()
+    isSaving = true
+    errorMessage = nil
+    defer { isSaving = false }
+    do {
+      apply(try await appModel.performAccountWrite(library: library) {
+        try await library.markColoringWalkthroughSeen()
+      })
+      return true
+    } catch {
+      if error as? APIError != .cancelled { errorMessage = error.accountMessage }
+      return false
+    }
+  }
+
+  func updateAvatar(_ photo: ProcessedDetailPhoto?, appModel: AppModel, library: LibrarySession) async -> Bool {
+    guard !isBusy, userID == library.userID else { return false }
+    let generation = nextUserRequestGeneration()
+    isSaving = true
+    errorMessage = nil
+    defer { isSaving = false }
+    do {
+      let updated = try await appModel.performAccountWrite(library: library) {
+        try await library.updateAvatar(photo)
+      }
+      apply(updated)
+      await refreshUserAfterWrite(generation: generation)
+      return true
+    } catch APIError.cancelled {
+      return false
+    } catch {
+      errorMessage = error.accountMessage
+      return false
+    }
+  }
+
   func updateProfile(username: String) async -> Bool {
     let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {

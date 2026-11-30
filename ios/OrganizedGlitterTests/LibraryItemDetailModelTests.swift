@@ -53,21 +53,19 @@ struct LibraryItemDetailModelTests {
   }
 
   @Test(arguments: ["started_at", "completed_at"])
-  func pageDateEditsQueueDateAndCompletionStatus(field: String) async throws {
+  func pageDateEditsQueueOnlyTheDateAndProjectCompletion(field: String) async throws {
     let library = try localFeatureLibrary()
     let page = featurePage("page", book: "book", number: 3)
     try await library.store.ingest(.book(featureBook("book", title: "Quiet Pages")), scope: library.scope)
     try await library.store.ingest(.page(page), scope: library.scope)
     let model = LibraryItemDetailModel(item: .page(page), library: library)
-    let day = try #require(DetailDateOnly.date("2026-09-17"))
+    let day = try #require(DetailDateOnly.date("2026-09-17", timeZone: .gmt))
 
     #expect(await model.setDate(field, to: day))
     guard case .page(let saved) = model.item else { Issue.record("Expected page"); return }
     #expect((field == "started_at" ? saved.startedAt : saved.completedAt)?.hasPrefix("2026-09-17") == true)
     let first = try #require(await library.store.pendingOperations(scope: library.scope).first)
-    var expectedPatch: [String: LocalJSONValue] = [field: .string("2026-09-17")]
-    if field == "completed_at" { expectedPatch["status"] = .string("completed") }
-    #expect(first.patch == expectedPatch)
+    #expect(first.patch == [field: .string("2026-09-17")])
     #expect(saved.status == (field == "completed_at" ? "completed" : page.status))
 
     #expect(await model.setDate(field, to: nil))
@@ -83,7 +81,8 @@ struct LibraryItemDetailModelTests {
 
   @Test func clearingPageCompletionDatePreservesInProgressStatus() async throws {
     let library = try localFeatureLibrary()
-    let page = featurePage("page", book: "book", number: 3, status: "in_progress")
+    let page = featurePage(
+      "page", book: "book", number: 3, status: "in_progress", completedAt: "2026-09-01")
     try await library.store.ingest(.book(featureBook("book", title: "Quiet Pages")), scope: library.scope)
     try await library.store.ingest(.page(page), scope: library.scope)
     let model = LibraryItemDetailModel(item: .page(page), library: library)
@@ -101,7 +100,7 @@ struct LibraryItemDetailModelTests {
       "project", title: "Moon Garden", status: "completed", dateCompleted: "2026-09-01")
     try await library.store.ingest(.diamond(project), scope: library.scope)
     let model = LibraryItemDetailModel(item: .diamond(project), library: library)
-    let day = try #require(DetailDateOnly.date("2026-09-17"))
+    let day = try #require(DetailDateOnly.date("2026-09-17", timeZone: .gmt))
 
     #expect(await model.setDate("date_completed", to: day))
     guard case .diamond(let saved) = model.item else { Issue.record("Expected project"); return }
@@ -117,9 +116,71 @@ struct LibraryItemDetailModelTests {
     _ = try await library.store.acknowledge(
       scope: library.scope, operationID: first.id,
       record: .diamond(featureProject(
-        "project", title: "Moon Garden", status: "completed", dateCompleted: "2026-09-17")))
+        "project", title: "Moon Garden", status: "completed", dateCompleted: "2026-09-17 00:00:00.000Z")))
     patch = try #require(await library.store.pendingOperations(scope: library.scope).first?.patch)
     #expect(patch["date_completed"] == .string(""))
+    try await library.close(removingData: false)
+  }
+
+  @Test(arguments: ["progress", "archived", "destashed"])
+  func projectCompletionProjectsStatusWithoutWritingIt(status: String) async throws {
+    let library = try localFeatureLibrary()
+    let project = featureProject("project", title: "Moon Garden", status: status)
+    try await library.store.ingest(.diamond(project), scope: library.scope)
+    let model = LibraryItemDetailModel(item: .diamond(project), library: library)
+    let day = try #require(DetailDateOnly.date("2026-09-17", timeZone: .gmt))
+
+    #expect(await model.setDate("date_completed", to: day))
+    #expect(model.item.status == (status == "progress" ? "completed" : status))
+    let operation = try #require(await library.store.nextPendingOperation(scope: library.scope))
+    #expect(operation.patch == ["date_completed": .string("2026-09-17")])
+    #expect(operation.base["status"] == .string(status))
+    try await library.close(removingData: false)
+  }
+
+  @Test func reselectingTheSamePageDayLeavesHistoricalStatusAlone() async throws {
+    let library = try localFeatureLibrary()
+    let page = featurePage(
+      "page", book: "book", number: 1, status: "on_hold", completedAt: "2026-09-17 12:00:00.000Z")
+    try await library.store.ingest(.book(featureBook("book", title: "Quiet Pages")), scope: library.scope)
+    try await library.store.ingest(.page(page), scope: library.scope)
+    let model = LibraryItemDetailModel(item: .page(page), library: library)
+    let day = try #require(DetailDateOnly.date("2026-09-17", timeZone: .gmt))
+    #expect(!(await model.setDate("completed_at", to: day)))
+    #expect(model.item.status == "on_hold")
+    #expect(try await library.store.nextPendingOperation(scope: library.scope) == nil)
+    try await library.close(removingData: false)
+  }
+
+  @Test func bookProgressIncludesOfflinePageStatusAndReopen() async throws {
+    let library = try localFeatureLibrary()
+    let book = featureBook("book", title: "Quiet Pages", totalPages: 3)
+    let page = featurePage("page", book: book.id, number: 1)
+    let other = featurePage("other", book: book.id, number: 2, status: "completed")
+    let outside = featurePage("outside", book: book.id, number: 4, status: "completed")
+    _ = try await library.store.ingestSnapshot(LocalFullSnapshot(
+      version: 1, projects: [], coloringBooks: [book], coloringPages: [page, other, outside],
+      progressNotes: [], coloringPageProgressNotes: []), scope: library.scope)
+    try await library.loadLocal()
+    let bookModel = LibraryItemDetailModel(item: .book(book), library: library)
+    let pageModel = LibraryItemDetailModel(item: .page(page), library: library)
+    let day = try #require(DetailDateOnly.date("2026-09-17", timeZone: .gmt))
+
+    #expect(await pageModel.setDate("completed_at", to: day))
+    #expect(await bookModel.load())
+    guard case .book(let completed) = bookModel.item else { Issue.record("Expected book"); return }
+    #expect(completed.completedPages == 2)
+    #expect(completed.completionPercentage == 67)
+    await bookModel.setBookPageFilter(.completed)
+    #expect(Set(bookModel.bookPages.map(\.id)) == [page.id, other.id, outside.id])
+
+    #expect(await pageModel.setStatus("in_progress"))
+    #expect(await bookModel.load())
+    guard case .book(let reopened) = bookModel.item else { Issue.record("Expected book"); return }
+    #expect(reopened.completedPages == 1)
+    #expect(reopened.completionPercentage == 33)
+    #expect(bookModel.bookPages.map(\.id) == [other.id, outside.id])
+    #expect(DetailDateOnly.day(pageModel.item.completionDate) == "2026-09-17")
     try await library.close(removingData: false)
   }
 

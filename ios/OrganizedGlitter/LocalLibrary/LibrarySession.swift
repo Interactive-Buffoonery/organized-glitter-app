@@ -11,19 +11,34 @@ final class LibrarySession {
   let store: LocalLibraryStore
   private let coordinator: LocalSyncCoordinator
   private var syncTask: Task<Void, Error>?
+  private var isReadRetry = false
   private var retryTask: Task<Void, Never>?
   private var retryAttempt = 0
+  private let clock = ContinuousClock()
+  private var lastLibraryCheck: ContinuousClock.Instant?
+  private var readRetryNotBefore: ContinuousClock.Instant?
+  private var passiveNotBefore: ContinuousClock.Instant?
+  private var readRetryTask: Task<Void, Never>?
+  private var refreshGraceTask: Task<Void, Never>?
+  private var manualRefreshRequested = false
+  private var refreshFailureMessage: String?
+  private var mutationSyncMessage: String?
+  private let readRetryDelay: Duration
   private var loadGeneration = 0
   private var appliedLoadGeneration = 0
   private var historyLoadGeneration = 0
   private var historyRevision = 0
+  private var nextUpLoadGeneration = 0
+  private var sectionWrites: Set<UUID> = []
   private var acknowledgedSpins: [(revision: Int, record: SpinHistoryRecord)] = []
   private var active = true
   private var acceptsChanges = true
   private var onlineWrites = 0
+  private var restoringArchive = false
   private var localWrites = 0
   private var writeWaiters: [CheckedContinuation<Void, Never>] = []
   private var onlineRecords: Set<LocalRecordKey> = []
+  private var tagResolutions: [ListKind: [String: Task<NamedRelationRecord, Error>]] = [:]
   private var photoRecoveryRecords: Set<LocalRecordKey> = []
 
   private(set) var spinHistory: [SpinHistoryRecord] = []
@@ -32,6 +47,10 @@ final class LibrarySession {
   private(set) var spinHistorySaveStates: [UUID: SpinHistorySaveState] = [:]
   private(set) var spinHistoryLimit = 8
   private(set) var spinHistoryTotal = 0
+  private(set) var randomizerNextUp: RandomizerNextUp?
+  private(set) var isLoadingRandomizerNextUp = false
+  private(set) var isSavingRandomizerNextUp = false
+  private(set) var randomizerNextUpError: String?
   private(set) var connectionAvailable: Bool?
 
   private(set) var items: [LibraryItem] = [] {
@@ -50,16 +69,50 @@ final class LibrarySession {
   private(set) var pendingCount = 0
   private(set) var mediumAttempts: [PageMediumAttempt] = []
   private(set) var generation = 0
-  private(set) var syncMessage: String?
+  private(set) var refreshReceipt: LibraryRefreshReceipt?
+  var syncMessage: String? {
+    mutationSyncMessage ?? (refreshGraceTask != nil && pendingCount == 0 ? nil : refreshFailureMessage)
+  }
+
+  var syncNotice: String? { syncNotice(includesPendingCount: true) }
+  var syncAnnouncement: String? { syncNotice(includesPendingCount: false) }
+
+  private func syncNotice(includesPendingCount: Bool) -> String? {
+    if !mediumAttempts.isEmpty {
+      return "A medium save needs review. Its recovery request is kept on this device."
+    }
+    if !conflicts.isEmpty {
+      return "\(conflicts.count) saved item\(conflicts.count == 1 ? "" : "s") need review. Your edits are still on this device."
+    }
+    if pendingCount > 0 {
+      let pending = includesPendingCount
+        ? "\(pendingCount) item\(pendingCount == 1 ? "" : "s") saved on this device and waiting to sync."
+        : "Saved on this device. Waiting to sync."
+      return pending + (syncMessage.map { " \($0)" } ?? "")
+    }
+    return syncMessage
+  }
+
+  var showsSyncProgress: Bool {
+    isSyncing && (!hasSnapshot || pendingCount > 0 || manualRefreshRequested)
+  }
   var onAuthenticationFailure: (@MainActor () async -> Void)?
 
   var userID: String { scope.userID }
+  private(set) var dateTimeZone = TimeZone.gmt
+
+  func updateDateTimeZone(from user: UserRecord) {
+    guard user.id == userID else { return }
+    dateTimeZone = user.timezone.flatMap(TimeZone.init(identifier:)) ?? .gmt
+  }
   var isActive: Bool { active }
   var conflicts: [LocalLibraryEntry] { entries.filter { $0.conflict != nil } }
 
   init(client: PocketBaseClient, userID: String, store: LocalLibraryStore,
-    analytics: NativeAnalytics? = nil, connectionAvailable: Bool? = nil) {
+    analytics: NativeAnalytics? = nil, connectionAvailable: Bool? = nil,
+    readRetryDelay: Duration = .seconds(1)) {
     self.analytics = analytics
+    self.readRetryDelay = readRetryDelay
     self.connectionAvailable = connectionAvailable
     self.client = client
     self.scope = LocalAccountScope(backendURL: client.baseURL, userID: userID)
@@ -72,15 +125,52 @@ final class LibrarySession {
     analytics?.capture(event, properties: properties, accountID: userID)
   }
 
-  func statsSnapshot(year: Int) async throws -> StatsSnapshot {
+  func statsReports(selection: StatsSelection) async throws -> [StatsReport] {
     try checkActive()
     do {
-      let snapshot = try await client.statsSnapshot(year: year, userID: userID)
+      let reports = try await client.statsReports(selection: selection, userID: userID)
       try checkActive()
-      return snapshot
+      return reports
     } catch {
       try checkActive()
       await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  func craftingHistory(now: Date = .now) async throws -> CraftingHistory {
+    try checkActive()
+    guard connectionAvailable != false else { throw APIError.offline }
+    do {
+      let history = try await client.craftingHistory(userID: userID, now: now)
+      try checkActive()
+      return history
+    } catch {
+      try checkActive()
+      await recoverSessionIfUnauthenticated(after: error)
+      throw error
+    }
+  }
+
+  func setCraftingDayMark(for day: CraftingWeekDay) async throws -> CraftingDayMark? {
+    guard connectionAvailable != false else { throw APIError.offline }
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite(refreshLibrary: false) }
+      let mark: CraftingDayMark?
+      switch day.status {
+      case .none:
+        mark = try await client.markCraftingDay(day.label, userID: userID)
+      case .marked(let id):
+        try await client.unmarkCraftingDay(id, userID: userID)
+        mark = nil
+      case .activity:
+        throw APIError.cancelled
+      }
+      try checkActive()
+      return mark
+    } catch {
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -92,6 +182,25 @@ final class LibrarySession {
   func hidesMysteryThumbnail(for item: LibraryItem) -> Bool {
     guard case .page(let page) = item else { return false }
     return MysteryPagePresentation(page: page, isMystery: isMysteryBook(page.book)).hidesThumbnail
+  }
+
+  private func projectedItems() -> [LibraryItem] {
+    guard hasSnapshot else { return entries.map(\.item) }
+    var completedPageNumbers: [String: [Int]] = [:]
+    for entry in entries where entry.conflict != .deletedOnServer {
+      if case .page(let page) = entry.item, page.status == "completed" {
+        completedPageNumbers[page.book, default: []].append(page.pageNumber)
+      }
+    }
+    return entries.map { entry in
+      guard case .book(var book) = entry.item else { return entry.item }
+      let completed = completedPageNumbers[book.id, default: []].count { $0 <= book.totalPages }
+      book.completedPages = completed
+      book.completionPercentage = book.totalPages > 0
+        ? min(100, 100 * (Double(completed) / Double(book.totalPages))).rounded()
+        : 0
+      return .book(book)
+    }
   }
 
   func shelfCounts(for section: LibrarySection) -> [String: Int] {
@@ -151,10 +260,10 @@ final class LibrarySession {
     photoRecoveryRecords = photoReviews
     entries = projection.entries
     rebuildRandomizerItems()
-    items = entries.map(\.item)
+    hasSnapshot = projection.hasSnapshot
+    items = projectedItems()
     progressNotes = projection.progressNotes
     coloringPageProgressNotes = projection.coloringPageProgressNotes
-    hasSnapshot = projection.hasSnapshot
     pendingCount = projection.entries.filter(\.pending).count + attempts.count
     mediumAttempts = attempts
   }
@@ -168,60 +277,201 @@ final class LibrarySession {
     }
   }
 
-  func refreshFromServer() async throws {
+  func requestPassiveRefresh(_ trigger: LibraryRefreshTrigger) async {
+    guard trigger.isPassive, active, acceptsChanges, onlineWrites == 0,
+      connectionAvailable != false || !hasSnapshot, readRetryNotBefore == nil,
+      passiveNotBefore.map({ clock.now >= $0 }) ?? true else { return }
+    let now = clock.now
+    if trigger != .connectivity, hasSnapshot, !hasQueuedChanges,
+      let lastCheck = lastLibraryCheck,
+      lastCheck.duration(to: now) < .seconds(30) { return }
+    if syncTask == nil { lastLibraryCheck = now }
+    try? await refreshFromServer(trigger: trigger)
+  }
+
+  func refreshFromServer(trigger: LibraryRefreshTrigger = .manual) async throws {
     try checkWritable()
     guard onlineWrites == 0 else { throw LibrarySessionError.onlineWriteInProgress }
-    if let syncTask { return try await syncTask.value }
+    if trigger == .manual {
+      manualRefreshRequested = true
+      endRefreshGrace()
+    }
+    if let syncTask {
+      if isReadRetry && trigger == .edits {
+        try await syncTask.value
+        return try await refreshFromServer(trigger: trigger)
+      }
+      return try await syncTask.value
+    }
+
+    isReadRetry = trigger == .recovery
     let task = Task { [weak self] in
       guard let self else { throw APIError.cancelled }
-      let pending = self.pendingCount
       self.isSyncing = true
-      defer { self.isSyncing = false }
-      do {
-        try await self.coordinator.refreshAndSync()
-        try self.checkActive()
-        try await self.loadLocal()
-        try await self.client.retainDownloadedArtwork(
-          items: self.entries.filter { $0.conflict != .deletedOnServer }.map(\.item),
-          notes: self.progressNotes, coloringNotes: self.coloringPageProgressNotes, scope: self.scope)
-        try self.checkActive()
-        if pending > 0 {
-          self.analytics?.capture(.syncCompleted,
-            properties: ["pending_count": min(10_000, self.pendingCount)], accountID: self.userID)
-        }
-        self.syncMessage = nil
-        self.generation &+= 1
-        self.retryAttempt = 0
-        self.retryTask?.cancel()
-        self.retryTask = nil
-        if self.hasQueuedChanges { self.scheduleSync(after: .seconds(10)) }
-      } catch {
-        guard self.active else { throw APIError.cancelled }
-        try await self.loadLocal()
-        if error as? APIError == .unauthenticated || error as? APIError == .forbidden {
-          self.syncMessage = "Sign in again to synchronize your saved changes."
-          Task { await self.onAuthenticationFailure?() }
-          throw error
-        }
-        if error as? APIError == .cancelled || error is CancellationError { throw error }
-        if pending > 0 {
-          self.analytics?.capture(.syncFailed,
-            properties: ["pending_count": min(10_000, self.pendingCount)], accountID: self.userID)
-        }
-        self.syncMessage = self.hasSnapshot
-          ? "Showing your downloaded library. Changes will sync when the service is available."
-          : "Connect to download your library."
-        if self.hasQueuedChanges {
-          self.retryAttempt = min(self.retryAttempt + 1, 5)
-          let delay = min(15 * (1 << self.retryAttempt), 300)
-          self.scheduleSync(after: .seconds(delay))
-        }
-        throw error
+      defer {
+        self.isSyncing = false
+        self.isReadRetry = false
+        self.manualRefreshRequested = false
+        self.syncTask = nil
+        self.resumeReadRetry()
       }
+      try await self.performRefresh(trigger)
     }
     syncTask = task
-    defer { syncTask = nil }
     try await task.value
+  }
+
+  private func performRefresh(_ trigger: LibraryRefreshTrigger) async throws {
+    let pending = pendingCount
+    let alreadyShowingFailure = refreshFailureMessage != nil
+    do {
+      if trigger == .recovery { try await coordinator.refresh() }
+      else { try await coordinator.refreshAndSync() }
+      try checkActive()
+      do { try await loadLocal() }
+      catch { throw LibraryRefreshFailure(.projection, error) }
+      await coordinator.confirmProjection()
+      try checkActive()
+
+      lastLibraryCheck = clock.now
+      passiveNotBefore = nil
+      refreshFailureMessage = nil
+      mutationSyncMessage = nil
+      if refreshReceipt?.phase != .artwork { refreshReceipt?.outcome = .recovered }
+      clearReadRetry()
+      generation &+= 1
+
+      if trigger != .recovery {
+        if pending > 0 {
+          analytics?.capture(.syncCompleted,
+            properties: ["pending_count": min(10_000, pendingCount)], accountID: userID)
+        }
+        retryAttempt = 0
+        retryTask?.cancel()
+        retryTask = nil
+        if hasQueuedChanges { scheduleSync(after: .seconds(10)) }
+      }
+
+      do {
+        try await client.retainDownloadedArtwork(
+          items: entries.filter { $0.conflict != .deletedOnServer }.map(\.item),
+          notes: progressNotes, coloringNotes: coloringPageProgressNotes, scope: scope)
+      } catch APIError.unauthenticated {
+        throw LibraryRefreshFailure(.artwork, APIError.unauthenticated)
+      } catch APIError.cancelled {
+        throw APIError.cancelled
+      } catch is CancellationError {
+        throw APIError.cancelled
+      } catch {
+        try checkActive()
+        // Keep the last refresh failure available for the Debug diagnostic.
+        if refreshReceipt == nil || refreshReceipt?.phase == .artwork {
+          recordFailure(LibraryRefreshFailure(.artwork, error), trigger: trigger, outcome: .failed)
+        }
+      }
+      try checkActive()
+    } catch {
+      try checkActive()
+      let failure = error as? LibraryRefreshFailure ?? LibraryRefreshFailure(.snapshot, error)
+      let cause = failure.underlying
+      if cause as? APIError == .cancelled || cause is CancellationError { throw cause }
+      let needsSignIn = cause as? APIError == .unauthenticated || cause as? APIError == .forbidden
+      recordFailure(failure, trigger: trigger, outcome: trigger == .recovery ? .recoveryFailed : .failed)
+      if needsSignIn {
+        clearReadRetry()
+        retryTask?.cancel()
+        retryTask = nil
+        refreshFailureMessage = "Sign in again to refresh your library."
+        Task { await self.onAuthenticationFailure?() }
+        throw cause
+      }
+
+      // The original failure remains authoritative even if reloading the local projection also fails.
+      if failure.phase != .projection { try? await loadLocal() }
+      try checkActive()
+      if pending > 0 {
+        analytics?.capture(.syncFailed,
+          properties: ["pending_count": min(10_000, pendingCount)], accountID: userID)
+      }
+      refreshFailureMessage = failure.message + (hasSnapshot ? " Showing your downloaded library." : "")
+      if hasQueuedChanges {
+        clearReadRetry()
+        retryAttempt = min(retryAttempt + 1, 5)
+        let delay = min(15 * (1 << retryAttempt), 300)
+        scheduleSync(after: .seconds(delay))
+      } else if let request = failure.request, request.allowsSnapshotRetry {
+        let serviceDelay = request.retryAfter.map { max(0, $0.timeIntervalSinceNow) } ?? 0
+        if serviceDelay > 0 { passiveNotBefore = clock.now.advanced(by: .seconds(serviceDelay)) }
+        if trigger != .recovery, (trigger.isPassive && hasSnapshot || failure.phase == .reconciliation),
+          serviceDelay <= 300 {
+          let delay = max(readRetryDelay, .seconds(serviceDelay))
+          readRetryTask?.cancel()
+          readRetryTask = nil
+          readRetryNotBefore = clock.now.advanced(by: delay)
+          refreshReceipt?.outcome = .waiting
+          if trigger.isPassive, hasSnapshot, pendingCount == 0, failure.phase == .snapshot,
+            !alreadyShowingFailure, !manualRefreshRequested, connectionAvailable != false,
+            delay <= .seconds(2) {
+            beginRefreshGrace()
+          }
+        } else {
+          clearReadRetry()
+        }
+      } else {
+        clearReadRetry()
+      }
+      throw cause
+    }
+  }
+
+  private func recordFailure(
+    _ failure: LibraryRefreshFailure, trigger: LibraryRefreshTrigger, outcome: LibraryRefreshReceipt.Outcome
+  ) {
+    let origin = trigger == .recovery ? refreshReceipt?.trigger ?? trigger : trigger
+    refreshReceipt = LibraryRefreshReceipt(
+      trigger: origin, phase: failure.phase, request: failure.request?.request,
+      status: failure.request?.status, transportCode: failure.request?.transportCode,
+      pathAvailable: connectionAvailable, outcome: outcome)
+  }
+
+  private func beginRefreshGrace() {
+    endRefreshGrace()
+    refreshGraceTask = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(10)) } catch { return }
+      guard !Task.isCancelled else { return }
+      self?.refreshGraceTask = nil
+    }
+  }
+
+  private func endRefreshGrace() {
+    refreshGraceTask?.cancel()
+    refreshGraceTask = nil
+  }
+
+  private func clearReadRetry() {
+    readRetryNotBefore = nil
+    readRetryTask?.cancel()
+    readRetryTask = nil
+    endRefreshGrace()
+  }
+
+  private func resumeReadRetry() {
+    guard active, acceptsChanges, onlineWrites == 0, syncTask == nil,
+      connectionAvailable != false, let due = readRetryNotBefore, readRetryTask == nil else { return }
+    readRetryTask = Task { [weak self, clock] in
+      do { try await clock.sleep(until: due) } catch { return }
+      guard !Task.isCancelled, let self else { return }
+      self.readRetryTask = nil
+      guard self.active, self.acceptsChanges, self.onlineWrites == 0, self.syncTask == nil,
+        self.connectionAvailable != false else { return }
+      self.readRetryNotBefore = nil
+      if self.hasQueuedChanges {
+        self.endRefreshGrace()
+        self.scheduleSync()
+      } else {
+        try? await self.refreshFromServer(trigger: .recovery)
+      }
+    }
   }
 
   private var hasQueuedChanges: Bool {
@@ -234,7 +484,7 @@ final class LibrarySession {
       do { try await Task.sleep(for: delay) } catch { return }
       guard let self, self.active, !Task.isCancelled else { return }
       self.retryTask = nil
-      try? await self.refreshFromServer()
+      try? await self.refreshFromServer(trigger: .edits)
     }
   }
 
@@ -246,10 +496,26 @@ final class LibrarySession {
       monitor.start(queue: DispatchQueue(label: "OrganizedGlitter.connectivity"))
     }
     defer { monitor.cancel() }
+    var initial = true
     for await connected in updates {
       guard active, !Task.isCancelled else { return }
-      connectionAvailable = connected
-      if connected { try? await refresh() }
+      connectivityChanged(connected, initial: initial)
+      initial = false
+    }
+  }
+
+  func connectivityChanged(_ connected: Bool, initial: Bool = false) {
+    let wasConnected = connectionAvailable
+    connectionAvailable = connected
+    guard connected else {
+      endRefreshGrace()
+      return
+    }
+    if readRetryNotBefore != nil {
+      resumeReadRetry()
+    } else if wasConnected == false || initial {
+      let trigger: LibraryRefreshTrigger = wasConnected == false ? .connectivity : .initial
+      Task { await requestPassiveRefresh(trigger) }
     }
   }
 
@@ -278,12 +544,12 @@ final class LibrarySession {
       entries[index] = entry
     } else { entries.append(entry) }
     rebuildRandomizerItems()
-    items = entries.map(\.item)
+    items = projectedItems()
     pendingCount = entries.filter(\.pending).count + mediumAttempts.count
     generation &+= 1
     analytics?.capture(.recordSavedLocally, properties: [
       "record_type": collection, "field_count": patch.count,
-      "status_changed": patch["status"].map { $0 != previousStatus.map(LocalJSONValue.string) } ?? false,
+      "status_changed": previousStatus.map { $0 != entry.item.status } ?? false,
     ], accountID: userID)
     scheduleSync()
     return try Self.decode(entry.item)
@@ -304,6 +570,34 @@ final class LibrarySession {
     try checkActive()
   }
 
+  func markColoringWalkthroughSeen() async throws -> UserRecord {
+    guard connectionAvailable != false else { throw APIError.offline }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite(refreshLibrary: false) }
+    let user: UserRecord = try await client.update(
+      collection: "users", id: userID, body: ["coloring_walkthrough_seen": true])
+    try checkActive()
+    guard user.id == userID, user.coloringWalkthroughSeen == true else { throw APIError.decoding }
+    return user
+  }
+
+  func updateAvatar(_ photo: ProcessedDetailPhoto?) async throws -> UserRecord {
+    guard connectionAvailable != false else { throw APIError.offline }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite(refreshLibrary: false) }
+    let user = try await client.updateAvatar(photo, userID: userID)
+    try checkActive()
+    return user
+  }
+
+  func submitFeedback(_ feedback: AccountFeedback) async throws {
+    guard connectionAvailable != false else { throw APIError.offline }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite(refreshLibrary: false) }
+    try await client.submitFeedback(feedback, userID: userID)
+    try checkActive()
+  }
+
   func changePassword(
     oldPassword: String,
     password: String,
@@ -320,8 +614,81 @@ final class LibrarySession {
     pauseWrites()
   }
 
+  func listEntries<Record: Decodable & Sendable>(kind: ListKind) async throws -> [Record] {
+    try checkActive()
+    let entries: [Record] = try await client.allRecords(
+      collection: kind.collection,
+      filter: PocketBaseFilter.equals(.user, userID), sort: "+name,+id", requiringUserID: userID)
+    try checkActive()
+    return entries
+  }
+
+  func createOrReuseTag(kind: ListKind, name: String) async throws -> NamedRelationRecord {
+    precondition(kind.isTag)
+    let name = TagNames.trimmed(name)
+    let key = TagNames.key(name)
+    guard !key.isEmpty else { throw APIError.validation("Enter a name.") }
+    try checkWritable()
+    guard connectionAvailable != false else { throw APIError.offline }
+
+    // Serialize same-name lookups and creates for this session. A later caller
+    // rechecks the list so legacy exact spellings still resolve independently.
+    while let pending = tagResolutions[kind]?[key] {
+      _ = await pending.result
+      try checkWritable()
+    }
+    let resolution = Task {
+      defer { tagResolutions[kind]?[key] = nil }
+      return try await resolveTag(kind: kind, name: name)
+    }
+    tagResolutions[kind, default: [:]][key] = resolution
+    let result = try await withTaskCancellationHandler {
+      try await resolution.value
+    } onCancel: {
+      resolution.cancel()
+    }
+    try checkActive()
+    return result
+  }
+
+  func tagIDForImport(_ name: String, kind: ListKind, known: inout [NamedRelationRecord]?) async throws -> String? {
+    try checkWritable()
+    let name = TagNames.trimmed(name)
+    guard !name.isEmpty else { return nil }
+    if known == nil { known = try await listEntries(kind: kind) }
+    if let match = TagNames.match(name, in: known ?? []) { return match.id }
+    let saved = try await createOrReuseTag(kind: kind, name: name)
+    known?.append(saved)
+    return saved.id
+  }
+
+  private func resolveTag(kind: ListKind, name: String) async throws -> NamedRelationRecord {
+    if let match = TagNames.match(name, in: try await listEntries(kind: kind)) {
+      return match
+    }
+    if let message = kind.nameValidationMessage(name) {
+      throw APIError.validation(message)
+    }
+    do {
+      return try await create(collection: kind.collection, body: kind.createBody(name: name, userID: userID),
+        canRefreshAuthentication: false)
+    } catch let error as APIError {
+      // Another client may have won the race, or the response may have
+      // been lost. Reconcile with a read and never replay the POST.
+      switch error {
+      case .validation, .conflict, .offline, .server, .tryLater, .decoding:
+        if let latest: [NamedRelationRecord] = try? await listEntries(kind: kind),
+           let match = TagNames.match(name, in: latest) {
+          return match
+        }
+      default: break
+      }
+      throw error
+    }
+  }
+
   func create<Record: Decodable & Sendable>(
-    collection: String, body: some Encodable & Sendable
+    collection: String, body: some Encodable & Sendable, canRefreshAuthentication: Bool = true
   ) async throws -> Record {
     var beganWrite = false
     defer { if beganWrite { endOnlineWrite() } }
@@ -329,7 +696,8 @@ final class LibrarySession {
     do {
       try await beginOnlineWrite()
       beganWrite = true
-      saved = try await client.create(collection: collection, body: body)
+      saved = try await client.create(collection: collection, body: body,
+        canRefreshAuthentication: canRefreshAuthentication, requiringUserID: userID)
     } catch {
       captureOnlineFailure(error, operation: createOperation(collection), collection: collection)
       throw error
@@ -524,6 +892,15 @@ final class LibrarySession {
   }
 
   func appendPagePhoto(id: String, multipart: PocketBaseMultipartForm) async throws -> ColoringPageRecord {
+    do {
+      return try await uploadPagePhoto(id: id, multipart: multipart)
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  func uploadPagePhoto(id: String, multipart: PocketBaseMultipartForm) async throws -> ColoringPageRecord {
     var markedForReview = false
     var serverAccepted = false
     do {
@@ -563,7 +940,6 @@ final class LibrarySession {
       if !serverAccepted {
         captureOnlineFailure(error, operation: .addPhoto, collection: "coloring_pages")
       }
-      await recoverHistoryAuthentication(after: error)
       throw error
     }
   }
@@ -587,7 +963,7 @@ final class LibrarySession {
       try checkActive()
       do { try await store.acceptMediumAttempt(attempt, record: page, scope: scope) }
       catch {
-        syncMessage = "Saved to your account. Recover the medium save to update this device."
+        mutationSyncMessage = "Saved to your account. Recover the medium save to update this device."
         throw PageMediumSaveError.recoveryRequired
       }
       try await loadLocal()
@@ -635,13 +1011,17 @@ final class LibrarySession {
   }
 
   func refreshPagePhotos() async throws {
+    try await refreshLibrarySnapshot(schedulePendingSync: true)
+  }
+
+  func refreshLibrarySnapshot(schedulePendingSync: Bool) async throws {
     do {
       try checkActive()
       guard await client.isAuthenticated(as: userID) else { throw APIError.cancelled }
       try await beginOnlineWrite()
       defer {
         endOnlineWrite(refreshLibrary: false)
-        if hasQueuedChanges { scheduleSync() }
+        if schedulePendingSync, hasQueuedChanges { scheduleSync() }
       }
       let snapshot = try await client.mobileSnapshot(userID: userID)
       try checkActive()
@@ -720,15 +1100,15 @@ final class LibrarySession {
         try await store.removeConfirmed(scope: scope, key: LocalRecordKey(kind: kind, id: id))
         try await loadLocal()
         generation &+= 1
-      } catch { syncMessage = "Removed from your account. Refresh to update this device." }
+      } catch { mutationSyncMessage = "Removed from your account. Refresh to update this device." }
     } else if let noteKind {
       do {
         try await store.removeNote(kind: noteKind, id: id, scope: scope)
         try await loadLocal()
         generation &+= 1
-      } catch { syncMessage = "Removed from your account. Refresh to update this device." }
+      } catch { mutationSyncMessage = "Removed from your account. Refresh to update this device." }
     }
-    Task { try? await refresh(force: true) }
+    Task { try? await refreshFromServer(trigger: .afterWrite) }
   }
 
   func resolve(_ entry: LocalLibraryEntry, retainLocal: Bool) async throws {
@@ -745,7 +1125,7 @@ final class LibrarySession {
       "record_type": entry.item.localRecordKey.kind.rawValue,
       "resolution": retainLocal ? "keep_local" : "use_server",
     ], accountID: userID)
-    Task { try? await refresh(force: true) }
+    Task { try? await refreshFromServer(trigger: .afterWrite) }
   }
 
   private func createOperation(_ collection: String) -> AnalyticsOperation {
@@ -770,6 +1150,109 @@ final class LibrarySession {
     analytics?.operationFailed(operation, collection: collection, error: error, accountID: userID)
   }
 
+  func loadRandomizerNextUp() async {
+    guard active, !isSavingRandomizerNextUp else { return }
+    nextUpLoadGeneration &+= 1
+    let generation = nextUpLoadGeneration
+    isLoadingRandomizerNextUp = true
+    defer {
+      if generation == nextUpLoadGeneration { isLoadingRandomizerNextUp = false }
+    }
+    do {
+      guard connectionAvailable != false else { throw APIError.offline }
+      let preferences = try await readRandomizerNextUp()?.preferences ?? RandomizerNextUp()
+      guard generation == nextUpLoadGeneration else { return }
+      randomizerNextUp = preferences
+      randomizerNextUpError = nil
+    } catch {
+      guard active, !Task.isCancelled, generation == nextUpLoadGeneration else { return }
+      randomizerNextUpError = "Could not load Next Up."
+      await recoverHistoryAuthentication(after: error)
+    }
+  }
+
+  func setRandomizerNextUp(
+    mode: RandomizerMode, candidate: RandomizerCandidate?, clearingID: String?, verticals: VerticalPreferences
+  ) async {
+    guard active, mode.isEnabled(for: verticals),
+      !isLoadingRandomizerNextUp, !isSavingRandomizerNextUp else { return }
+    isSavingRandomizerNextUp = true
+    randomizerNextUpError = nil
+    defer { isSavingRandomizerNextUp = false }
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite(refreshLibrary: false) }
+      guard connectionAvailable != false else { throw APIError.offline }
+      let existing = try await readRandomizerNextUp()
+      try checkWritable()
+      let target: RandomizerNextUp.Target?
+      if let candidate {
+        guard let current = randomizerTarget(id: candidate.id, mode: mode, verticals: verticals),
+          mode.eligibleStatuses.contains(current.status) else { throw APIError.notFound }
+        let currentCandidate = ownedRandomizerCandidates(mode: mode).first { $0.id == candidate.id }
+        guard let currentCandidate else { throw APIError.notFound }
+        target = RandomizerNextUp.Target(candidate: currentCandidate, mode: mode, date: Date())
+      } else {
+        target = nil
+      }
+      let saved: RandomizerNextUp
+      if let existing {
+        if let clearingID, existing.preferences[mode]?.id != clearingID {
+          saved = existing.preferences
+        } else {
+          saved = try await patchRandomizerNextUp(existing, mode: mode, target: target)
+        }
+      } else if target != nil {
+        var preferences = RandomizerNextUp()
+        preferences[mode] = target
+        do {
+          let row: RandomizerNextUpSettings = try await client.create(collection: "user_dashboard_settings",
+            body: RandomizerNextUpPatch(user: userID, preferences: preferences))
+          guard row.user == userID, row.preferences[mode] == target else { throw APIError.decoding }
+          saved = row.preferences
+        } catch {
+          guard let row = try await readRandomizerNextUp() else { throw error }
+          try checkWritable()
+          saved = try await patchRandomizerNextUp(row, mode: mode, target: target)
+        }
+      } else {
+        saved = RandomizerNextUp()
+      }
+      try checkActive()
+      randomizerNextUp = saved
+    } catch {
+      guard active, !Task.isCancelled else { return }
+      randomizerNextUpError = connectionAvailable == false
+        ? "Connect to the internet to change Next Up." : "Could not save Next Up. Try again."
+      await recoverHistoryAuthentication(after: error)
+    }
+  }
+
+  private func readRandomizerNextUp() async throws -> RandomizerNextUpSettings? {
+    try checkActive()
+    let result: RecordList<RandomizerNextUpSettings> = try await client.list(
+      collection: "user_dashboard_settings", perPage: 1, filter: PocketBaseFilter.equals(.user, userID))
+    try checkActive()
+    if let row = result.items.first {
+      guard row.user == userID else { throw APIError.decoding }
+      return row
+    }
+    return nil
+  }
+
+  private func patchRandomizerNextUp(
+    _ existing: RandomizerNextUpSettings, mode: RandomizerMode, target: RandomizerNextUp.Target?
+  ) async throws -> RandomizerNextUp {
+    var preferences = existing.preferences
+    guard preferences[mode] != target else { return preferences }
+    preferences[mode] = target
+    let row: RandomizerNextUpSettings = try await client.update(collection: "user_dashboard_settings",
+      id: existing.id, body: RandomizerNextUpPatch(user: nil, preferences: preferences))
+    guard row.id == existing.id, row.user == userID, row.preferences[mode] == target
+    else { throw APIError.decoding }
+    return row.preferences
+  }
+
   func loadSpinHistory(limit: Int? = nil) async {
     await refreshSpinHistory(limit: limit)
   }
@@ -789,8 +1272,8 @@ final class LibrarySession {
       try checkActive()
       guard generation == historyLoadGeneration else { return }
       let returned = page.items.filter { $0.user == userID }
-      let concurrent = acknowledgedSpins.filter { $0.revision > revision }.map(\.record)
-      spinHistory = Self.sortedSpins(returned + concurrent + (saved.map { [$0] } ?? []), limit: requestedLimit)
+      let concurrent = acknowledgedSpins.reversed().filter { $0.revision > revision }.map(\.record)
+      spinHistory = Self.sortedSpins(concurrent + returned + (saved.map { [$0] } ?? []), limit: requestedLimit)
       spinHistoryTotal = max(page.totalItems, spinHistory.count)
       spinHistoryLoadState = .loaded
     } catch {
@@ -852,11 +1335,8 @@ final class LibrarySession {
         canRefreshAuthentication: false)
       guard active else { return .unknown }
       guard saved.user == userID else { throw APIError.decoding }
-      historyRevision &+= 1
-      acknowledgedSpins.append((historyRevision, saved))
-      if acknowledgedSpins.count > 50 { acknowledgedSpins.removeFirst(acknowledgedSpins.count - 50) }
       if !spinHistory.contains(where: { $0.id == saved.id }) { spinHistoryTotal += 1 }
-      spinHistory = Self.sortedSpins([saved] + spinHistory, limit: spinHistoryLimit)
+      acknowledgeSpin(saved)
       let state = SpinHistorySaveState.saved(saved.id)
       spinHistorySaveStates[selection.id] = state
       savedState = state
@@ -881,6 +1361,42 @@ final class LibrarySession {
     return savedState
   }
 
+  func colorReference(pageID: String) async throws -> ColorReferenceRecord? {
+    try checkActive()
+    do {
+      let records: RecordList<ColorReferenceRecord> = try await client.list(
+        collection: ColorReferenceRecord.collection, perPage: 1, filter: PocketBaseFilter.all([
+          PocketBaseFilter.equals(.page, pageID), PocketBaseFilter.equals(.user, userID),
+        ]))
+      try checkActive()
+      if let reference = records.items.first {
+        guard reference.user == userID, reference.page == pageID else { throw APIError.decoding }
+        return reference
+      }
+      return nil
+    } catch {
+      await recoverSessionIfUnauthenticated(after: error)
+      throw error
+    }
+  }
+
+  func saveColorReference(pageID: String, change: ColorReferenceChange) async throws -> ColorReferenceRecord? {
+    guard connectionAvailable != false else { throw APIError.offline }
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite(refreshLibrary: false) }
+      let saved = try await client.saveColorReference(pageID: pageID, userID: userID, change: change)
+      try checkActive()
+      if let saved {
+        guard saved.user == userID, saved.page == pageID else { throw APIError.decoding }
+      }
+      return saved
+    } catch {
+      await recoverSessionIfUnauthenticated(after: error)
+      throw error
+    }
+  }
+
   // Color keys have no offline contract, so they are read and written online
   // and held only by the page that shows them. A 403 here means this page,
   // not the session, so only a 401 signs out.
@@ -894,7 +1410,7 @@ final class LibrarySession {
       try checkActive()
       return ColorKeys.sorted(keys.filter { $0.user == userID && $0.page == pageID })
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -912,7 +1428,7 @@ final class LibrarySession {
       try checkActive()
       return page.items.filter { $0.user == userID && !$0.code.isEmpty }
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -920,7 +1436,9 @@ final class LibrarySession {
   /// Creates a key, or updates `original` with only the fields that changed,
   /// and returns the stored record. The server may store a different symbol
   /// than the one sent, so callers use the result.
-  func saveColorKey(_ key: ColorKeyWrite, original: ColorKeyRecord?) async throws -> ColorKeyRecord {
+  func saveColorKey(
+    _ key: ColorKeyWrite, original: ColorKeyRecord?, baseline: ColorKeyWrite? = nil
+  ) async throws -> ColorKeyRecord {
     guard key.user == userID, original.map({ $0.user == userID && $0.page == key.page }) ?? true
     else { throw APIError.forbidden }
     guard connectionAvailable != false else { throw APIError.offline }
@@ -930,7 +1448,7 @@ final class LibrarySession {
       defer { endOnlineWrite(refreshLibrary: false) }
       let saved: ColorKeyRecord = if let original {
         try await client.update(collection: ColorKeys.collection, id: original.id,
-          body: ColorKeyPatch(original: original.write, changed: key))
+          body: ColorKeyPatch(original: baseline ?? original.write, changed: key))
       } else {
         try await client.create(collection: ColorKeys.collection, body: key)
       }
@@ -938,7 +1456,7 @@ final class LibrarySession {
       guard saved.user == userID, saved.page == key.page else { throw APIError.decoding }
       return saved
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -951,7 +1469,7 @@ final class LibrarySession {
       try await client.delete(collection: ColorKeys.collection, id: id)
       try checkActive()
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -969,7 +1487,7 @@ final class LibrarySession {
       guard saved.user == userID else { throw APIError.decoding }
       return saved
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
@@ -987,14 +1505,45 @@ final class LibrarySession {
       try checkActive()
       return requests.filter { $0.user == userID }
     } catch {
-      await recoverColorKeyAuthentication(after: error)
+      await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
 
-  private func recoverColorKeyAuthentication(after error: Error) async {
+  private func recoverSessionIfUnauthenticated(after error: Error) async {
     guard !Task.isCancelled, error as? APIError == .unauthenticated else { return }
     await onAuthenticationFailure?()
+  }
+
+  func saveRandomizerSection(_ section: RandomizerSection, selection: RandomizerSelection) async throws {
+    guard active, selection.scope == scope, selection.mode == .diamond,
+      case .saved(let spinID) = spinHistorySaveStates[selection.id],
+      ownedRandomizerItem(id: selection.winner.id, mode: .diamond) != nil,
+      sectionWrites.insert(selection.id).inserted else { throw APIError.notFound }
+    defer { sectionWrites.remove(selection.id) }
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite(refreshLibrary: false) }
+      guard connectionAvailable != false else { throw APIError.offline }
+      let metadata = SpinHistoryCreate.Metadata(selection: selection, section: section)
+      let saved: SpinHistoryRecord = try await client.update(collection: "randomizer_spins",
+        id: spinID, body: SpinHistoryMetadataPatch(metadata: metadata))
+      try checkActive()
+      guard saved.id == spinID, saved.user == userID, saved.mode == .diamond,
+        saved.target?.id == selection.winner.item.recordID, saved.section == section
+      else { throw APIError.decoding }
+      acknowledgeSpin(saved)
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  private func acknowledgeSpin(_ saved: SpinHistoryRecord) {
+    historyRevision &+= 1
+    acknowledgedSpins.append((historyRevision, saved))
+    if acknowledgedSpins.count > 50 { acknowledgedSpins.removeFirst(acknowledgedSpins.count - 50) }
+    spinHistory = Self.sortedSpins([saved] + spinHistory, limit: spinHistoryLimit)
   }
 
   private func recoverHistoryAuthentication(after error: Error) async {
@@ -1005,14 +1554,7 @@ final class LibrarySession {
 
   func spinHistoryTarget(_ spin: SpinHistoryRecord, verticals: VerticalPreferences) -> LibraryItem? {
     guard spin.user == userID, let target = spin.target else { return nil }
-    let kind: LocalRecordKind
-    switch target.mode {
-    case .diamond: kind = .project
-    case .book: kind = .book
-    case .page: kind = .page
-    }
-    return randomizerTarget(id: LocalRecordKey(kind: kind, id: target.id),
-      mode: target.mode, verticals: verticals)
+    return randomizerTarget(id: target.mode.recordKey(target.id), mode: target.mode, verticals: verticals)
   }
 
   private static func sortedSpins(_ records: [SpinHistoryRecord], limit: Int) -> [SpinHistoryRecord] {
@@ -1024,7 +1566,12 @@ final class LibrarySession {
   }
 
   func pauseWrites() { acceptsChanges = false }
-  func resumeWrites() { if active { acceptsChanges = true } }
+  func resumeWrites() {
+    if active {
+      acceptsChanges = true
+      resumeReadRetry()
+    }
+  }
 
   func waitForWrites() async {
     guard localWrites > 0 || onlineWrites > 0 else { return }
@@ -1043,6 +1590,8 @@ final class LibrarySession {
     await waitForWrites()
     if removingData { try await store.beginRemoval(scope: scope) }
     active = false
+    clearReadRetry()
+    refreshReceipt = nil
     loadGeneration &+= 1
     retryTask?.cancel()
     retryTask = nil
@@ -1057,6 +1606,8 @@ final class LibrarySession {
     acknowledgedSpins = []
     spinHistoryLoadState = .idle
     spinHistoryTotal = 0
+    randomizerNextUp = nil
+    randomizerNextUpError = nil
     items = []
     randomizerItemsByID = [:]
     randomizerCandidatesByMode = [:]
@@ -1067,8 +1618,22 @@ final class LibrarySession {
     if removingData {
       try await store.removeScope(scope)
       try await client.removeDownloadedArtwork(scope: scope)
+      try ArchiveRecovery.remove(scope: scope)
       try await store.finishRemoval(scope: scope)
     }
+  }
+
+  func checkArchiveAccess(writing: Bool) throws {
+    if writing { try checkWritable() } else { try checkActive() }
+  }
+
+  func withArchiveRestore<T>(_ operation: () async throws -> T) async throws -> T {
+    guard !restoringArchive else { throw LibrarySessionError.onlineWriteInProgress }
+    restoringArchive = true
+    defer { restoringArchive = false }
+    try await beginOnlineWrite()
+    defer { endOnlineWrite() }
+    return try await operation()
   }
 
   private func beginOnlineWrite() async throws {
@@ -1080,6 +1645,7 @@ final class LibrarySession {
     } catch {
       onlineWrites -= 1
       resumeWriteWaitersIfIdle()
+      resumeReadRetry()
       throw error
     }
   }
@@ -1087,7 +1653,23 @@ final class LibrarySession {
   private func endOnlineWrite(refreshLibrary: Bool = true) {
     onlineWrites -= 1
     resumeWriteWaitersIfIdle()
-    if refreshLibrary, onlineWrites == 0, active { Task { try? await refresh(force: true) } }
+    if refreshLibrary, onlineWrites == 0, active {
+      Task { try? await refreshFromServer(trigger: .afterWrite) }
+    } else {
+      resumeReadRetry()
+    }
+  }
+
+  func withBulkPhotoWriteBatch(_ operation: () async throws -> Void) async throws {
+    guard onlineWrites == 0 else { throw LibrarySessionError.onlineWriteInProgress }
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite() }
+      try await operation()
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
   }
 
   private func reserveOnlineRecord(
@@ -1134,9 +1716,9 @@ final class LibrarySession {
       generation &+= 1
     } catch {
       // The server accepted the write. Retrying it could duplicate a creation.
-      syncMessage = "Saved to your account. Refresh to update this device."
+      mutationSyncMessage = "Saved to your account. Refresh to update this device."
     }
-    Task { try? await refresh(force: true) }
+    Task { try? await refreshFromServer(trigger: .afterWrite) }
   }
 
   private func checkWritable() throws {
@@ -1170,5 +1752,202 @@ enum LibrarySessionError: LocalizedError {
     case .photoActionNeedsReview: "Review the refreshed photos before changing this page again."
     case .onlineWriteInProgress: "Wait for the current save to finish, then try again."
     }
+  }
+}
+
+extension LibrarySession {
+  func exportCSV(_ target: LibraryCSVExport, timeZone: TimeZone) async throws -> Data {
+    try checkWritable()
+    let owner = PocketBaseFilter.equals(.user, userID)
+    do {
+      let data: Data
+      switch target {
+      case .diamondProjects:
+        let projects = try await csvProjects(includeTags: true)
+        data = try await Task.detached { try LibraryCSVExport.diamondProjects(projects) }.value
+      case .coloringBooks, .coloringPages:
+        let records: [ColoringBookRecord] = try await client.allRecords(
+          collection: "coloring_books", filter: owner, sort: "-updated,id",
+          expand: "publisher,illustrator,coloring_book_tags_via_book.tag", requiringUserID: userID)
+        let books = records.filter { $0.user == userID }
+        if target == .coloringBooks {
+          data = try await Task.detached { try LibraryCSVExport.coloringBooks(books) }.value
+        } else {
+          async let pages: [ColoringPageRecord] = client.allRecords(
+            collection: "coloring_pages", filter: PocketBaseFilter.equals(.bookUser, userID),
+            sort: "book,page_number,id", expand: "mediums", requiringUserID: userID)
+          async let notes: [CSVPageNote] = client.allRecords(
+            collection: "coloring_page_progress_notes", filter: owner, sort: "id", requiringUserID: userID)
+          let (loadedPages, loadedNotes) = try await (pages, notes)
+          let ownedNotes = loadedNotes.filter { $0.user == userID }.map(\.page)
+          data = try await Task.detached {
+            try LibraryCSVExport.coloringPages(loadedPages, books: books, notePageIDs: ownedNotes, timeZone: timeZone)
+          }.value
+        }
+      }
+      try checkWritable()
+      guard await client.isAuthenticated(as: userID) else { throw APIError.cancelled }
+      try checkWritable()
+      return data
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  func importProjectCSV(
+    _ plan: ProjectCSVImport,
+    onProgress: (Int) -> Void
+  ) async throws -> ProjectCSVImportResult {
+    do {
+      return try await runProjectCSVImport(plan, onProgress: onProgress)
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  private func runProjectCSVImport(
+    _ plan: ProjectCSVImport,
+    onProgress: (Int) -> Void
+  ) async throws -> ProjectCSVImportResult {
+    guard onlineWrites == 0 else { throw LibrarySessionError.onlineWriteInProgress }
+    try await beginOnlineWrite()
+    var needsRefresh = false
+    defer { endOnlineWrite(refreshLibrary: needsRefresh) }
+    let projects = try await csvProjects(includeTags: false)
+    var duplicates = ProjectCSVDuplicates(source: plan.source, projects: projects)
+    var lists: [ListKind: [String: String]] = [:]
+    var knownTags: [NamedRelationRecord]?
+    var result = ProjectCSVImportResult(skippedRows: plan.skipped, issues: plan.warnings)
+    for (index, row) in plan.projects.enumerated() {
+      if Task.isCancelled || !acceptsChanges {
+        result.unchecked = plan.projects.count - index
+        break
+      }
+      if duplicates.contains(row) {
+        result.duplicates += 1
+        onProgress(index + 1)
+        continue
+      }
+      needsRefresh = true
+      var sentProject = false
+      var savedProject = false
+      do {
+        let companyID = try await csvListID(row.company, kind: .company, lists: &lists)
+        let artistID = try await csvListID(row.artist, kind: .artist, lists: &lists)
+        sentProject = true
+        let saved: DiamondProjectRecord = try await csvCreate(
+          collection: "projects", body: row.createBody(userID: userID, companyID: companyID, artistID: artistID))
+        guard saved.user == userID else { throw APIError.decoding }
+        savedProject = true
+        result.imported += 1
+        analytics?.record(.created, collection: "projects", accountID: userID)
+        do { try await store.ingest(.diamond(saved), scope: scope) }
+        catch {
+          result.issues.append(.init(row: row.row, message: "Project saved. Refresh the library to see it on this device."))
+        }
+        var linked: Set<String> = []
+        var rejectedTags = 0
+        for tag in row.tags {
+          do {
+            guard let id = try await tagIDForImport(tag, kind: .diamondTag, known: &knownTags),
+              linked.insert(id).inserted else { continue }
+            let _: CSVCreatedLink = try await csvCreate(
+              collection: ListKind.diamondTag.usageCollection, body: ["project": saved.id, "tag": id])
+          } catch APIError.validation(_), APIError.conflict, APIError.notFound {
+            rejectedTags += 1
+          }
+        }
+        if rejectedTags > 0 {
+          result.issues.append(.init(row: row.row, message: "Project saved. Some tags could not be added."))
+        }
+      } catch {
+        if !savedProject { result.failed += 1 }
+        let apiError = error as? APIError
+        let uncertain = apiError?.leavesWriteUncertain == true
+        let message: String
+        if savedProject { message = "Project saved. Some tags may need to be added in the library." }
+        else if sentProject && uncertain { message = "Save could not be confirmed. Check your library before retrying." }
+        else { message = "Project couldn’t be imported. Check the row and try again." }
+        result.issues.append(.init(row: row.row, message: message))
+        if uncertain || apiError == .unauthenticated || apiError == .forbidden || error is CancellationError {
+          result.unchecked = plan.projects.count - index - 1
+          onProgress(index + 1)
+          if apiError == .unauthenticated || apiError == .forbidden {
+            // Expiration waits for active writes, so recovery runs after the defer.
+            Task { await recoverHistoryAuthentication(after: error) }
+          }
+          break
+        }
+      }
+      onProgress(index + 1)
+    }
+
+    if needsRefresh && acceptsChanges && !Task.isCancelled {
+      try? await loadLocal()
+      generation &+= 1
+    }
+    return result
+  }
+
+  private func csvProjects(includeTags: Bool) async throws -> [DiamondProjectRecord] {
+    let projects: [DiamondProjectRecord] = try await client.allRecords(
+      collection: "projects", filter: PocketBaseFilter.equals(.user, userID), sort: "-updated,id",
+      expand: includeTags ? "company,artist,project_tags_via_project.tag" : "company",
+      requiringUserID: userID)
+    try checkWritable()
+    return projects.filter { $0.user == userID }
+  }
+
+  private func csvListID(
+    _ name: String, kind: ListKind, lists: inout [ListKind: [String: String]]
+  ) async throws -> String? {
+    guard !name.isEmpty else { return nil }
+    let key = ProjectCSVDuplicates.normalized(name)
+    if lists[kind] == nil { lists[kind] = try await csvListIDs(kind) }
+    if let existing = lists[kind]?[key] { return existing }
+
+    do {
+      let record: NamedRelationRecord = try await csvCreate(
+        collection: kind.collection, body: kind.createBody(name: name, userID: userID))
+      lists[kind]?[key] = record.id
+      return record.id
+    } catch let error as APIError {
+      // Another client may have added the same name while this import was running.
+      switch error {
+      case .validation, .conflict:
+        lists[kind] = try await csvListIDs(kind)
+        if let existing = lists[kind]?[key] { return existing }
+      default: break
+      }
+      throw error
+    }
+  }
+
+  private func csvListIDs(_ kind: ListKind) async throws -> [String: String] {
+    let records: [NamedRelationRecord] = try await client.allRecords(
+      collection: kind.collection, filter: PocketBaseFilter.equals(.user, userID),
+      sort: "id", requiringUserID: userID)
+    return Dictionary(records.map { (ProjectCSVDuplicates.normalized($0.name), $0.id) },
+      uniquingKeysWith: { first, _ in first })
+  }
+
+  private func csvCreate<Record: Decodable & Sendable>(
+    collection: String, body: some Encodable & Sendable
+  ) async throws -> Record {
+    try checkWritable()
+    return try await client.create(
+      collection: collection, body: body,
+      canRefreshAuthentication: false, requiringUserID: userID)
+  }
+
+  private struct CSVCreatedLink: Decodable, Sendable {
+    let id: String
+  }
+
+  private struct CSVPageNote: Decodable, Sendable {
+    let user: String
+    let page: String
   }
 }

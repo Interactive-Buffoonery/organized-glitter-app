@@ -16,6 +16,7 @@ struct LibraryItemMetadata: Equatable {
 
   init(
     item: LibraryItem,
+    sortField: LibrarySort.Field? = nil,
     locale: Locale = .current,
     timeZone: TimeZone = .current
   ) {
@@ -32,7 +33,7 @@ struct LibraryItemMetadata: Equatable {
         size = nil
       }
       specifications = Self.join([size, project.drillShape?.capitalized])
-      lifecycle = Self.lifecycle(project, locale: locale, timeZone: timeZone)
+      lifecycle = Self.lifecycle(project, sortField: sortField, locale: locale, timeZone: timeZone)
     case .book(let book):
       maker = Self.join([book.expand?.publisher?.name])
       specifications =
@@ -51,14 +52,14 @@ struct LibraryItemMetadata: Equatable {
   }
 
   private static func lifecycle(
-    _ project: DiamondProjectRecord, locale: Locale, timeZone: TimeZone
+    _ project: DiamondProjectRecord, sortField: LibrarySort.Field?, locale: Locale, timeZone: TimeZone
   ) -> String {
     let added = ("Added", Optional(project.created))
     let purchased = ("Purchased", project.datePurchased)
     let received = ("Received", project.dateReceived)
     let started = ("Started", project.dateStarted)
     let finished = ("Finished", project.dateCompleted)
-    let candidates: [(String, String?)]
+    var candidates: [(String, String?)]
     switch DiamondStatus(rawValue: project.status) {
     case .wishlist: candidates = [added]
     case .purchased, .destashed, nil: candidates = [purchased, added]
@@ -66,6 +67,7 @@ struct LibraryItemMetadata: Equatable {
     case .progress, .onhold: candidates = [started, received, purchased, added]
     case .completed, .archived: candidates = [finished, started, received, purchased, added]
     }
+    if sortField == .purchase { candidates.insert(purchased, at: 0) }
     let format = Date.FormatStyle(
       locale: locale, calendar: Calendar(identifier: .gregorian), timeZone: timeZone
     ).year(.twoDigits).month(.defaultDigits).day(.defaultDigits)
@@ -79,7 +81,7 @@ struct LibraryItemMetadata: Equatable {
 }
 
 enum LibraryViewMode: String, CaseIterable, Identifiable {
-  case covers, compact, list
+  case covers, compact, list, table
 
   var id: String { rawValue }
   var title: String { rawValue.capitalized }
@@ -88,6 +90,7 @@ enum LibraryViewMode: String, CaseIterable, Identifiable {
     case .covers: "square.grid.2x2"
     case .compact: "square.grid.3x3"
     case .list: "list.bullet"
+    case .table: "tablecells"
     }
   }
 }

@@ -101,7 +101,7 @@
         return
       }
       let scenario = Self.scenario ?? "populated"
-      if url.path == "/api/stats/summary" || url.path == "/api/stats/coloring/summary" {
+      if url.path.hasPrefix("/api/stats/") {
         if scenario == "stats-offline" {
           client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
           return
@@ -109,11 +109,51 @@
         let year = Int(URLComponents(url: url, resolvingAgainstBaseURL: false)?
           .queryItems?.first(where: { $0.name == "year" })?.value ?? "") ?? 2026
         let coloring = url.path.contains("/coloring/")
-        let currentYear = Calendar(identifier: .gregorian).component(.year, from: .now)
+        let currentYear = StatsTimeScope.currentYear
+        let generatedAt = "2026-10-10T12:00:00.000Z"
+        let totalsByYear = coloring
+          ? [currentYear - 2: 6, currentYear - 1: 6, currentYear: 7]
+          : [currentYear - 2: 4, currentYear - 1: 2, currentYear: 5]
+        let count = totalsByYear[year, default: 0]
+        if url.path.hasSuffix("/completions/yearly") {
+          var cumulative = 0
+          let years = totalsByYear.sorted { $0.key < $1.key }.map { year, total in
+            cumulative += total
+            return ["year": year, "count": total, "cumulativeCount": cumulative]
+          }
+          respond(object: ["generatedAt": generatedAt, "total": cumulative, "years": Array(years.reversed())])
+          return
+        }
+        if url.path.hasSuffix("/completions") {
+          let previous = totalsByYear[year - 1, default: 0]
+          let months: [[String: Any]] = DateFormatter().shortMonthSymbols.enumerated().map { index, label in
+            ["month": index + 1, "label": label, "count": index == 0 ? count : 0,
+             "previousYearCount": index == 0 ? previous : 0,
+             "previousYearDelta": index == 0 ? count - previous : 0,
+             "averageCompletionDays": index == 0 ? 2.5 as Any : NSNull()]
+          }
+          respond(object: ["generatedAt": generatedAt, "year": year, "total": count, "months": months])
+          return
+        }
+        if url.path.hasSuffix("/completion-times") {
+          respond(object: coloring
+            ? ["averageBookDwellDays": 12, "averagePageCompletionDays": 2.5]
+            : ["averageStashDwellDays": 9, "averageTimeToStartDays": 14, "averageCompletionDays": 2.5])
+          return
+        }
+        if url.path.hasSuffix("/collection") {
+          respond(object: coloring
+            ? ["topPublishers": [["label": "Fictional Press", "count": 3]], "topIllustrators": [],
+               "topTags": [], "topMediums": [], "bookStatusSplit": [], "pageStatusSplit": [],
+               "completionBuckets": []]
+            : ["topCompanies": [["label": "Fictional Studio", "count": 4]], "topArtists": [],
+               "topTags": [], "drillShapeSplit": [], "kitCategorySplit": [], "sizeBuckets": []])
+          return
+        }
         let metrics: [String: Int] = coloring
-          ? ["totalBooks": 12, "completedPagesThisYear": 7, "activePages": 2,
+          ? ["totalBooks": 12, "completedPagesThisYear": count, "activePages": 2,
             "inStash": 4, "allTimeCompletedPages": 19, "wishlistSize": 3]
-          : ["totalKits": 24, "completedThisYear": year == currentYear ? 5 : 2,
+          : ["totalKits": 24, "completedThisYear": count,
             "inProgress": 3, "inStash": 8, "allTimeCompleted": 11, "wishlistSize": 4]
         var object: [String: Any] = [
           "generatedAt": "2026-10-10T12:00:00.000Z", "year": year, "metrics": metrics,
@@ -314,6 +354,11 @@
           collections["coloring_pages"]![index] = page
           return FixtureResponse(object: page, status: 200)
         }
+        if request.httpMethod == "POST", let path = request.url?.path,
+          path.hasPrefix("/api/coloring/pages/"), path.hasSuffix("/color-reference") {
+          let pageID = String(path.split(separator: "/").dropLast().last ?? "")
+          return updateColorReference(pageID: pageID, request: request)
+        }
         if request.url?.path == "/api/notes/latest" {
           return latestNotes(request: request)
         }
@@ -403,6 +448,10 @@
             ? (usesDesignData
               ? OverviewFixtureProtocol.designProgressNotes
               : OverviewFixtureProtocol.progressNoteItems) : [],
+          "crafting_activity": scenario == "design" ? [
+            ["id": "fixture-slot", "user": "preview-user",
+              "slot": OverviewFixtureProtocol.designNoteDate(daysAgo: 6) + " 20:00:00.000Z"],
+          ] : [],
           "coloring_page_progress_notes": hasContent && usesDesignData
             ? OverviewFixtureProtocol.designPageProgressNotes : [],
           "coloring_mediums": [
@@ -414,6 +463,13 @@
           var page = page
           page["mediums"] = [] as [String]
           return page
+        }
+        if ProcessInfo.processInfo.arguments.contains("-fixture-color-reference") {
+          collections[ColorReferenceRecord.collection] = [[
+            "id": "fixture-swatches", "page": "design-page-0", "user": "preview-user",
+            "notes": "Pencils for the leaves.",
+            "photos": ["fixture-strip-1.jpg", "fixture-strip-2.jpg"],
+          ]]
         }
         if ProcessInfo.processInfo.arguments.contains("-fixture-page-photo-actions"),
           var pages = collections["coloring_pages"], !pages.isEmpty {
@@ -479,7 +535,12 @@
           return FixtureResponse(object: ["message": "Fixture record not found"], status: 404)
         }
         var record = collections[collection]![index]
-        for field in patch.keys {
+        let kind = LocalRecordKind(rawValue: collection)
+        var fields = Set(patch.keys)
+        if let kind, !fields.isDisjoint(with: kind.lifecycleFields) {
+          fields.formUnion(kind.lifecycleFields)
+        }
+        for field in fields {
           let current = (record[field] ?? NSNull()) as? NSObject
           let previous = (base[field] ?? NSNull()) as? NSObject
           if current != previous {
@@ -487,7 +548,22 @@
               object: ["reason": "field_conflict", "record": record], status: 409)
           }
         }
-        for (field, value) in patch { record[field] = value }
+        let completionField = kind?.completionDateField ?? ""
+        let savedDay = DetailDateOnly.day(record[completionField] as? String)
+        for (field, value) in patch {
+          if field.hasPrefix("date_") || ["started_at", "completed_at", "revealed_at"].contains(field),
+            let day = value as? String, day.count == 10, DetailDateOnly.day(day) != nil
+          {
+            record[field] = day + " 00:00:00.000Z"
+          } else {
+            record[field] = value
+          }
+        }
+        if let newDay = DetailDateOnly.day(patch[completionField] as? String),
+          let status = record["status"] as? String
+        {
+          record["status"] = CompletionLifecycle.status(status, hasNewDate: newDay != savedDay)
+        }
         record["updated"] = "2026-09-19 15:00:00"
         collections[collection]![index] = record
         if collection == "coloring_pages", patch["mediums"] != nil {
@@ -585,6 +661,11 @@
           }
         case "coloring_mediums":
           record["user"] = "preview-user"
+        case CraftingDayMark.collection:
+          guard record["user"] as? String == "preview-user",
+            let day = record["day"] as? String, CraftingStreak.savedDay(day) == day,
+            collections[collection]?.contains(where: { $0["day"] as? String == day }) != true
+          else { return FixtureResponse(object: ["message": "Invalid fixture mark"], status: 400) }
         case "user_dashboard_settings", "randomizer_spins":
           break
         case ColorKeys.collection:
@@ -608,6 +689,42 @@
           synchronizePages(for: record)
         }
         return FixtureResponse(object: record, status: 200)
+      }
+
+      private func updateColorReference(pageID: String, request: URLRequest) -> FixtureResponse {
+        let collection = ColorReferenceRecord.collection
+        let upload = multipart(from: request)
+        var rows = collections[collection, default: []]
+        let previous = rows.first { $0["page"] as? String == pageID }
+        var record = previous ?? ["id": "fixture-swatches", "page": pageID, "user": "preview-user"]
+        var notes = record["notes"] as? String ?? ""
+        var photos = record["photos"] as? [String] ?? []
+        switch upload.fields["action"] {
+        case "notes":
+          guard upload.fields["baselineNotes"] == notes else {
+            return FixtureResponse(object: ["message": "Notes changed"], status: 409)
+          }
+          notes = upload.fields["notes"] ?? ""
+        case "remove":
+          photos.removeAll { $0 == upload.fields["filename"] }
+        case "photos":
+          if record["receipt"] as? String != upload.fields["requestId"] {
+            photos += upload.files["photos"] ?? []
+            record["receipt"] = upload.fields["requestId"]
+          }
+        default:
+          return FixtureResponse(object: ["message": "Invalid reference action"], status: 400)
+        }
+        rows.removeAll { $0["page"] as? String == pageID }
+        guard !notes.isEmpty || !photos.isEmpty else {
+          collections[collection] = rows
+          return FixtureResponse(object: ["reference": NSNull()], status: 200)
+        }
+        record["notes"] = notes
+        record["photos"] = photos
+        rows.append(record)
+        collections[collection] = rows
+        return FixtureResponse(object: ["reference": record], status: 200)
       }
 
       private func update(
@@ -734,7 +851,8 @@
         {
           return false
         }
-        for relation in ["book", "project"] + (collection == ColorKeys.collection ? ["page"] : []) {
+        let isPageColorCollection = [ColorKeys.collection, ColorReferenceRecord.collection].contains(collection)
+        for relation in ["book", "project"] + (isPageColorCollection ? ["page", "user"] : []) {
           if let value = equalityValue(field: relation, in: filter),
             item[relation] as? String != value
           {
@@ -973,8 +1091,10 @@
     }
 
     private static func designNoteDate(daysAgo: Int) -> String {
-      let date = Calendar.current.date(byAdding: .day, value: -daysAgo, to: .now) ?? .now
-      return DetailDateOnly.string(from: date)
+      var calendar = Calendar(identifier: .gregorian)
+      calendar.timeZone = TimeZone(identifier: "America/New_York")!
+      let date = calendar.date(byAdding: .day, value: -daysAgo, to: .now) ?? .now
+      return DetailDateOnly.string(from: date, timeZone: calendar.timeZone)
     }
 
     private static var designProgressNotes: [[String: Any]] {

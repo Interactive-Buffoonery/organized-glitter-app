@@ -42,6 +42,15 @@ struct LibraryItemMetadataTests {
       .lifecycle == "Added 12/1/25")
   }
 
+  @Test func purchaseSortShowsPurchaseDayOrFallsBackToTheStatusDate() {
+    func purchaseLabel(_ purchaseDate: String?) -> String {
+      LibraryItemMetadata(item: .diamond(project("completed", purchased: purchaseDate)),
+        sortField: .purchase, locale: locale, timeZone: timeZone).lifecycle
+    }
+    #expect(purchaseLabel("2026-01-02") == "Purchased 1/2/26")
+    #expect(purchaseLabel(nil) == "Finished 4/5/26")
+  }
+
   @Test func creditsAndSpecificationsOmitMissingParts() {
     let full = project("stash").withExpand(DiamondProjectExpand(
       company: NamedRelationRecord(id: "company", name: "Example Kits"),

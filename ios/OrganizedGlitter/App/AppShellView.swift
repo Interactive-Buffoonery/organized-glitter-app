@@ -51,7 +51,7 @@ struct AppShellView: View {
   let user: UserRecord
   let library: LibrarySession
 
-  @AppStorage private var showCraftingStreak: Bool
+  @AppStorage private var craftingStreakModeValue: String
 
   @Environment(\.scenePhase) private var scenePhase
 
@@ -78,8 +78,9 @@ struct AppShellView: View {
     self.client = client
     self.user = user
     self.library = library
-    _showCraftingStreak = AppStorage(
-      wrappedValue: false, CraftingStreak.preferenceKey(userID: user.id))
+    _craftingStreakModeValue = AppStorage(
+      wrappedValue: CraftingStreak.migrateMode(userID: user.id),
+      CraftingStreak.modeKey(userID: user.id))
     _protectedFiles = State(initialValue: ProtectedFileAccess(client: client))
     _accountPreferences = State(
       initialValue: AccountPreferencesModel(
@@ -105,15 +106,14 @@ struct AppShellView: View {
             logEditor: $homeLogEditor,
             loggedItemID: homeRevealedLoggedItemID,
             refreshGeneration: homeRefreshGeneration,
-            onLibraryRequest: { request in
-              libraryRequest = request
-              selectedTab =
-                request.section == .pages ? .search
-                : sizeClass == .regular ? .shelf(request.section, status: request.status) : .library
-            },
+            craftingStreak: craftingStreakMode.wrappedValue == .home ? streakView(for: .home) : nil,
+            onLibraryRequest: openLibrary,
             onNotesRequest: { selectedTab = .notes },
             onSessionExpired: { await model.expireSession() }
           )
+          .safeAreaInset(edge: .bottom) {
+            HomeIntroduction(model: model, preferences: accountPreferences, library: library)
+          }
           .navigationDestination(isPresented: isShowingAccount(in: .regular)) { accountView }
           .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -121,16 +121,6 @@ struct AppShellView: View {
                 isShowingAccount = true
               }
               .accessibilityIdentifier("account.open")
-            }
-            if showCraftingStreak {
-              ToolbarSpacer(.fixed, placement: .topBarLeading)
-              ToolbarItem(placement: .topBarLeading) {
-                CraftingStreakButton(
-                  library: library,
-                  timeZone: accountPreferences.user.timezone.flatMap { TimeZone(identifier: $0) }
-                    ?? .current,
-                  onNotesRequest: { selectedTab = .notes })
-              }
             }
             ToolbarItem(placement: .topBarTrailing) {
               CreateMenu(
@@ -177,6 +167,7 @@ struct AppShellView: View {
           NotesFeedView(
             library: library,
             verticals: accountPreferences.verticals,
+            craftingStreak: craftingStreakMode.wrappedValue == .notes ? streakView(for: .notes) : nil,
             onAddNote: presentNoteTargetPicker
           )
           .navigationDestination(for: LibraryItem.self) { item in
@@ -240,7 +231,7 @@ struct AppShellView: View {
       if phase == .active {
         Task {
           await accountPreferences.refreshAnalyticsPreference()
-          try? await library.refresh(force: true)
+          await library.requestPassiveRefresh(.activation)
         }
       }
     }
@@ -250,6 +241,7 @@ struct AppShellView: View {
       }
     }
     .onChange(of: library.generation) { _, _ in libraryRefresh.bump() }
+    .environment(\.noteDefaultTimeZone, accountTimeZone)
     .environment(\.pocketBaseClient, client)
     .environment(\.protectedFiles, protectedFiles)
     .environment(\.connectionAvailable, connectivity.connectionAvailable)
@@ -260,10 +252,15 @@ struct AppShellView: View {
       guard shouldPollAnalyticsPreference else { return }
       await accountPreferences.pollAnalyticsPreference(while: { shouldPollAnalyticsPreference })
     }
-    .task { try? await library.refresh() }
+    .task { await library.requestPassiveRefresh(.initial) }
     .task { await library.monitorConnectivity() }
     .task { await connectivity.monitor() }
-    .sheet(isPresented: isShowingAccount(in: .compact)) {
+    .onChange(of: model.hasPendingAccountEmailLink) { _, pending in
+      if pending && sizeClass == .compact { isShowingAccount = false }
+    }
+    .sheet(isPresented: isShowingAccount(in: .compact), onDismiss: {
+      model.setAccountSheetPresented(false)
+    }) {
       NavigationStack {
         accountView
           .toolbar {
@@ -273,13 +270,39 @@ struct AppShellView: View {
           }
       }
       .environment(\.connectionAvailable, connectivity.connectionAvailable)
+      .environment(\.pocketBaseClient, client)
+      .environment(\.protectedFiles, protectedFiles)
+      .onAppear { model.setAccountSheetPresented(true) }
     }
+  }
+
+  private var accountTimeZone: TimeZone {
+    accountPreferences.user.timezone.flatMap { TimeZone(identifier: $0) } ?? .autoupdatingCurrent
+  }
+
+  private var craftingStreakMode: Binding<CraftingStreakMode> {
+    Binding(
+      get: { CraftingStreakMode(rawValue: craftingStreakModeValue) ?? .off },
+      set: { craftingStreakModeValue = $0.rawValue })
   }
 
   private var accountView: some View {
     AccountView(
       appModel: model, library: library, client: client, preferences: accountPreferences,
-      showCraftingStreak: $showCraftingStreak)
+      craftingStreakMode: craftingStreakMode,
+      onLibraryRequest: openLibrary)
+  }
+
+  private func openLibrary(_ request: LibraryRequest) {
+    isShowingAccount = false
+    libraryRequest = request
+    if request.section == .pages {
+      selectedTab = .search
+    } else if sizeClass == .regular {
+      selectedTab = request.status.map { .shelf(request.section, status: $0) } ?? .craft(request.section)
+    } else {
+      selectedTab = .library
+    }
   }
 
   /// iPad pushes Account onto Home as its own page; iPhone keeps the sheet.
@@ -302,11 +325,24 @@ struct AppShellView: View {
       })
   }
 
+  private func streakView(for tab: AppTab) -> CraftingStreakView {
+    CraftingStreakView(
+      library: library, timeZone: accountTimeZone,
+      isVisible: selectedTab == tab && (tab != .home || homePath.isEmpty && !isShowingAccount),
+      onNotesRequest: tab == .home ? { selectedTab = .notes } : nil,
+      onAddNote: { presentNoteTargetPicker(initialDay: $0) })
+  }
+
   private func presentNoteTargetPicker() {
+    presentNoteTargetPicker(initialDay: nil)
+  }
+
+  private func presentNoteTargetPicker(initialDay: String?) {
     formDrawer.present(detents: [.medium, .large]) {
       NoteTargetPicker(
         library: library,
         verticals: accountPreferences.verticals,
+        initialDay: initialDay,
         onSaved: { libraryRefresh.bump() })
     }
   }
@@ -374,10 +410,5 @@ struct AppShellView: View {
       }
   }
 
-  private var syncAnnouncement: String? {
-    if !library.mediumAttempts.isEmpty { return "A medium save needs review. Check its result before saving again." }
-    if !library.conflicts.isEmpty { return "Some saved changes need your attention. Review." }
-    if library.pendingCount > 0 { return "Saved on this device. Waiting to sync." }
-    return library.syncMessage
-  }
+  private var syncAnnouncement: String? { library.syncAnnouncement }
 }

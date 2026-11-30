@@ -72,6 +72,7 @@ struct NotesFeedView: View {
 
   let library: LibrarySession
   let verticals: VerticalPreferences
+  let craftingStreak: CraftingStreakView?
   let onAddNote: () -> Void
 
   @State private var filters: NotesFilterModel
@@ -83,10 +84,13 @@ struct NotesFeedView: View {
   @State private var photos: [DetailPhoto] = []
 
   init(
-    library: LibrarySession, verticals: VerticalPreferences, onAddNote: @escaping () -> Void
+    library: LibrarySession, verticals: VerticalPreferences,
+    craftingStreak: CraftingStreakView? = nil,
+    onAddNote: @escaping () -> Void
   ) {
     self.library = library
     self.verticals = verticals
+    self.craftingStreak = craftingStreak
     self.onAddNote = onAddNote
     _filters = State(initialValue: NotesFilterModel(library: library))
   }
@@ -103,6 +107,7 @@ struct NotesFeedView: View {
             .foregroundStyle(theme.foreground)
             .accessibilityAddTraits(.isHeader)
         }
+        craftingStreak
 
         if availableCrafts.count > 1 {
           if dynamicTypeSize.isAccessibilitySize {

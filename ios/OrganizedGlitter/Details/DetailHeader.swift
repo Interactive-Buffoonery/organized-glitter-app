@@ -6,6 +6,8 @@ struct DetailStatusMenu<Status: RecordStatus>: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  @State private var pendingStatus: String?
+
   let current: String
   let model: LibraryItemDetailModel
   let onCollectionChanged: @MainActor @Sendable () async -> Void
@@ -54,15 +56,89 @@ struct DetailStatusMenu<Status: RecordStatus>: View {
     .accessibilityLabel("Status")
     .accessibilityValue(Status.label(for: current))
     .accessibilityIdentifier("detail.status")
+    .confirmCompletionStatus($pendingStatus, kind: model.item.localRecordKey.kind, onChange: save)
+    .onChange(of: formDrawer.isPresenting) { _, isPresenting in
+      if isPresenting { pendingStatus = nil }
+    }
   }
 
   private func select(_ status: String) {
+    guard !formDrawer.isPresenting else { return }
+    if CompletionLifecycle.needsConfirmation(
+      from: current, to: status, hasDate: model.item.completionDate?.nonEmpty != nil)
+    {
+      pendingStatus = status
+    } else {
+      save(status)
+    }
+  }
+
+  private func save(_ status: String) {
     guard !formDrawer.isPresenting else { return }
     Task {
       let changed = await model.setStatus(status)
       if changed || (model.unresolvedStatusWrite && model.unresolvedWriteState == .refreshed) {
         await onCollectionChanged()
       }
+    }
+  }
+}
+
+struct CompletionStatusPicker<Status: RecordStatus>: View {
+  @Binding var status: String
+  let savedStatus: String
+  let completionDate: Date?
+  let savedDate: Date?
+  let kind: LocalRecordKind
+  @State private var pendingStatus: String?
+
+  private var hasNewDate: Bool {
+    completionDate != nil && !DetailDateOnly.sameDay(completionDate, savedDate)
+  }
+
+  var body: some View {
+    let displayed = CompletionLifecycle.status(status, hasNewDate: hasNewDate)
+    Picker("Status", selection: Binding(get: { displayed }, set: select)) {
+      ForEach(Status.allCases, id: \.rawValue) { option in
+        Text(option.label).tag(option.rawValue)
+      }
+    }
+    .accessibilityValue(Status.label(for: displayed))
+    .accessibilityIdentifier("editor.status")
+    .confirmCompletionStatus($pendingStatus, kind: kind) { status = $0 }
+    if hasNewDate, displayed == "completed" {
+      Text("Clear the new completion date to choose another status.")
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+  }
+
+  private func select(_ next: String) {
+    if !hasNewDate, savedStatus == "completed",
+      CompletionLifecycle.needsConfirmation(from: status, to: next, hasDate: completionDate != nil)
+    {
+      pendingStatus = next
+    } else {
+      status = next
+    }
+  }
+}
+
+private extension View {
+  func confirmCompletionStatus(
+    _ pendingStatus: Binding<String?>, kind: LocalRecordKind,
+    onChange: @escaping (String) -> Void
+  ) -> some View {
+    let isPresented = Binding(
+      get: { pendingStatus.wrappedValue != nil },
+      set: { if !$0 { pendingStatus.wrappedValue = nil } })
+    return alert("Change from Completed?", isPresented: isPresented, presenting: pendingStatus.wrappedValue) { status in
+      Button("Keep Completed", role: .cancel) {}
+      Button("Change status") { onChange(status) }
+    } message: { _ in
+      let subject = kind.subject
+      let ending = kind == .book ? "." : " and this \(subject) still counts as finished."
+      Text("Did you mean to change this \(subject)'s status? The completion date will be kept" + ending)
     }
   }
 }

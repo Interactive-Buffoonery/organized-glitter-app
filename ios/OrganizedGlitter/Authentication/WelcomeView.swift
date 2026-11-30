@@ -113,7 +113,7 @@ struct WelcomeView: View {
           }
         case .verificationRequest(let email):
           if let client = model.client {
-            VerificationRequestView(client: client, initialEmail: email)
+            VerificationRequestView(client: client, initialEmail: email, openVerificationLink: model.open)
           } else {
             Text("Organized Glitter is not configured for verification.")
               .padding()

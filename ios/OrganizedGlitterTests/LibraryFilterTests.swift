@@ -55,6 +55,37 @@ struct LibraryFilterTests {
     #expect(model.sort == .titleDescending)
   }
 
+  @Test func quickViewsReplacePreviousFilters() throws {
+    let model = LibraryModel(library: try localFeatureLibrary())
+    model.filters.companyID = "company-a"
+    model.searchText = "flowers"
+    model.searchesNotesAndSource = true
+    model.apply(.finished, today: Date(timeIntervalSince1970: 1_750_000_000))
+    #expect(model.statusFilter == "completed")
+    #expect(model.filters == LibraryFilters(completionYear: 2025))
+    #expect(model.sort == .finishedNewest)
+    #expect(model.searchText.isEmpty)
+    #expect(!model.searchesNotesAndSource)
+    model.apply(.waiting)
+    #expect(model.filters.isEmpty)
+    #expect(model.statusFilter == "purchased")
+    #expect(model.sort == .purchasedOldest)
+  }
+
+  @Test func extendedSearchIncludesTheProjectSource() async throws {
+    let library = try localFeatureLibrary()
+    var record = project("one", company: "company-a")
+    record.sourceURL = "https://example.com/waterlilies"
+    try await library.store.ingest(.diamond(record), scope: library.scope)
+    let model = LibraryModel(library: library)
+    model.searchText = "waterlilies"
+    await model.load()
+    #expect(model.items.isEmpty)
+    model.searchesNotesAndSource = true
+    await model.load()
+    #expect(model.items.map(\.recordID) == ["one"])
+  }
+
   @Test func missingLabelsDoNotPreventFilteringByRelationID() {
     let record = project("one", company: "company-a").withExpand(nil)
     let options = LibraryFilterOptions(items: [.diamond(record)], section: .diamonds,
@@ -99,6 +130,19 @@ struct LibraryFilterTests {
     model.filters.tagIDs = ["tag-a"]
     await model.load()
     #expect(model.items.isEmpty)
+  }
+
+  @Test func mysteryFilterUsesOnlyExplicitlyMarkedBooks() {
+    var record = book("one", publisher: "publisher", illustrator: "artist", tags: [])
+    let filters = LibraryFilters(mysteryOnly: true)
+    #expect(filters.identity != LibraryFilters().identity)
+    #expect(filters.activeFacets == ["Mystery books only"])
+    #expect(!filters.matches(.book(record)))
+    record.isMystery = false
+    #expect(!filters.matches(.book(record)))
+    record.isMystery = true
+    #expect(filters.matches(.book(record)))
+    #expect(!LibraryFilters(mysteryOnly: true, publisherIDs: ["other"]).matches(.book(record)))
   }
 
   @Test func badgeCountsFacetsInsteadOfSelectedIDs() {
@@ -179,12 +223,177 @@ struct LibraryFilterTests {
     #expect(model.filters.isEmpty)
   }
 
+  @Test func diamondVisibilityDefaultsAndExplicitShelves() async throws {
+    let library = try localFeatureLibrary()
+    for record in [
+      project("full", company: "company-a"),
+      project("mini", company: "company-a", kitCategory: "mini"),
+      project("archived", company: "company-a", status: "archived"),
+      project("destashed", company: "company-a", status: "destashed"),
+    ] {
+      try await library.store.ingest(.diamond(record), scope: library.scope)
+    }
+    let model = LibraryModel(library: library)
+    await model.load()
+    #expect(model.items.map(\.recordID) == ["mini", "full"])
+    #expect(model.allStatusCount == 2)
+    #expect(model.statusCounts["archived"] == 1)
+    #expect(model.statusCounts["destashed"] == 1)
+
+    model.filters.includeArchived = true
+    model.filters.includeDestashed = true
+    model.filters.includeMiniKits = false
+    await model.load()
+    #expect(model.items.map(\.recordID) == ["full", "archived", "destashed"])
+    #expect(model.allStatusCount == 3)
+    #expect(model.statusCounts["wishlist"] == 1)
+
+    model.apply(LibraryRequest(section: .diamonds, status: "archived"))
+    await model.load()
+    #expect(model.items.map(\.recordID) == ["archived"])
+    #expect(model.filters.isEmpty)
+    #expect(model.library.shelfCounts(for: .diamonds)["destashed"] == 1)
+  }
+
+  @Test func bookStatusSelectionCombinesStatusesAndRetainsShelfHandoffs() async throws {
+    let library = try localFeatureLibrary()
+    for status in ["purchased", "in_progress", "completed", "archived", "destashed"] {
+      try await library.store.ingest(.book(featureBook(status, title: status, status: status)),
+        scope: library.scope)
+    }
+    let model = LibraryModel(library: library)
+    model.select(.books)
+    await model.load()
+    #expect(model.sort == .addedNewest)
+    #expect(model.shelves.map(\.status) == ["in_progress", "purchased", "completed"])
+    #expect(model.allStatusCount == 3)
+
+    model.filters.includeArchived = true
+    model.filters.includeDestashed = true
+    await model.load()
+    #expect(model.allStatusCount == 5)
+    let includeAll = model.listingIdentity
+    model.selectedStatuses = ["purchased", "completed"]
+    await model.load()
+    #expect(model.listingIdentity != includeAll)
+    #expect(model.filters.isEmpty)
+    #expect(!model.isShelved)
+    #expect(model.items.map(\.recordID) == ["completed", "purchased"])
+
+    model.apply(LibraryRequest(section: .books, status: "destashed"))
+    await model.load()
+    #expect(model.selectedStatuses == ["destashed"])
+    #expect(model.items.map(\.recordID) == ["destashed"])
+  }
+
+  @Test func dateSortKeepsUndatedLastAcrossPagesInEitherDirection() async throws {
+    let library = try localFeatureLibrary()
+    for index in 0..<31 {
+      let record = project("missing-\(index)", company: "company-a",
+        status: index.isMultiple(of: 2) ? "wishlist" : "purchased")
+      try await library.store.ingest(.diamond(record), scope: library.scope)
+    }
+    let dated = [
+      ("old", "2025-01-10"),
+      ("'alpha", "2026-01-10"),
+      ("zulu", "2026-01-10"),
+    ]
+    for (id, date) in dated {
+      var record = project(id, company: "company-a", status: "stash")
+      record.dateReceived = date
+      try await library.store.ingest(.diamond(record), scope: library.scope)
+    }
+    let model = LibraryModel(library: library)
+    for (sort, titleOrder) in [
+      (LibrarySort.receivedNewest, ["zulu", "'alpha", "old"]),
+      (.receivedOldest, ["old", "'alpha", "zulu"]),
+    ] {
+      model.sort = sort
+      await model.load()
+      #expect(model.datedItemCount == 3)
+      #expect(model.undatedCount == 31)
+      #expect(model.items.prefix(3).map(\.recordID) == titleOrder)
+      #expect(model.items.count == 30)
+      #expect(model.canLoadMore)
+      await model.load(reset: false)
+      #expect(model.datedItemCount == 3)
+      #expect(model.items.dropFirst(3).count == 31)
+      #expect(!model.canLoadMore)
+    }
+  }
+
+  @Test func diamondAttributesUseStatusOrderAndKeepMissingValuesLast() async throws {
+    let library = try localFeatureLibrary()
+    let records = [
+      project("without", company: "company-a", status: "purchased", width: 0).withExpand(nil),
+      project("alpha", company: "company-a", status: "wishlist", width: 32),
+      project("beta", company: "company-b", status: "progress", width: 18),
+    ]
+    for record in records {
+      try await library.store.ingest(.diamond(record), scope: library.scope)
+    }
+    let model = LibraryModel(library: library)
+    for (sort, expected) in [
+      (LibrarySort.statusAscending, ["alpha", "without", "beta"]),
+      (.statusDescending, ["beta", "without", "alpha"]),
+      (.widthAscending, ["beta", "alpha", "without"]),
+      (.widthDescending, ["alpha", "beta", "without"]),
+      (.companyDescending, ["beta", "alpha", "without"]),
+      (.artistAscending, ["alpha", "beta", "without"]),
+    ] {
+      model.sort = sort
+      await model.load()
+      #expect(model.items.map(\.recordID) == expected)
+    }
+
+    model.sort = .recentlyUpdated
+    await model.load()
+    #expect(model.isShelved)
+    #expect(model.items.map(\.recordID) == ["beta", "without", "alpha"])
+    model.usesTableLayout = true
+    await model.load()
+    #expect(!model.isShelved)
+    #expect(model.items.map(\.recordID) == ["without", "beta", "alpha"])
+  }
+
+  @Test func bookSortsUseCreatedPublisherIDCompletionAndActivity() async throws {
+    let library = try localFeatureLibrary()
+    var first = book("alpha", publisher: "publisher-z", illustrator: "artist", tags: [],
+      created: "2026-02-01", completion: 75)
+    first.lastActivityAt = "2026-04-01"
+    var second = book("beta", publisher: "publisher-a", illustrator: "artist", tags: [],
+      created: "2026-03-01", completion: 20)
+    second.lastActivityAt = "2026-05-01"
+    let missing = book("gamma", publisher: "", illustrator: "artist", tags: [],
+      created: "2026-01-01")
+    for record in [first, second, missing] {
+      try await library.store.ingest(.book(record), scope: library.scope)
+    }
+    let model = LibraryModel(library: library)
+    model.select(.books)
+    for (sort, expected) in [
+      (LibrarySort.addedNewest, ["beta", "alpha", "gamma"]),
+      (.addedOldest, ["gamma", "alpha", "beta"]),
+      (.publisherAscending, ["gamma", "beta", "alpha"]),
+      (.publisherDescending, ["alpha", "beta", "gamma"]),
+      (.completionDescending, ["alpha", "beta", "gamma"]),
+      (.completionAscending, ["gamma", "beta", "alpha"]),
+      (.activityNewest, ["beta", "alpha", "gamma"]),
+      (.activityOldest, ["gamma", "alpha", "beta"]),
+    ] {
+      model.sort = sort
+      await model.load()
+      #expect(model.items.map(\.recordID) == expected)
+    }
+  }
+
   private func project(_ id: String, company: String, tags: [String] = [],
-    user: String = "feature-user") -> DiamondProjectRecord
+    user: String = "feature-user", status: String = "wishlist", kitCategory: String = "full",
+    width: Double? = nil) -> DiamondProjectRecord
   {
     DiamondProjectRecord(id: id, title: id, user: user, company: company,
-      artist: "artist-a", status: "wishlist", kitCategory: "full", drillShape: "round",
-      generalNotes: nil, width: nil, height: nil, image: nil, dateStarted: nil,
+      artist: "artist-a", status: status, kitCategory: kitCategory, drillShape: "round",
+      generalNotes: nil, width: width, height: nil, image: nil, dateStarted: nil,
       dateCompleted: "2025-12-31 23:59:59.000Z", created: "2026-01-01", updated: "2026-01-01",
       expand: DiamondProjectExpand(company: NamedRelationRecord(id: company, name: "Same company"),
         artist: NamedRelationRecord(id: "artist-a", name: "Same artist"),
@@ -193,12 +402,12 @@ struct LibraryFilterTests {
   }
 
   private func book(_ id: String, publisher: String, illustrator: String,
-    tags: [String]) -> ColoringBookRecord
+    tags: [String], created: String = "2026-01-01", completion: Double? = nil) -> ColoringBookRecord
   {
     ColoringBookRecord(id: id, user: "feature-user", title: id, series: nil,
-      status: "purchased", totalPages: 40, completedPages: nil, completionPercentage: nil,
+      status: "purchased", totalPages: 40, completedPages: nil, completionPercentage: completion,
       coverImage: nil, publisher: publisher, illustrator: illustrator,
-      created: "2026-01-01", updated: "2026-01-01",
+      created: created, updated: "2026-01-01",
       expand: ColoringBookExpand(publisher: NamedRelationRecord(id: publisher, name: "Same publisher"),
         illustrator: NamedRelationRecord(id: illustrator, name: "Same illustrator"),
         bookTags: tags.map { ColoringBookTagRecord(id: "link-\($0)",

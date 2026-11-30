@@ -10,7 +10,8 @@ struct AccountView: View {
   let library: LibrarySession
   let client: PocketBaseClient
   @Bindable var preferences: AccountPreferencesModel
-  @Binding var showCraftingStreak: Bool
+  @Binding var craftingStreakMode: CraftingStreakMode
+  let onLibraryRequest: (LibraryRequest) -> Void
   @State private var passwordAuthenticationEnabled: Bool?
 
   var body: some View {
@@ -25,6 +26,12 @@ struct AccountView: View {
         }
 
         AccountSection(title: "Profile") {
+          NavigationLink {
+            AccountAvatarView(appModel: appModel, library: library, preferences: preferences)
+          } label: {
+            AccountNavigationRow { Text("Profile photo") }
+          }
+
           NavigationLink {
             ProfileNameView(preferences: preferences)
           } label: {
@@ -118,47 +125,58 @@ struct AccountView: View {
           title: "Crafts",
           footer: "At least one craft must be enabled. Turning off a craft hides that craft's Library and Create choices, but does not delete any data."
         ) {
-          Toggle(
-            "Diamond painting",
-            isOn: verticalBinding(\.diamondPainting)
-          )
-          .disabled(preferences.isBusy || (preferences.verticals.diamondPainting && !preferences.verticals.coloringBooks))
-          .accessibilityLabel("Enable diamond painting")
-
-          Toggle(
-            "Coloring",
-            isOn: verticalBinding(\.coloringBooks)
-          )
-          .disabled(preferences.isBusy || (preferences.verticals.coloringBooks && !preferences.verticals.diamondPainting))
-          .accessibilityLabel("Enable coloring")
+          AccountCraftToggles(preferences: preferences)
         }
 
         AccountSection {
           NavigationLink {
             ManageListsView(
-              library: library, userID: preferences.user.id,
-              verticals: preferences.verticals)
+              library: library, verticals: preferences.verticals,
+              onLibraryRequest: onLibraryRequest)
           } label: {
             AccountNavigationRow {
-              Label("Manage lists", systemImage: "list.bullet")
+              Label {
+                VStack(alignment: .leading, spacing: 8) {
+                  Text("Customize your library")
+                    .fixedSize(horizontal: false, vertical: true)
+                  Text("Edit the artists, companies, tags, and other categories you use in your library.")
+                    .font(.karla(.subheadline))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+              } icon: {
+                Image(systemName: "list.bullet")
+              }
             }
           }
+
+          NavigationLink {
+            AccountDataView(library: library, timezone: preferences.user.timezone)
+          } label: {
+            AccountNavigationRow {
+              Label("Data", systemImage: "tray.and.arrow.up")
+            }
+          }
+          .accessibilityIdentifier("account.data")
         }
 
-        AccountSection(title: "Home") {
-          Toggle("Show crafting streak", isOn: Binding(
-            get: { showCraftingStreak },
-            set: { enabled in
-              guard AccountPreferenceInteraction.changed(from: showCraftingStreak, to: enabled)
-              else { return }
-              showCraftingStreak = enabled
+        AccountSection(title: "Crafting streak", footer: "Lets you track your consecutive crafting days!") {
+          Picker("Crafting streak", selection: Binding(
+            get: { craftingStreakMode },
+            set: { mode in
+              guard mode != craftingStreakMode else { return }
+              craftingStreakMode = mode
               library.captureAnalytics(
                 .accountUpdated,
                 properties: ["setting": AnalyticsAccountSetting.craftingStreak.rawValue])
             }
-          ))
-            .accessibilityLabel("Show crafting streak")
-            .accessibilityIdentifier("account.showCraftingStreak")
+          )) {
+            ForEach(CraftingStreakMode.allCases) { mode in
+              Text(mode.title).tag(mode)
+            }
+          }
+          .pickerStyle(.menu)
+          .accessibilityIdentifier("account.craftingStreak")
         }
 
         AccountSection(title: "Privacy") {
@@ -220,14 +238,17 @@ struct AccountView: View {
         AccountSection(title: "Help and legal") {
           Link("Support", destination: AccountLinks.support)
             .accessibilityLabel("Email Organized Glitter support")
-          Link("Send feedback", destination: AccountLinks.feedback)
-            .accessibilityLabel("Email Organized Glitter feedback")
+          NavigationLink {
+            AccountFeedbackView(appModel: appModel, library: library)
+          } label: {
+            AccountNavigationRow { Text("Send feedback") }
+          }
           Link("Privacy", destination: AccountLinks.privacy)
             .accessibilityLabel("Open privacy policy")
           Link("Terms", destination: AccountLinks.terms)
             .accessibilityLabel("Open terms of service")
           NavigationLink {
-            AppInformationView()
+            AppInformationView(library: library)
           } label: {
             AccountNavigationRow { Text("App information") }
           }
@@ -359,16 +380,7 @@ struct AccountView: View {
     Task { _ = await preferences.updateTimezone(identifier) }
   }
 
-  private func verticalBinding(_ keyPath: WritableKeyPath<VerticalPreferences, Bool>) -> Binding<Bool> {
-    Binding(
-      get: { preferences.verticals[keyPath: keyPath] },
-      set: { enabled in
-        var next = preferences.verticals
-        next[keyPath: keyPath] = enabled
-        Task { _ = await preferences.updateVerticals(next) }
-      }
-    )
-  }
+
 }
 
 enum AccountPreferenceInteraction {

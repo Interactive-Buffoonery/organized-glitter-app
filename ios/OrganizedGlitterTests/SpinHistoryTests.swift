@@ -144,7 +144,9 @@ struct SpinHistoryTests {
     library.onAuthenticationFailure = { recoveries += 1 }
     HistoryProtocol.getStatus = 401
     HistoryProtocol.refreshStatus = 403
-    await #expect(throws: APIError.forbidden) { _ = try await library.statsSnapshot(year: 2026) }
+    await #expect(throws: APIError.forbidden) {
+      _ = try await library.statsReports(selection: .init(craft: .diamond, time: .year(2026)))
+    }
     #expect(recoveries == 1)
     #expect(HistoryProtocol.refreshCount == 1)
   }
@@ -414,6 +416,64 @@ struct SpinHistoryTests {
     #expect(library.spinHistoryFailures().isEmpty)
   }
 
+  @Test func savesASectionToTheAcknowledgedSpin() async throws {
+    let library = try await makeLibrary()
+    let selection = try draw(library)
+    #expect(await library.recordSpin(selection: selection, completedAt: .now) == .saved("spin"))
+    let section = RandomizerSection.size(width: 4, height: 5, estimatedDiamonds: 337)
+    try await library.saveRandomizerSection(section, selection: selection)
+    #expect(library.spinHistory.first?.section == section)
+    #expect(library.spinHistory.first?.optionCount == 1)
+    #expect(HistoryProtocol.postCount == 1)
+    let patch = try #require(HistoryProtocol.lastPatch)
+    #expect(patch.path.hasSuffix("/randomizer_spins/records/spin"))
+    let body = try #require(JSONSerialization.jsonObject(with: patch.body) as? [String: Any])
+    #expect(Set(body.keys) == ["metadata"])
+    let metadata = try #require(body["metadata"] as? [String: Any])
+    let persisted = try #require(metadata["section"] as? [String: Double])
+    #expect(persisted == ["widthCm": 4, "heightCm": 5, "estimatedDiamonds": 337])
+  }
+
+  @Test func nextUpMergesModesAndClearsOnlyTheExpectedPin() async throws {
+    let library = try await makeLibrary()
+    await library.loadRandomizerNextUp()
+    #expect(library.randomizerNextUp == RandomizerNextUp())
+    let diamond = try draw(library).winner
+    let book = try draw(library, mode: .book).winner
+    await library.setRandomizerNextUp(mode: .diamond, candidate: diamond, clearingID: nil, verticals: verticals)
+    await library.setRandomizerNextUp(mode: .book, candidate: book, clearingID: nil, verticals: verticals)
+    await library.loadRandomizerNextUp()
+    #expect(library.randomizerNextUp?[.diamond]?.id == "project")
+    #expect(library.randomizerNextUp?[.book]?.href == "/coloring/book")
+    let patch = try #require(HistoryProtocol.lastPatch)
+    #expect(patch.path.hasSuffix("/user_dashboard_settings/records/settings"))
+    let body = try #require(JSONSerialization.jsonObject(with: patch.body) as? [String: Any])
+    #expect(Set(body.keys) == ["randomizer_next_up"])
+    await library.setRandomizerNextUp(mode: .diamond, candidate: nil,
+      clearingID: "stale-pin", verticals: verticals)
+    #expect(library.randomizerNextUp?[.diamond]?.id == "project")
+    await library.setRandomizerNextUp(mode: .diamond, candidate: nil,
+      clearingID: "project", verticals: verticals)
+    await library.loadRandomizerNextUp()
+    #expect(library.randomizerNextUp?[.diamond] == nil)
+    #expect(library.randomizerNextUp?[.book]?.id == "book")
+    try await library.close(removingData: false)
+    #expect(library.randomizerNextUp == nil)
+  }
+
+  @Test func settingsReadKeepsValidPinsWhenOneModeIsMalformed() throws {
+    let body = Data("""
+      {"id":"settings","user":"feature-user","randomizer_next_up":{"version":1,"targets":{
+        "diamond":42,
+        "coloring-book":{"id":"book","mode":"coloring-book","targetType":"coloring_book",
+          "title":"Book","subtitle":"","href":"/coloring/book","savedAt":"2026-11-29T00:00:00Z"}
+      }}}
+      """.utf8)
+    let settings = try JSONDecoder().decode(RandomizerNextUpSettings.self, from: body)
+    #expect(settings.preferences[.diamond] == nil)
+    #expect(settings.preferences[.book]?.id == "book")
+  }
+
   private func draw(_ library: LibrarySession, mode: RandomizerMode = .diamond) throws -> RandomizerSelection {
     let model = LibraryRandomizer(library: library)
     let id = try #require(model.beginSelection(mode: mode, verticals: verticals))
@@ -457,6 +517,8 @@ private final class HistoryProtocol: URLProtocol, @unchecked Sendable {
     var holdReads = false
     var holdPosts = false
     var pending: [(HistoryProtocol, Int, String)] = []
+    var lastPatch: (path: String, body: Data)?
+    var settingsRow = #"{"id":"settings","user":"feature-user"}"#
   }
   private static let state = State()
   static var refreshCount: Int { state.lock.withLock { state.refreshCount } }
@@ -489,6 +551,7 @@ private final class HistoryProtocol: URLProtocol, @unchecked Sendable {
     get { state.lock.withLock { state.holdPosts } }
     set { state.lock.withLock { state.holdPosts = newValue } }
   }
+  static var lastPatch: (path: String, body: Data)? { state.lock.withLock { state.lastPatch } }
   static var pendingCount: Int { state.lock.withLock { state.pending.count } }
   static func reset() {
     state.lock.withLock {
@@ -499,6 +562,8 @@ private final class HistoryProtocol: URLProtocol, @unchecked Sendable {
       state.holdReads = false
       state.holdPosts = false
       state.pending = []
+      state.lastPatch = nil
+      state.settingsRow = #"{"id":"settings","user":"feature-user"}"#
     }
   }
   static func releaseFirst(body: String? = nil) {
@@ -517,6 +582,23 @@ private final class HistoryProtocol: URLProtocol, @unchecked Sendable {
         if Self.state.refreshStatus == 200 { Self.state.getStatus = 200 }
         return (Self.state.refreshStatus,
           #"{"token":"refreshed-token","record":{"id":"feature-user","verified":true}}"#, false)
+      } else if request.httpMethod == "PATCH" {
+        let path = request.url!.path
+        let data = request.bodyData
+        Self.state.lastPatch = (path, data)
+        let settings = path.contains("user_dashboard_settings")
+        let original = settings ? Self.state.settingsRow : SpinHistoryTests.row
+        guard var row = (try? JSONSerialization.jsonObject(with: Data(original.utf8))) as? [String: Any],
+          let patch = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return (400, "{}", false) }
+        row.merge(patch) { _, value in value }
+        guard let encoded = try? JSONSerialization.data(withJSONObject: row)
+        else { return (400, "{}", false) }
+        let body = String(decoding: encoded, as: UTF8.self)
+        if settings { Self.state.settingsRow = body }
+        return (200, body, false)
+      } else if request.url!.path.hasSuffix("/user_dashboard_settings/records") {
+        return (200, "{\"page\":1,\"perPage\":1,\"totalPages\":1,\"totalItems\":1,\"items\":[\(Self.state.settingsRow)]}", false)
       } else if request.httpMethod == "POST" {
         Self.state.postCount += 1
         return (Self.state.postStatus, SpinHistoryTests.row, Self.state.holdPosts)

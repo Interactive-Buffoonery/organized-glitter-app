@@ -6,9 +6,9 @@ struct LibrarySyncStatusView: View {
   let library: LibrarySession
 
   var body: some View {
-    if library.isSyncing || library.pendingCount > 0 || library.syncMessage != nil {
+    if library.showsSyncProgress || library.syncNotice != nil {
       HStack(spacing: 12) {
-        if library.isSyncing { ProgressView().accessibilityLabel("Synchronizing library") }
+        if library.showsSyncProgress { ProgressView().accessibilityLabel("Synchronizing library") }
         Text(message)
           .font(.karla(.footnote))
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -34,19 +34,7 @@ struct LibrarySyncStatusView: View {
   }
 
   private var message: String {
-    if !library.mediumAttempts.isEmpty {
-      return "A medium save needs review. Its recovery request is kept on this device."
-    }
-    if !library.conflicts.isEmpty {
-      return "\(library.conflicts.count) saved item\(library.conflicts.count == 1 ? "" : "s") need review. Your edits are still on this device."
-    }
-    if library.isSyncing { return "Synchronizing your saved changes…" }
-    if library.pendingCount > 0 {
-      let count = library.pendingCount
-      return "\(count) item\(count == 1 ? "" : "s") saved on this device and waiting to sync."
-        + (library.syncMessage.map { " \($0)" } ?? "")
-    }
-    if let message = library.syncMessage { return message }
+    if let notice = library.syncNotice { return notice }
     return "Synchronizing your library…"
   }
 

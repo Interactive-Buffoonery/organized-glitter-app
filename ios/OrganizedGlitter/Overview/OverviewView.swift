@@ -8,8 +8,14 @@ final class OverviewModel {
   let library: LibrarySession
   var userID: String { library.userID }
 
-  /// In-progress projects and pages, most recently logged first.
-  var items: [LibraryItem] = []
+  private var activeItems: [LibraryItem] = []
+  private var latestNoteCreated: [String: String] = [:]
+  private var bookTitles: [String: String] = [:]
+  private(set) var items: [LibraryItem] = []
+  private(set) var snapshot = OverviewSnapshot()
+  var sort = OverviewSort.recentActivity {
+    didSet { if oldValue != sort { sortItems() } }
+  }
   /// Latest progress-note date and text by record id.
   var latestNoteDates: [String: String] = [:]
   var latestNoteTexts: [String: String] = [:]
@@ -33,12 +39,14 @@ final class OverviewModel {
         if case .diamond(let project) = item, project.user == userID { return project }
         return nil
       }
+      var pageCounts: [String: Int] = [:]
+      for case .book(let book) in library.items where book.user == userID {
+        pageCounts[book.id] = book.totalPages
+      }
       let pages = library.items.compactMap { item -> ColoringPageRecord? in
-        if case .page(let page) = item { return page }
+        if case .page(let page) = item, pageCounts[page.book] != nil { return page }
         return nil
       }
-      var pageCounts: [String: Int] = [:]
-      for case .book(let book) in library.items { pageCounts[book.id] = book.totalPages }
       let projectIDs = Set(projects.map(\.id))
       let pageIDs = Set(pages.map(\.id))
       var latest: [String: (date: String, created: String, content: String)] = [:]
@@ -52,36 +60,50 @@ final class OverviewModel {
       for note in library.coloringPageProgressNotes where pageIDs.contains(note.page) {
         keep(note.page, date: note.date, created: note.created, content: note.content)
       }
-      let dates = latest.mapValues(\.date)
-      let created = latest.mapValues(\.created)
-      let active =
-        projects.filter { $0.status == "progress" }.map(LibraryItem.diamond)
+      activeItems = projects.filter { $0.status == "progress" }.map(LibraryItem.diamond)
         + pages.filter { $0.status == "in_progress" }.map(LibraryItem.page)
-      // Up to ten of each craft, so hiding either one never empties Home.
-      var perCraft: [LibrarySection: Int] = [:]
-      let ordered = Self.continueOrder(active, latestNoteDates: dates, noteCreated: created)
-        .filter { item in
-          perCraft[item.section, default: 0] += 1
-          return perCraft[item.section, default: 0] <= 10
-        }
+      snapshot = OverviewSnapshot(items: projects.map(LibraryItem.diamond) + pages.map(LibraryItem.page))
       bookPageCounts = pageCounts
+      bookTitles = library.ownedBookTitles()
       latestNoteTexts = latest.mapValues(\.content)
+      latestNoteCreated = latest.mapValues(\.created)
       withAnimation(animation) {
-        latestNoteDates = dates
-        items = ordered
+        latestNoteDates = latest.mapValues(\.date)
+        sortItems()
       }
       hasLoaded = true
     } catch APIError.unauthenticated {
       errorMessage = APIError.unauthenticated.overviewMessage
       await onSessionExpired?()
     } catch {
+      guard !Task.isCancelled, error as? APIError != .cancelled else { return }
       errorMessage = error.overviewMessage
     }
   }
 
   func refresh() async {
-    do { try await library.refresh() } catch { errorMessage = error.overviewMessage }
-    await load()
+    do {
+      try await library.refresh()
+      await load()
+    } catch APIError.unauthenticated {
+      errorMessage = APIError.unauthenticated.overviewMessage
+      await onSessionExpired?()
+    } catch {
+      guard !Task.isCancelled, error as? APIError != .cancelled else { return }
+      errorMessage = error.overviewMessage
+    }
+  }
+
+  private func sortItems() {
+    // Keep the Home preview bounded after sorting the full activity list.
+    var perCraft: [LibrarySection: Int] = [:]
+    items = Self.continueOrder(
+      activeItems, latestNoteDates: latestNoteDates, noteCreated: latestNoteCreated,
+      sort: sort, bookTitles: bookTitles
+    ).filter { item in
+      perCraft[item.section, default: 0] += 1
+      return perCraft[item.section, default: 0] <= 10
+    }
   }
 
   /// Most recently logged first, then most recently started; records with
@@ -89,7 +111,8 @@ final class OverviewModel {
   /// logged today outranks a start or an edit today, and same-day notes
   /// compare by when they were created.
   static func continueOrder(
-    _ items: [LibraryItem], latestNoteDates: [String: String], noteCreated: [String: String]
+    _ items: [LibraryItem], latestNoteDates: [String: String], noteCreated: [String: String],
+    sort: OverviewSort = .recentActivity, bookTitles: [String: String] = [:]
   ) -> [LibraryItem] {
     func key(_ item: LibraryItem) -> String {
       if let note = latestNoteDates[item.recordID] {
@@ -103,7 +126,24 @@ final class OverviewModel {
         }
       return started?.nonEmpty.map { String($0.prefix(10)) } ?? item.updated
     }
-    return items.sorted { key($0) > key($1) }
+    func name(_ item: LibraryItem) -> String {
+      if case .page(let page) = item {
+        return "\(bookTitles[page.book] ?? page.expand?.book?.title ?? "Coloring") \(page.pageNumber)"
+      }
+      return item.title
+    }
+    return items.sorted { left, right in
+      if sort == .nameAscending || sort == .nameDescending {
+        let comparison = name(left).localizedStandardCompare(name(right))
+        if comparison != .orderedSame {
+          return comparison == (sort == .nameAscending ? .orderedAscending : .orderedDescending)
+        }
+      }
+      let leftKey = key(left)
+      let rightKey = key(right)
+      if leftKey == rightKey { return left.id < right.id }
+      return sort == .oldestActivity ? leftKey < rightKey : leftKey > rightKey
+    }
   }
 
   /// "Logged today", "Logged yesterday", "Logged 3 days ago", then a date.
@@ -139,9 +179,12 @@ struct OverviewView: View {
   @Environment(\.theme) private var theme
 
   @State private var model: OverviewModel
+  @AppStorage private var craft: CraftScope
+  @AppStorage private var sort: OverviewSort
   @Binding private var logEditor: LibraryItemDetailModel?
   let loggedItemID: LibraryItem.ID?
   let refreshGeneration: Int
+  let craftingStreak: CraftingStreakView?
   let verticals: VerticalPreferences
   let onLibraryRequest: (LibraryRequest) -> Void
   let onNotesRequest: () -> Void
@@ -152,6 +195,7 @@ struct OverviewView: View {
     logEditor: Binding<LibraryItemDetailModel?>,
     loggedItemID: LibraryItem.ID?,
     refreshGeneration: Int,
+    craftingStreak: CraftingStreakView?,
     onLibraryRequest: @escaping (LibraryRequest) -> Void,
     onNotesRequest: @escaping () -> Void,
     onSessionExpired: @escaping @MainActor @Sendable () async -> Void = {}
@@ -159,9 +203,12 @@ struct OverviewView: View {
     let model = OverviewModel(library: library)
     model.onSessionExpired = onSessionExpired
     _model = State(initialValue: model)
+    _craft = AppStorage(wrappedValue: .all, "overview.craft.\(library.scope.storageKey)")
+    _sort = AppStorage(wrappedValue: .recentActivity, "overview.sort.\(library.scope.storageKey)")
     _logEditor = logEditor
     self.loggedItemID = loggedItemID
     self.refreshGeneration = refreshGeneration
+    self.craftingStreak = craftingStreak
     self.verticals = verticals
     self.onLibraryRequest = onLibraryRequest
     self.onNotesRequest = onNotesRequest
@@ -171,6 +218,7 @@ struct OverviewView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         greeting
+        craftingStreak
         content
       }
       .padding(.horizontal, 20)
@@ -201,6 +249,7 @@ struct OverviewView: View {
       .environment(formDrawer)
     }
     .task(id: model.library.generation) { await model.load() }
+    .onChange(of: sort, initial: true) { _, value in model.sort = value }
     .onChange(of: refreshGeneration) { _, _ in Task { await model.load() } }
     .onChange(of: loggedItemID) { _, id in
       guard id != nil else { return }
@@ -224,13 +273,82 @@ struct OverviewView: View {
     }
   }
 
-  private var visibleItems: [LibraryItem] {
-    model.items.filter { item in
-      switch item {
-      case .diamond: verticals.diamondPainting
-      case .book, .page: verticals.coloringBooks
+  private var visibleCraft: CraftScope? { craft.available(in: verticals) }
+
+  private var controls: some View {
+    let craftOptions = CraftScope.options(for: verticals)
+    return ViewThatFits(in: .horizontal) {
+      HStack {
+        craftPicker(craftOptions)
+        sortPicker
+      }
+      VStack(alignment: .leading) {
+        craftPicker(craftOptions)
+        sortPicker
       }
     }
+    .font(.karla(.subheadline).weight(.semibold))
+  }
+
+  @ViewBuilder
+  private func craftPicker(_ options: [CraftScope]) -> some View {
+    if options.count > 1 {
+      Menu {
+        Picker("Craft", selection: $craft) {
+          ForEach(options) { option in Text(option.title).tag(option) }
+        }
+      } label: {
+        Label(visibleCraft?.title ?? CraftScope.all.title, systemImage: "line.3.horizontal.decrease")
+      }
+      .accessibilityLabel("Craft")
+      .accessibilityValue(visibleCraft?.title ?? CraftScope.all.title)
+      .accessibilityIdentifier("overview.craft")
+    }
+  }
+
+  private var sortPicker: some View {
+    Menu {
+      Picker("Sort in-progress projects", selection: $sort) {
+        ForEach(OverviewSort.allCases) { option in Text(option.title).tag(option) }
+      }
+    } label: {
+      Label(sort.title, systemImage: "arrow.up.arrow.down")
+    }
+    .accessibilityLabel("Sort in-progress projects")
+    .accessibilityValue(sort.title)
+    .accessibilityIdentifier("overview.sort")
+  }
+
+  @ViewBuilder
+  private var librarySnapshot: some View {
+    if let scope = CraftScope.all.available(in: verticals) {
+      snapshot(scope)
+    }
+  }
+
+  private func snapshot(_ scope: CraftScope) -> some View {
+    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+      Text("Library snapshot")
+        .font(.karla(.headline))
+        .accessibilityAddTraits(.isHeader)
+      if scope.includes(.diamonds) {
+        snapshotRow("Diamond paintings in progress", count: model.snapshot.activeDiamonds)
+      }
+      if scope.includes(.pages) {
+        snapshotRow("Coloring pages in progress", count: model.snapshot.activePages)
+      }
+      snapshotRow("Completed this month", count: model.snapshot.completed(in: scope))
+    }
+    .padding(Theme.Spacing.md)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .foregroundStyle(theme.cardForeground)
+    .background(theme.card, in: .rect(cornerRadius: Theme.Radius.medium))
+  }
+
+  private func snapshotRow(_ label: String, count: Int) -> some View {
+    LabeledContent(label) { Text(count, format: .number).monospacedDigit() }
+      .font(.karla(.subheadline))
+      .accessibilityElement(children: .combine)
   }
 
   @ViewBuilder
@@ -249,26 +367,37 @@ struct OverviewView: View {
         retryButton
       }
       .frame(minHeight: 280)
-    } else {
+    } else if let scope = visibleCraft {
       if let errorMessage = model.errorMessage {
         VStack(alignment: .leading, spacing: 8) {
           AccessibleErrorLabel(message: errorMessage)
           retryButton
         }
       }
-      let items = visibleItems
-      if let hero = items.first {
-        let others = items.dropFirst()
-        heroCard(hero)
-        pickUpSection(
-          "Diamond art", id: "diamonds",
-          others.filter { $0.section == .diamonds })
-        pickUpSection(
-          "Coloring", id: "coloring",
-          others.filter { $0.section == .pages })
-      } else if model.hasLoaded {
-        emptyState
+      if model.hasLoaded {
+        controls
+        let items = model.items.filter { scope.includes($0.section) }
+        if let hero = items.first {
+          let others = Array(items.dropFirst())
+          heroCard(hero)
+          librarySnapshot
+          if sort == .recentActivity {
+            pickUpSection("Also in progress · Diamond art", id: "diamonds",
+              others.filter { $0.section == .diamonds })
+            pickUpSection("Also in progress · Coloring", id: "coloring",
+              others.filter { $0.section == .pages })
+          } else {
+            pickUpSection("Also in progress", id: "sorted", others)
+          }
+        } else {
+          librarySnapshot
+          emptyState
+        }
       }
+    } else {
+      ContentUnavailableView(
+        "No crafts enabled", systemImage: "sparkles",
+        description: Text("Enable diamond art or coloring in Account to see your projects."))
     }
   }
 
@@ -287,7 +416,7 @@ struct OverviewView: View {
           )
           .frame(width: 128, height: 160)
           VStack(alignment: .leading, spacing: 4) {
-            Text("Last worked on")
+            Text(sort == .recentActivity ? "Last worked on" : "In progress")
               .textCase(.uppercase)
               .font(.karla(.caption).weight(.bold))
               .tracking(0.8)
@@ -377,10 +506,10 @@ struct OverviewView: View {
   }
 
   @ViewBuilder
-  private func pickUpSection(_ craft: String, id: String, _ items: [LibraryItem]) -> some View {
+  private func pickUpSection(_ title: String, id: String, _ items: [LibraryItem]) -> some View {
     if !items.isEmpty {
       VStack(alignment: .leading, spacing: 10) {
-        Text("Also in progress · \(craft)")
+        Text(title)
           .textCase(.uppercase)
           .font(.karla(.caption).weight(.bold))
           .tracking(0.8)
@@ -463,8 +592,12 @@ struct OverviewView: View {
 
   /// Opens the stash shelf for the first enabled craft.
   private var stashRequest: LibraryRequest? {
-    if verticals.diamondPainting { return LibraryRequest(section: .diamonds, status: "stash") }
-    if verticals.coloringBooks { return LibraryRequest(section: .books, status: "in_stash") }
+    if visibleCraft?.includes(.diamonds) == true {
+      return LibraryRequest(section: .diamonds, status: "stash")
+    }
+    if visibleCraft?.includes(.books) == true {
+      return LibraryRequest(section: .books, status: "in_stash")
+    }
     return nil
   }
 

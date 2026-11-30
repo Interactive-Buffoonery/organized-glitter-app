@@ -1,6 +1,29 @@
 import Foundation
 
 enum DetailDateOnly {
+  // Date pickers use UTC to represent a calendar day independently of the device zone.
+  static func pickerToday(in accountTimeZone: TimeZone, now: Date = .now) -> Date {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = accountTimeZone
+    let day = calendar.dateComponents([.year, .month, .day], from: now)
+    calendar.timeZone = .gmt
+    return calendar.date(from: day) ?? calendar.startOfDay(for: now)
+  }
+
+  static func sameDay(_ lhs: Date?, _ rhs: Date?) -> Bool {
+    lhs.map { string(from: $0, timeZone: .gmt) } == rhs.map { string(from: $0, timeZone: .gmt) }
+  }
+
+  static func write(_ value: Date?, replacing saved: Date?, isCreate: Bool) -> String? {
+    guard isCreate || !sameDay(value, saved) else { return nil }
+    return value.map { string(from: $0, timeZone: .gmt) } ?? ""
+  }
+
+  static func day(_ value: String?) -> String? {
+    guard let value, date(value, timeZone: .gmt) != nil else { return nil }
+    return String(value.prefix(10))
+  }
+
   static func date(_ value: String, timeZone: TimeZone = .current) -> Date? {
     let prefix = String(value.prefix(10))
     guard prefix.count == 10 else { return nil }
@@ -8,13 +31,19 @@ enum DetailDateOnly {
     let parser = DateFormatter()
     parser.calendar = Calendar(identifier: .gregorian)
     parser.locale = Locale(identifier: "en_US_POSIX")
-    parser.timeZone = timeZone
+    parser.timeZone = .gmt
     parser.dateFormat = "yyyy-MM-dd"
     parser.isLenient = false
     guard let date = parser.date(from: prefix), parser.string(from: date) == prefix else {
       return nil
     }
-    return date
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let components = calendar.dateComponents([.year, .month, .day], from: date)
+    calendar.timeZone = timeZone
+    guard let localDate = calendar.date(from: components),
+      string(from: localDate, timeZone: timeZone) == prefix else { return nil }
+    return localDate
   }
 
   /// The calendar day of `date` in `timeZone`, as PocketBase's `yyyy-MM-dd`.

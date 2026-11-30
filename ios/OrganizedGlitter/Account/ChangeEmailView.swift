@@ -43,8 +43,9 @@ struct ChangeEmailView: View {
           }
         }
         Section {
-          Text("Open the confirmation link on the web and enter your current password. If you usually sign in with Apple, Google, or Discord and don't know a password, reset it first.")
+          Text("Open the confirmation link in your email and enter your current password. If you usually sign in with Apple, Google, or Discord and don't know a password, reset it first.")
             .fixedSize(horizontal: false, vertical: true)
+          PasteAccountEmailLink(kind: .change, open: appModel.open)
           NavigationLink("Reset password") {
             PasswordResetView(client: client, initialEmail: currentEmail)
           }

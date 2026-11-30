@@ -14,10 +14,27 @@ struct ColoringPageDetailView: View {
   @Binding var logEditor: LibraryItemDetailModel?
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
+  @State private var colorKeys: ColorKeysModel
+  @State private var colorReference: ColorReferenceModel
+  @State private var showsColors = false
+
+  init(
+    page: ColoringPageRecord, model: LibraryItemDetailModel, logEditor: Binding<LibraryItemDetailModel?>,
+    onCollectionChanged: @escaping @MainActor @Sendable () async -> Void
+  ) {
+    self.page = page
+    self.model = model
+    _logEditor = logEditor
+    self.onCollectionChanged = onCollectionChanged
+    _colorKeys = State(initialValue: ColorKeysModel(library: model.library, pageID: page.id))
+    _colorReference = State(initialValue: ColorReferenceModel(library: model.library, pageID: page.id))
+  }
+
   @State private var deletingPhoto: String?
   @State private var isTakingPhoto = false
   @State private var cameraImage: UIImage?
   @State private var selectedItem: PhotosPickerItem?
+  @State private var originalPhoto: ProcessedDetailPhoto?
   @State private var pendingPhoto: ProcessedDetailPhoto?
   @State private var pendingPreview: UIImage?
   @State private var isPreparingPhoto = false
@@ -43,9 +60,9 @@ struct ColoringPageDetailView: View {
   }
 
   var body: some View {
-    let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0) }
-    let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0) }
-    let today = Date.now
+    let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 18) {
@@ -128,8 +145,7 @@ struct ColoringPageDetailView: View {
             if !hasMediumRecovery { NeedsConnectionHint() }
           }
 
-          ColorKeysSection(library: model.library, pageID: page.id,
-            bookLabel: "\(page.expand?.book?.title ?? "Coloring book") · Page \(page.pageNumber)")
+          ColoringPageColorsSummary(keys: colorKeys, reference: colorReference) { showsColors = true }
 
           VStack(alignment: .leading, spacing: 12) {
             photoHeader
@@ -194,6 +210,13 @@ struct ColoringPageDetailView: View {
                   .clipShape(.rect(cornerRadius: Theme.Radius.medium))
                   .accessibilityLabel("Selected page photo")
                   .accessibilityIdentifier("detail.page.photoPreview")
+              }
+              if let originalPhoto, model.unresolvedWriteState == nil {
+                DraftPhotoCropMenu(original: originalPhoto, isPage: true) { photo in
+                  self.pendingPhoto = photo
+                  pendingPreview = UIImage(data: photo.data)
+                }
+                .disabled(isPreparingPhoto || model.isMutating)
               }
               switch model.unresolvedWriteState {
               case .needsRefresh:
@@ -300,7 +323,12 @@ struct ColoringPageDetailView: View {
       .background {
         theme.themedBackground.ignoresSafeArea()
       }
-      .refreshable { await model.refresh() }
+      .refreshable {
+        async let detail: Void = model.refresh()
+        async let keys: Void = colorKeys.load()
+        async let reference: Void = colorReference.load()
+        _ = await (detail, keys, reference)
+      }
       .photoViewer(photos, library: model.library, surface: .coloringPageGallery,
         actions: viewerPhotoActions)
       .photoDeleteConfirmation($deletingPhoto, isEnabled: photoActionsEnabled) { id in
@@ -319,6 +347,11 @@ struct ColoringPageDetailView: View {
       .task(id: selectedItem) {
         await prepareSelection()
       }
+    }
+    .navigationDestination(isPresented: $showsColors) {
+      ColoringPageColors(
+        bookLabel: "\(page.expand?.book?.title ?? "Coloring book") · Page \(page.pageNumber)",
+        keys: colorKeys, reference: colorReference)
     }
     .alert(editingReveal ? "Edit answer" : "Reveal page", isPresented: $showingRevealAlert) {
       TextField("Subject", text: $revealDraft)
@@ -379,7 +412,7 @@ struct ColoringPageDetailView: View {
     guard !revealControlsDisabled else { return }
     revealErrorMessage = nil
     let isEditing = editingReveal
-    let today = DetailDateOnly.string(from: Date.now)
+    let today = DetailDateOnly.string(from: .now, timeZone: model.library.dateTimeZone)
     do {
       let patch = try isEditing
         ? MysteryRevealWrite.editAnswer(revealDraft)
@@ -517,6 +550,7 @@ struct ColoringPageDetailView: View {
     isPreparingPhoto = true
     photoErrorMessage = nil
     model.clearPhotoError()
+    originalPhoto = nil
     pendingPhoto = nil
     pendingPreview = nil
     AccessibilityNotification.Announcement("Preparing photo").post()
@@ -524,6 +558,7 @@ struct ColoringPageDetailView: View {
     do {
       let photo = try await work()
       try Task.checkCancellation()
+      originalPhoto = photo
       pendingPhoto = photo
       pendingPreview = await Task.detached(priority: .userInitiated) {
         UIImage(data: photo.data)
@@ -558,6 +593,7 @@ struct ColoringPageDetailView: View {
   }
 
   private func clearPendingPhoto(clearRecovery: Bool = false) {
+    originalPhoto = nil
     pendingPhoto = nil
     pendingPreview = nil
     selectedItem = nil

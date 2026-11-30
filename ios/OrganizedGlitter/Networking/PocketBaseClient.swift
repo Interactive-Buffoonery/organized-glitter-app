@@ -30,7 +30,7 @@ actor PocketBaseClient {
   nonisolated let baseURL: URL
   private let sessionStore: KeychainSessionStore
   private let urlSession: URLSession
-  private let artworkStore = PrivateArtworkStore()
+  private let artworkStore: PrivateArtworkStore
 
   private var authentication: AuthenticatedSession?
   private var refreshTask: Task<AuthenticatedSession, Error>?
@@ -42,10 +42,12 @@ actor PocketBaseClient {
   init(
     baseURL: URL,
     sessionStore: KeychainSessionStore,
-    urlSession: URLSession? = nil
+    urlSession: URLSession? = nil,
+    artworkStore: PrivateArtworkStore = PrivateArtworkStore()
   ) {
     self.baseURL = baseURL
     self.sessionStore = sessionStore
+    self.artworkStore = artworkStore
     self.urlSession = urlSession ?? Self.makeEphemeralURLSession()
   }
 
@@ -431,6 +433,71 @@ actor PocketBaseClient {
     )
   }
 
+  func confirmAccountEmail(_ link: AccountEmailLink, password: String? = nil) async throws {
+    guard link.isForBackend(baseURL), let token = link.token else { throw APIError.forbidden }
+    struct Body: Encodable {
+      let token: String
+      let password: String?
+    }
+    let action: String
+    let body: Body
+    switch link.kind {
+    case .verification:
+      action = "confirm-verification"
+      body = Body(token: token, password: nil)
+    case .change:
+      guard let password, !password.isEmpty else {
+        throw APIError.validation("Enter your current password.")
+      }
+      action = "confirm-email-change"
+      body = Body(token: token, password: password)
+    }
+    _ = try await sendResponseEncoded(
+      path: "/api/collections/users/\(action)",
+      method: "POST",
+      body: try PocketBaseRequestBody(json: body),
+      includesAuthentication: false,
+      blocksRedirects: true
+    )
+  }
+
+  func updateAvatar(_ photo: ProcessedDetailPhoto?, userID: String) async throws -> UserRecord {
+    guard isAuthenticated(as: userID) else { throw APIError.unauthenticated }
+    let body: PocketBaseRequestBody
+    if let photo {
+      let filename = photo.contentType == "image/png" ? "avatar.png" : "avatar.jpg"
+      let file = PocketBaseMultipartFile(
+        fieldName: "avatar", fileName: filename, contentType: photo.contentType, data: photo.data)
+      body = try PocketBaseRequestBody(multipart: PocketBaseMultipartForm(files: [file]))
+    } else {
+      struct Reset: Encodable {
+        func encode(to encoder: Encoder) throws {
+          var container = encoder.container(keyedBy: CodingKeys.self)
+          try container.encodeNil(forKey: .avatar)
+        }
+        enum CodingKeys: String, CodingKey { case avatar }
+      }
+      body = try PocketBaseRequestBody(json: Reset())
+    }
+    let user: UserRecord = try await requestEncoded(
+      path: "/api/collections/users/records/\(userID)", method: "PATCH", body: body,
+      canRefreshAuthentication: false)
+    guard user.id == userID else { throw APIError.decoding }
+    return user
+  }
+
+  func submitFeedback(_ feedback: AccountFeedback, userID: String) async throws {
+    guard isAuthenticated(as: userID) else { throw APIError.unauthenticated }
+    struct Receipt: Decodable { let success: Bool }
+    let body = try PocketBaseRequestBody(json: feedback)
+    let (data, _) = try await sendResponseEncoded(
+      path: "/api/organized-glitter/feedback", method: "POST", body: body,
+      canRefreshAuthentication: false, blocksRedirects: true)
+    guard (try? JSONDecoder().decode(Receipt.self, from: data))?.success == true else {
+      throw APIError.decoding
+    }
+  }
+
   func requestPasswordReset(email: String) async throws {
     struct Body: Encodable {
       let email: String
@@ -547,9 +614,14 @@ actor PocketBaseClient {
   }
 
   func refreshAuthentication() async throws -> AuthenticatedSession {
+    do { return try await refreshAuthenticationTrackingFailure() }
+    catch let failure as LibraryRequestFailure { throw failure.error }
+  }
+
+  private func refreshAuthenticationTrackingFailure() async throws -> AuthenticatedSession {
     if let refreshTask {
       guard let refreshGeneration else {
-        throw APIError.server
+        throw LibraryRequestFailure(.authentication, error: .server)
       }
       return try acceptRefresh(
         try await refreshTask.value,
@@ -576,21 +648,21 @@ actor PocketBaseClient {
       do {
         (data, response) = try await urlSession.data(for: request)
       } catch {
-        throw APIError.from(error)
+        throw LibraryRequestFailure(.authentication, transportError: error)
       }
 
       guard let httpResponse = response as? HTTPURLResponse else {
-        throw APIError.server
+        throw LibraryRequestFailure(.authentication, error: .server)
       }
       guard 200..<300 ~= httpResponse.statusCode else {
-        throw APIError.from(statusCode: httpResponse.statusCode, body: data)
+        throw LibraryRequestFailure(.authentication, response: httpResponse, data: data)
       }
 
       let authResponse: AuthResponse
       do {
         authResponse = try JSONDecoder().decode(AuthResponse.self, from: data)
       } catch {
-        throw APIError.decoding
+        throw LibraryRequestFailure(.authentication, error: .decoding)
       }
 
       return authResponse.session
@@ -609,7 +681,7 @@ actor PocketBaseClient {
       return try acceptRefresh(try await task.value, generation: generation)
     } catch {
       if generation == sessionGeneration,
-        let apiError = error as? APIError,
+        let apiError = (error as? LibraryRequestFailure)?.error ?? (error as? APIError),
         apiError == .unauthenticated || apiError == .forbidden
       {
         self.authentication = nil
@@ -634,8 +706,11 @@ actor PocketBaseClient {
     perPage: Int = 50,
     filter: String? = nil,
     sort: String? = nil,
-    expand: String? = nil
+    expand: String? = nil,
+    fields: String? = nil,
+    requiringUserID: String? = nil
   ) async throws -> RecordList<Record> {
+    if let requiringUserID, !isAuthenticated(as: requiringUserID) { throw APIError.cancelled }
     var queryItems = [
       URLQueryItem(name: "page", value: String(page)),
       URLQueryItem(name: "perPage", value: String(perPage)),
@@ -650,10 +725,96 @@ actor PocketBaseClient {
       queryItems.append(URLQueryItem(name: "expand", value: expand))
     }
 
+    if let fields, !fields.isEmpty {
+      queryItems.append(URLQueryItem(name: "fields", value: fields))
+    }
+
     return try await request(
       path: "/api/collections/\(collection)/records",
       queryItems: queryItems
     )
+  }
+
+  func craftingHistory(userID: String, now: Date) async throws -> CraftingHistory {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    struct Note: Decodable, Identifiable, Sendable {
+      let id: String
+      let date: String
+    }
+    struct Activity: Decodable, Identifiable, Sendable {
+      let id: String
+      let user: String
+      let slot: String
+    }
+    let owner = PocketBaseFilter.equals(.user, userID)
+    let diamond: [Note] = try await craftingRecords(
+      "progress_notes", userID: userID, filter: PocketBaseFilter.equals(.projectUser, userID),
+      fields: "id,date")
+    let coloring: [Note] = try await craftingRecords(
+      "coloring_page_progress_notes", userID: userID,
+      filter: PocketBaseFilter.all([owner, PocketBaseFilter.equals(.pageBookUser, userID)]),
+      fields: "id,date")
+    let since = PocketBaseDate.string(from: now.addingTimeInterval(-400 * 86_400))
+      .replacingOccurrences(of: "T", with: " ")
+    let activity: [Activity] = try await craftingRecords(
+      "crafting_activity", userID: userID,
+      filter: PocketBaseFilter.all([owner, PocketBaseFilter.greaterThanOrEqual(.slot, since)]),
+      fields: "id,user,slot")
+    let marks: [CraftingDayMark] = try await craftingRecords(
+      CraftingDayMark.collection, userID: userID, filter: owner, fields: "id,user,day")
+    guard activity.allSatisfy({ $0.user == userID }), marks.allSatisfy({ $0.user == userID })
+    else { throw APIError.decoding }
+    return CraftingHistory(
+      noteDays: Set(Set((diamond + coloring).map(\.date)).compactMap(CraftingStreak.savedDay)),
+      slots: activity.compactMap { CraftingStreak.slot($0.slot) },
+      marks: marks.filter { CraftingStreak.savedDay($0.day) == $0.day })
+  }
+
+  private func craftingRecords<Record: Decodable & Identifiable & Sendable>(
+    _ collection: String, userID: String, filter: String, fields: String
+  ) async throws -> [Record] where Record.ID == String {
+    let pageSize = 500
+    var records: [Record] = []
+    var seen: Set<String> = []
+    var expectedTotal: Int?
+    var page = 1
+    while true {
+      try Task.checkCancellation()
+      guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+      let result: RecordList<Record> = try await list(
+        collection: collection, page: page, perPage: pageSize, filter: filter,
+        sort: "id", fields: fields)
+      guard result.page == page, result.perPage == pageSize,
+        (0...10_000).contains(result.totalItems),
+        result.totalPages == (result.totalItems + pageSize - 1) / pageSize,
+        expectedTotal == nil || expectedTotal == result.totalItems,
+        result.items.count == min(pageSize, result.totalItems - records.count)
+      else { throw APIError.decoding }
+      for record in result.items {
+        guard !record.id.isEmpty, seen.insert(record.id).inserted else { throw APIError.decoding }
+      }
+      records.append(contentsOf: result.items)
+      if records.count == result.totalItems { return records }
+      expectedTotal = result.totalItems
+      page += 1
+    }
+  }
+
+  func markCraftingDay(_ day: String, userID: String) async throws -> CraftingDayMark {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    struct Body: Encodable {
+      let user: String
+      let day: String
+    }
+    let mark: CraftingDayMark = try await create(
+      collection: CraftingDayMark.collection, body: Body(user: userID, day: day))
+    guard mark.user == userID, mark.day == day, !mark.id.isEmpty else { throw APIError.decoding }
+    return mark
+  }
+
+  func unmarkCraftingDay(_ id: String, userID: String) async throws {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    try await delete(collection: CraftingDayMark.collection, id: id)
   }
 
   func get<Record: Decodable & Sendable>(
@@ -672,7 +833,8 @@ actor PocketBaseClient {
     collection: String,
     filter: String? = nil,
     sort: String? = nil,
-    expand: String? = nil
+    expand: String? = nil,
+    requiringUserID: String? = nil
   ) async throws -> [Record] {
     var records: [Record] = []
     var page = 1
@@ -684,7 +846,8 @@ actor PocketBaseClient {
         page: page,
         filter: filter,
         sort: sort,
-        expand: expand
+        expand: expand,
+        requiringUserID: requiringUserID
       )
       records.append(contentsOf: result.items)
       totalPages = result.totalPages
@@ -697,9 +860,11 @@ actor PocketBaseClient {
   func create<Record: Decodable & Sendable>(
     collection: String,
     body: some Encodable,
-    canRefreshAuthentication: Bool = true
+    canRefreshAuthentication: Bool = true,
+    requiringUserID: String? = nil
   ) async throws -> Record {
-    try await request(
+    if let requiringUserID, !isAuthenticated(as: requiringUserID) { throw APIError.cancelled }
+    return try await request(
       path: "/api/collections/\(collection)/records",
       method: "POST",
       body: body,
@@ -765,6 +930,16 @@ actor PocketBaseClient {
     return try await update(collection: "coloring_pages", id: pageID, body: ["photos-": [filename]])
   }
 
+  func saveColorReference(
+    pageID: String, userID: String, change: ColorReferenceChange
+  ) async throws -> ColorReferenceRecord? {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    let response: ColorReferenceResponse = try await requestEncoded(
+      path: "/api/coloring/pages/\(pageID)/color-reference", method: "POST",
+      body: try PocketBaseRequestBody(multipart: change.form))
+    return response.reference
+  }
+
   func diamondStatsSummary(year: Int) async throws -> DiamondStatsSummary {
     try validateStatsYear(year)
     return try await request(
@@ -785,16 +960,67 @@ actor PocketBaseClient {
       queryItems: [URLQueryItem(name: "year", value: String(year))])
   }
 
-  func statsSnapshot(year: Int, userID: String) async throws -> StatsSnapshot {
-    guard authentication?.user.id == userID else { throw APIError.cancelled }
+  func statsReports(selection: StatsSelection, userID: String) async throws -> [StatsReport] {
     let generation = sessionGeneration
-    let diamond = try await diamondStatsSummary(year: year)
+    var reports: [StatsReport] = []
+    for craft in [CraftScope.diamond, .coloring] where selection.craft == .all || selection.craft == craft {
+      guard isAuthenticated(as: userID), generation == sessionGeneration, !Task.isCancelled else {
+        throw APIError.cancelled
+      }
+      reports.append(try await statsReport(craft: craft, time: selection.time))
+    }
     guard generation == sessionGeneration, !Task.isCancelled else { throw APIError.cancelled }
-    let coloring = try await coloringStatsSummary(year: year)
-    guard generation == sessionGeneration, authentication?.user.id == userID,
-      !Task.isCancelled else { throw APIError.cancelled }
-    guard diamond.year == year, coloring.year == year else { throw APIError.decoding }
-    return StatsSnapshot(diamond: diamond, coloring: coloring)
+    return reports
+  }
+
+  private func statsReport(craft: CraftScope, time: StatsTimeScope) async throws -> StatsReport {
+    let year = time.year ?? StatsTimeScope.currentYear
+    let coloring = craft == .coloring
+    let prefix = coloring ? "api/stats/coloring" : "api/stats"
+    let generation = sessionGeneration
+    func checkSession() throws {
+      guard generation == sessionGeneration, !Task.isCancelled else { throw APIError.cancelled }
+    }
+
+    let tiles: [StatsTile]
+    let generatedAt: String
+    if coloring {
+      let summary = try await coloringStatsSummary(year: year)
+      guard summary.year == year else { throw APIError.decoding }
+      tiles = summary.tiles(for: time)
+      generatedAt = summary.generatedAt
+    } else {
+      let summary = try await diamondStatsSummary(year: year)
+      guard summary.year == year else { throw APIError.decoding }
+      tiles = summary.tiles(for: time)
+      generatedAt = summary.generatedAt
+    }
+    try checkSession()
+
+    var monthly: StatsCompletions?
+    if time.year != nil {
+      let response = try await statsCompletions(year: year, coloring: coloring)
+      guard response.year == year else { throw APIError.decoding }
+      monthly = response
+      try checkSession()
+    }
+    let yearly: StatsYearlyCompletions = try await request(path: "\(prefix)/completions/yearly")
+    try checkSession()
+    let timing: StatsTiming = try await request(path: "\(prefix)/completion-times")
+    try checkSession()
+
+    let groups: [StatsCollectionGroup]
+    if coloring {
+      let collection: ColoringStatsCollection = try await request(path: "\(prefix)/collection")
+      groups = collection.groups
+    } else {
+      let collection: DiamondStatsCollection = try await request(path: "\(prefix)/collection")
+      groups = collection.groups
+    }
+    try checkSession()
+    return StatsReport(
+      craft: craft, summary: tiles, monthly: monthly, yearly: yearly,
+      timing: timing, collection: groups, generatedAt: generatedAt)
   }
 
   private func validateStatsYear(_ year: Int) throws {
@@ -803,12 +1029,16 @@ actor PocketBaseClient {
     }
   }
 
-  func mobileSnapshot(userID: String? = nil) async throws -> LocalFullSnapshot {
+  func mobileSnapshot(userID: String? = nil, tracksFailure: Bool = false) async throws -> LocalFullSnapshot {
     if let userID, !isAuthenticated(as: userID) { throw APIError.cancelled }
-    return try await request(path: "/api/mobile/sync/snapshot")
+    if !tracksFailure { return try await request(path: "/api/mobile/sync/snapshot") }
+    let response = try await sendResponseEncoded(
+      path: "/api/mobile/sync/snapshot", libraryRequest: .snapshot)
+    do { return try JSONDecoder().decode(LocalFullSnapshot.self, from: response.data) }
+    catch { throw LibraryRequestFailure(.snapshot, error: .decoding, status: response.status) }
   }
 
-  func applyLocalOperation(_ operation: LocalPendingOperation) async throws -> LibraryItem {
+  func applyLocalOperation(_ operation: LocalPendingOperation, tracksFailure: Bool = false) async throws -> LibraryItem {
     struct Body: Encodable {
       let operationId: String
       let collection: String
@@ -821,7 +1051,8 @@ actor PocketBaseClient {
       recordId: operation.key.id, base: operation.base, patch: operation.patch)
     let result = try await sendResponseEncoded(
       path: "/api/mobile/sync/apply", method: "POST",
-      body: PocketBaseRequestBody(json: body), acceptedStatusCodes: [409])
+      body: PocketBaseRequestBody(json: body), acceptedStatusCodes: [409],
+      libraryRequest: tracksFailure ? .apply : nil)
     let object = try JSONSerialization.jsonObject(with: result.data) as? [String: Any]
     guard let object else { throw APIError.decoding }
     if result.status == 409 {
@@ -1027,9 +1258,10 @@ actor PocketBaseClient {
     _ session: AuthenticatedSession,
     generation: Int
   ) throws -> AuthenticatedSession {
-    guard generation == sessionGeneration, authentication != nil else {
+    guard generation == sessionGeneration, let current = authentication else {
       throw APIError.cancelled
     }
+    guard session.user.id == current.user.id else { throw APIError.unauthenticated }
     try sessionStore.save(session)
     authentication = session
     return session
@@ -1040,6 +1272,66 @@ actor PocketBaseClient {
     configuration.urlCache = nil
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     return URLSession(configuration: configuration)
+  }
+
+  func archiveRequest<Response: Decodable & Sendable>(
+    scope: LocalAccountScope,
+    path: String,
+    query: [URLQueryItem] = [],
+    method: String = "GET",
+    json: ArchiveObject? = nil,
+    multipart: PocketBaseMultipartForm? = nil
+  ) async throws -> Response {
+    try Task.checkCancellation()
+    let account = try deletionAuthentication(scope: scope)
+    if method != "GET", account.user.verified != true { throw APIError.emailUnverified }
+    let body = try multipart.map(PocketBaseRequestBody.init(multipart:))
+      ?? json.map(PocketBaseRequestBody.init(json:))
+    let generation = sessionGeneration
+    let response: Response = try await requestEncoded(
+      path: path, queryItems: query, method: method, body: body,
+      canRefreshAuthentication: method == "GET")
+    guard sessionGeneration == generation else { throw ArchiveError.accountChanged }
+    try Task.checkCancellation()
+    return response
+  }
+
+  func archiveFileToken(scope: LocalAccountScope) async throws -> String {
+    _ = try deletionAuthentication(scope: scope)
+    let generation = sessionGeneration
+    let token = try await fileToken()
+    guard sessionGeneration == generation else { throw ArchiveError.accountChanged }
+    guard !token.isEmpty else { throw ArchiveError.invalidResponse }
+    return token
+  }
+
+  func archivePhoto(
+    scope: LocalAccountScope, collection: String, id: String, filename: String, token: String
+  ) async throws -> Data {
+    try Task.checkCancellation()
+    _ = try deletionAuthentication(scope: scope)
+    let generation = sessionGeneration
+    let url = fileURL(collection: collection, recordID: id, filename: filename, token: token)
+    var request = URLRequest(url: url)
+    request.cachePolicy = .reloadIgnoringLocalCacheData
+    let (bytes, response) = try await urlSession.bytes(
+      for: request, delegate: ArchiveNoRedirect())
+    guard let http = response as? HTTPURLResponse else { throw APIError.server }
+    guard (200..<300).contains(http.statusCode) else {
+      throw APIError.from(statusCode: http.statusCode, body: Data())
+    }
+    guard response.expectedContentLength <= Int64(ArchiveLimits.entry) else { throw ArchiveError.limit }
+    var data = Data()
+    for try await byte in bytes {
+      guard data.count < ArchiveLimits.entry else { throw ArchiveError.limit }
+      data.append(byte)
+      if data.count.isMultiple(of: ArchiveLimits.chunk) {
+        try Task.checkCancellation()
+        guard sessionGeneration == generation else { throw ArchiveError.accountChanged }
+      }
+    }
+    guard sessionGeneration == generation else { throw ArchiveError.accountChanged }
+    return data
   }
 
   private func request<Response: Decodable>(
@@ -1123,7 +1415,9 @@ actor PocketBaseClient {
     body: PocketBaseRequestBody? = nil,
     includesAuthentication: Bool = true,
     canRefreshAuthentication: Bool = true,
-    acceptedStatusCodes: Set<Int> = []
+    acceptedStatusCodes: Set<Int> = [],
+    blocksRedirects: Bool = false,
+    libraryRequest: LibraryRequestFailure.Request? = nil
   ) async throws -> (data: Data, status: Int) {
     let requestGeneration = sessionGeneration
     guard
@@ -1159,8 +1453,10 @@ actor PocketBaseClient {
     let data: Data
     let response: URLResponse
     do {
-      (data, response) = try await urlSession.data(for: request)
+      (data, response) = try await urlSession.data(
+        for: request, delegate: blocksRedirects ? PocketBaseNoRedirect() : nil)
     } catch {
+      if let libraryRequest { throw LibraryRequestFailure(libraryRequest, transportError: error) }
       throw APIError.from(error)
     }
 
@@ -1176,7 +1472,14 @@ actor PocketBaseClient {
       includesAuthentication,
       canRefreshAuthentication
     {
-      _ = try await refreshAuthentication()
+      if libraryRequest != nil {
+        do { _ = try await refreshAuthenticationTrackingFailure() }
+        catch let failure as LibraryRequestFailure { throw failure }
+        catch let error as APIError { throw LibraryRequestFailure(.authentication, error: error) }
+        catch { throw LibraryRequestFailure(.authentication, error: .server) }
+      } else {
+        _ = try await refreshAuthentication()
+      }
       return try await sendResponseEncoded(
         path: path,
         queryItems: queryItems,
@@ -1184,13 +1487,17 @@ actor PocketBaseClient {
         body: body,
         includesAuthentication: true,
         canRefreshAuthentication: false,
-        acceptedStatusCodes: acceptedStatusCodes
+        acceptedStatusCodes: acceptedStatusCodes, blocksRedirects: blocksRedirects,
+        libraryRequest: libraryRequest
       )
     }
 
     guard 200..<300 ~= httpResponse.statusCode
       || acceptedStatusCodes.contains(httpResponse.statusCode)
     else {
+      if let libraryRequest {
+        throw LibraryRequestFailure(libraryRequest, response: httpResponse, data: data)
+      }
       throw APIError.from(
         statusCode: httpResponse.statusCode,
         body: data,
@@ -1200,6 +1507,15 @@ actor PocketBaseClient {
       )
     }
     return (data, httpResponse.statusCode)
+  }
+}
+
+private final class PocketBaseNoRedirect: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    nil
   }
 }
 

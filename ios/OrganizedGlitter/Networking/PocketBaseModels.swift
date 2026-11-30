@@ -10,6 +10,7 @@ struct UserRecord: Codable, Equatable, Sendable {
   let timezone: String?
   let themePreference: String?
   let themePalette: String?
+  var coloringWalkthroughSeen: Bool? = nil
   let analyticsOptOut: Bool?
   let created: String?
   let updated: String?
@@ -19,6 +20,7 @@ struct UserRecord: Codable, Equatable, Sendable {
     case themePreference = "theme_preference"
     case themePalette = "theme_palette"
     case analyticsOptOut = "analytics_opt_out"
+    case coloringWalkthroughSeen = "coloring_walkthrough_seen"
   }
 
   static let preview = UserRecord(

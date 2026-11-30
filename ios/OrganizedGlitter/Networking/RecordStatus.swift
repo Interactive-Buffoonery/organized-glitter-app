@@ -110,3 +110,25 @@ enum PageStatus: String, RecordStatus {
     }
   }
 }
+
+enum CompletionLifecycle {
+  static func isProtected(_ status: String) -> Bool {
+    status == "archived" || status == "destashed"
+  }
+
+  static func status(_ intended: String, hasNewDate: Bool) -> String {
+    hasNewDate && !isProtected(intended) ? "completed" : intended
+  }
+
+  static func statusWrite(
+    intended: String, saved: String, hasNewDate: Bool, isCreate: Bool
+  ) -> String? {
+    if isCreate { return intended }
+    guard intended != saved else { return nil }
+    return !hasNewDate || isProtected(intended) || isProtected(saved) ? intended : nil
+  }
+
+  static func needsConfirmation(from current: String, to next: String, hasDate: Bool) -> Bool {
+    current == "completed" && hasDate && next != current && !isProtected(next)
+  }
+}

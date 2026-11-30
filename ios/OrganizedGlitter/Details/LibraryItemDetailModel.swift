@@ -32,6 +32,7 @@ enum DetailUnresolvedWriteState: Equatable {
 @Observable
 final class LibraryItemDetailModel {
   let library: LibrarySession
+  let initialNoteContent: String
   var client: PocketBaseClient { library.client }
   var userID: String { library.userID }
 
@@ -76,8 +77,9 @@ final class LibraryItemDetailModel {
   private static let bookPagesPerPage = 24
   static let projectExpand = "company,artist,project_tags_via_project.tag"
 
-  init(item: LibraryItem, library: LibrarySession) {
+  init(item: LibraryItem, library: LibrarySession, initialNoteContent: String = "") {
     self.item = item
+    self.initialNoteContent = initialNoteContent
     self.library = library
   }
 
@@ -227,8 +229,7 @@ final class LibraryItemDetailModel {
     }
   }
 
-  /// Plain status PATCH, matching the web. Project and book dates stay as the
-  /// user set them; the server fills page started/completed dates from status.
+  /// Status changes leave the saved lifecycle days intact.
   func setStatus(_ status: String) async -> Bool {
     guard !isMutating, unresolvedWriteState == nil, item.status != status else { return false }
     isMutating = true
@@ -279,11 +280,35 @@ final class LibraryItemDetailModel {
   /// `nil` clears the date. PocketBase stores these as `yyyy-MM-dd`.
   @discardableResult
   func setDate(_ field: String, to date: Date?) async -> Bool {
-    var patch = [field: date.map { DetailDateOnly.string(from: $0) } ?? ""]
-    if case .page = item, field == "completed_at", date != nil {
-      patch["status"] = "completed"
+    let day = date.map { DetailDateOnly.string(from: $0, timeZone: .gmt) }
+    guard !isMutating, unresolvedWriteState == nil,
+      day != DetailDateOnly.day(item.dateValue(for: field))
+    else { return false }
+    if let day {
+      let today = DetailDateOnly.string(from: .now, timeZone: library.dateTimeZone)
+      guard day <= today else {
+        editErrorMessage = "Dates cannot be in the future."
+        return false
+      }
+      let completionField = item.localRecordKey.kind.completionDateField
+      let startedField = completionField == "completed_at" ? "started_at" : "date_started"
+      let started = field == startedField ? day : DetailDateOnly.day(item.dateValue(for: startedField))
+      let completed = field == completionField ? day : DetailDateOnly.day(item.completionDate)
+      let purchased = field == "date_purchased" ? day : DetailDateOnly.day(item.dateValue(for: "date_purchased"))
+      if field == startedField || field == "date_purchased",
+        let purchased, let started, started < purchased
+      {
+        editErrorMessage = "Started date cannot be before purchased date."
+        return false
+      }
+      if field == startedField || field == completionField,
+        let started, let completed, completed < started
+      {
+        editErrorMessage = "Completed date cannot be before started date."
+        return false
+      }
     }
-    return await updateFields(patch)
+    return await updateFields([field: day ?? ""])
   }
 
   private func saveLocally(_ patch: [String: String]) async throws -> LibraryItem {
@@ -375,15 +400,27 @@ final class LibraryItemDetailModel {
   }
 
   func updateProgressNote(_ note: ProgressNoteItem, content: String, date: Date) async -> String? {
+    await updateProgressNote(note, fields: [
+      "content": .string(content.trimmingCharacters(in: .whitespacesAndNewlines)),
+      "date": .string(DetailDateOnly.string(from: date)),
+    ], action: "edit")
+  }
+
+  func removeProgressNotePhoto(_ note: ProgressNoteItem) async -> String? {
+    guard let filename = note.image?.nonEmpty,
+      progressNotes.first(where: { $0.id == note.id })?.image == filename
+    else { return "This photo has changed. Refresh and try again." }
+    return await updateProgressNote(note, fields: ["image": .null], action: "photo removal")
+  }
+
+  private func updateProgressNote(
+    _ note: ProgressNoteItem, fields: [String: LocalJSONValue], action: String
+  ) async -> String? {
     guard !isMutating, unresolvedWriteState == nil,
       progressNotes.contains(where: { $0.id == note.id })
     else { return "This note is unavailable. Refresh and try again." }
     isMutating = true
     defer { isMutating = false }
-    let fields = [
-      "content": content.trimmingCharacters(in: .whitespacesAndNewlines),
-      "date": DetailDateOnly.string(from: date),
-    ]
     do {
       let saved: ProgressNoteItem
       switch note {
@@ -399,15 +436,16 @@ final class LibraryItemDetailModel {
       mergeProgressNote(saved)
       mutationErrorMessage = nil
       return nil
-    } catch let error as APIError where error.leavesWriteUncertain && error != .decoding {
-      unresolvedNoteAction = "edit"
+    } catch let error as APIError where error.leavesWriteUncertain {
+      unresolvedNoteAction = action
       unresolvedWriteState = .needsRefresh
       _ = await reconcileUnresolvedWrite()
       return mutationErrorMessage
     } catch {
       return error.userMessage(
         permission: "Your account does not have permission to edit this note.",
-        fallback: "The note could not be saved. Try again.")
+        offline: APIError.needsConnection("Changing a progress note"),
+        fallback: "The change could not be saved. Try again.")
     }
   }
 

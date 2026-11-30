@@ -1,0 +1,125 @@
+import Foundation
+import Observation
+
+struct ColorReferenceRecord: Decodable, Sendable {
+  static let collection = "coloring_page_color_references"
+  static let maxPhotos = 100
+  static let maxNoteLength = 100_000
+  static let maxUploadBytes = 190 * 1024 * 1024
+
+  let id: String
+  let page: String
+  let user: String
+  let notes: String
+  let photos: [String]
+}
+
+enum ColorReferenceChange: Sendable {
+  case notes(String, baseline: String)
+  case upload([ProcessedDetailPhoto], requestID: UUID)
+  case remove(filename: String)
+
+  var form: PocketBaseMultipartForm {
+    switch self {
+    case .notes(let notes, let baseline):
+      PocketBaseMultipartForm(
+        fields: ["action": "notes", "notes": notes, "baselineNotes": baseline], files: [])
+    case .upload(let photos, let requestID):
+      PocketBaseMultipartForm(
+        fields: ["action": "photos", "requestId": requestID.uuidString],
+        files: photos.map { photo in
+          PocketBaseMultipartFile(fieldName: "photos", fileName: photo.fileName,
+            contentType: photo.contentType, data: photo.data)
+        })
+    case .remove(let filename):
+      PocketBaseMultipartForm(fields: ["action": "remove", "filename": filename], files: [])
+    }
+  }
+}
+
+struct ColorReferenceResponse: Decodable, Sendable {
+  let reference: ColorReferenceRecord?
+
+  private enum CodingKeys: String, CodingKey { case reference }
+
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    reference = try values.decode(ColorReferenceRecord?.self, forKey: .reference)
+  }
+}
+
+@MainActor
+@Observable
+final class ColorReferenceModel {
+  let library: LibrarySession
+  let pageID: String
+  private(set) var reference: ColorReferenceRecord?
+  private(set) var isLoaded = false
+  private(set) var isLoading = false
+  private(set) var isSaving = false
+  private(set) var needsRefresh = false
+  private(set) var uploadUncertain = false
+  private(set) var loadError: String?
+  private(set) var saveError: String?
+
+  init(library: LibrarySession, pageID: String) {
+    self.library = library
+    self.pageID = pageID
+  }
+
+  var canEdit: Bool { isLoaded && !isLoading && !isSaving && !needsRefresh && loadError == nil }
+
+  func load() async {
+    guard !isLoading, !isSaving else { return }
+    isLoading = true
+    defer { isLoading = false }
+    do {
+      reference = try await library.colorReference(pageID: pageID)
+      isLoaded = true
+      loadError = nil
+      if needsRefresh {
+        needsRefresh = false
+        saveError = "Review the refreshed color reference before making another change."
+      }
+    } catch {
+      guard !Task.isCancelled else { return }
+      loadError = error.userMessage(
+        permission: "This account cannot view the color reference.",
+        offline: APIError.needsConnection("Loading color references"),
+        fallback: "Couldn’t load the color reference. Try again.")
+    }
+  }
+
+  func discardUpload() {
+    if uploadUncertain { needsRefresh = true }
+    uploadUncertain = false
+    saveError = nil
+  }
+
+  func save(_ change: ColorReferenceChange) async -> Bool {
+    guard canEdit else { return false }
+    isSaving = true
+    saveError = nil
+    defer { isSaving = false }
+    do {
+      reference = try await library.saveColorReference(pageID: pageID, change: change)
+      uploadUncertain = false
+      return true
+    } catch {
+      if let error = error as? APIError {
+        if case .upload = change {
+          uploadUncertain = uploadUncertain || error.leavesWriteUncertain
+        } else if error.leavesWriteUncertain || error == .conflict {
+          needsRefresh = true
+        }
+      }
+      saveError = error as? APIError == .conflict
+        ? "The notes changed. Refresh, then reopen the editor to see the saved notes."
+        : error.userMessage(
+          permission: "Your account does not have permission to edit this color reference.",
+          offline: APIError.needsConnection("Saving a color reference"),
+          fallback: "Couldn’t save the color reference. Try again.")
+      return false
+    }
+  }
+}

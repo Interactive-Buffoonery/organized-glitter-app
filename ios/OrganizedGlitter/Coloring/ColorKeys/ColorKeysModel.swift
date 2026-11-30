@@ -122,13 +122,18 @@ final class ColorKeysModel {
 
   /// Saves `write` and returns the stored record, whose symbol may differ from the one sent.
   /// An update sends only the fields that changed from the loaded key `id`.
-  func save(_ write: ColorKeyWrite, id: String?) async -> Result<ColorKeyRecord, Failure> {
+  func save(
+    _ write: ColorKeyWrite, id: String?, baseline: ColorKeyWrite? = nil
+  ) async -> Result<ColorKeyRecord, Failure> {
     let write = write.normalized
-    if let message = ColorKeys.validationMessage(write) { return .failure(Failure(message: message)) }
     let original = id.flatMap { id in keys.first { $0.id == id } }
     guard !isSaving, id == nil || original != nil else {
       return .failure(Failure(message: Self.fallbackMessage))
     }
+    if let original, write == (baseline ?? original.write).normalized {
+      return .success(original)
+    }
+    if let message = ColorKeys.validationMessage(write) { return .failure(Failure(message: message)) }
     isSaving = true
     defer { isSaving = false }
     if original == nil {
@@ -141,7 +146,7 @@ final class ColorKeysModel {
     let knownIDs = Set(keys.map(\.id))
     let sent = library.connectionAvailable != false
     do {
-      let saved = try await library.saveColorKey(write, original: original)
+      let saved = try await library.saveColorKey(write, original: original, baseline: baseline?.normalized)
       accept(saved)
       return .success(saved)
     } catch {

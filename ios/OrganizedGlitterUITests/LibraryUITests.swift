@@ -236,6 +236,30 @@ final class LibraryUITests: XCTestCase {
     modes.buttons["Covers"].tap()
   }
 
+  func testTableSortsAndOpensDiamondDetails() throws {
+    let app = launch("design")
+    openLibrary(app)
+    let modes = app.segmentedControls["library.viewMode"]
+    XCTAssertTrue(modes.waitForExistence(timeout: 5))
+    modes.buttons["Table"].tap()
+    XCTAssertTrue(modes.buttons["Table"].isSelected)
+
+    let compactSort = app.buttons["library.table.sort"]
+    if compactSort.exists {
+      compactSort.tap()
+      app.buttons["Kit"].tap()
+    } else {
+      app.buttons["library.table.sort.Kit"].tap()
+    }
+    XCTAssertEqual(app.buttons["library.sort"].value as? String, "Title A to Z")
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Golden-Eyed Tabby,")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    row.tap()
+    XCTAssertTrue(app.buttons["detail.title"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    modes.buttons["Covers"].tap()
+  }
+
   func testRicherFiltersKeepClearReachableWithNoMatches() throws {
     let app = launch("design")
     openLibrary(app)
@@ -411,14 +435,14 @@ final class LibraryUITests: XCTestCase {
       app.collectionViews.firstMatch.swipeDown()
     }
     all.tap()
+    let progressShelf = app.descendants(matching: .any)["library.shelf.progress"]
+    XCTAssertTrue(progressShelf.waitForExistence(timeout: 5))
     app.buttons["library.sort"].tap()
     app.buttons["Title A to Z"].tap()
-    // All groups covers into status shelves; sort orders each shelf.
-    XCTAssertTrue(
-      app.descendants(matching: .any)["library.shelf.progress"].waitForExistence(timeout: 5))
     let monarch = app.staticTexts["Monarch in the Garden"]
     let summer = app.staticTexts["Summer Garden Blooms"]
     XCTAssertTrue(monarch.waitForExistence(timeout: 5))
+    XCTAssertFalse(progressShelf.exists)
     XCTAssertTrue(summer.exists)
     XCTAssertTrue(
       monarch.frame.minY < summer.frame.minY
@@ -460,6 +484,17 @@ extension XCUIElement {
 }
 
 extension XCUIApplication {
+  func tapPresentedMenuChoice(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+    let matches = buttons.matching(NSPredicate(format: "label == %@", title))
+    XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 5), file: file, line: line)
+    // The iPad sidebar can expose the same title beneath the menu.
+    guard let choice = matches.allElementsBoundByIndex.last(where: { $0.isHittable }) else {
+      XCTFail("Menu choice is not hittable: " + title, file: file, line: line)
+      return
+    }
+    choice.tap()
+  }
+
   /// iPhone dismisses the Account sheet; iPad pops the Account page off Home.
   func closeAccount() {
     let account = navigationBars["Account"]

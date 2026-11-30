@@ -44,6 +44,23 @@ enum LocalRecordKind: String, Codable, Sendable {
   case project = "projects"
   case book = "coloring_books"
   case page = "coloring_pages"
+
+  var completionDateField: String { self == .page ? "completed_at" : "date_completed" }
+
+  var lifecycleFields: Set<String> {
+    switch self {
+    case .project, .book: ["status", "date_started", "date_completed"]
+    case .page: ["status", "started_at", "completed_at", "revealed_at", "revealed_subject"]
+    }
+  }
+
+  var subject: String {
+    switch self {
+    case .project: "project"
+    case .book: "book"
+    case .page: "page"
+    }
+  }
 }
 
 struct LocalRecordKey: Hashable, Codable, Sendable {
@@ -109,6 +126,28 @@ struct LocalSyncConflict: Error, Sendable {
 }
 
 extension LibraryItem {
+  var completionDate: String? {
+    switch self {
+    case .diamond(let record): record.dateCompleted
+    case .book(let record): record.dateCompleted
+    case .page(let record): record.completedAt
+    }
+  }
+
+  func dateValue(for field: String) -> String? {
+    switch (self, field) {
+    case (.diamond(let record), "date_purchased"): record.datePurchased
+    case (.diamond(let record), "date_received"): record.dateReceived
+    case (.diamond(let record), "date_started"): record.dateStarted
+    case (.book(let record), "date_purchased"): record.datePurchased
+    case (.book(let record), "date_received"): record.dateReceived
+    case (.book(let record), "date_started"): record.dateStarted
+    case (.page(let record), "started_at"): record.startedAt
+    case (.diamond, "date_completed"), (.book, "date_completed"), (.page, "completed_at"): completionDate
+    default: nil
+    }
+  }
+
   var localRecordKey: LocalRecordKey {
     switch self {
     case .diamond(let record): LocalRecordKey(kind: .project, id: record.id)

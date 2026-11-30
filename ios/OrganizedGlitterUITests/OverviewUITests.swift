@@ -27,40 +27,144 @@ final class OverviewUITests: XCTestCase {
     element.exists && !element.frame.isEmpty && app.frame.contains(element.frame)
   }
 
-  func testCraftingStreakTogglePersistsAndOpensNotes() throws {
-    let app = XCUIApplication()
-    app.launchArguments = [
-      "-ui-testing-authenticated", "-overview-fixture", "design",
-    ]
+  func testOverviewCraftAndSortPersistAcrossLaunches() {
+    let app = launch("populated")
+    let craft = app.buttons["overview.craft"]
+    let sort = app.buttons["overview.sort"]
+    XCTAssertTrue(craft.waitForExistence(timeout: 5))
+
+    func select(_ title: String, in menu: XCUIElement) {
+      menu.tap()
+      app.tapPresentedMenuChoice(title)
+    }
+
+    select("Coloring", in: craft)
+    select("Name A to Z", in: sort)
+    app.terminate()
     app.launch()
+    XCTAssertTrue(craft.waitForExistence(timeout: 5))
+    XCTAssertEqual(craft.value as? String, "Coloring")
+    XCTAssertEqual(sort.value as? String, "Name A to Z")
+    select("All crafts", in: craft)
+    select("Recent activity", in: sort)
+  }
+
+  private func chooseStreakMode(_ title: String, in app: XCUIApplication) {
     XCTAssertTrue(app.buttons["account.open"].waitForExistence(timeout: 5))
     app.buttons["account.open"].tap()
-    let toggle = app.switches["account.showCraftingStreak"]
-    for _ in 0..<5 where !isOnScreen(toggle, in: app) || !toggle.isHittable { app.swipeUp() }
-    XCTAssertTrue(toggle.isHittable)
-    if toggle.value as? String == "1" { toggle.switchControl.tap() }
+    let picker = app.buttons["account.craftingStreak"]
+    for _ in 0..<6 where !picker.isHittable { app.swipeUp() }
+    XCTAssertTrue(picker.isHittable)
+    picker.tap()
+    app.buttons[title].tap()
     app.closeAccount()
+  }
+
+  func testCraftingStreakModesPersistAndOpenNotes() throws {
+    let app = launch("design")
+    chooseStreakMode("Off", in: app)
     XCTAssertFalse(app.buttons["home.craftingStreak"].exists)
-    app.buttons["account.open"].tap()
-    for _ in 0..<5 where !isOnScreen(toggle, in: app) || !toggle.isHittable { app.swipeUp() }
-    toggle.switchControl.tap()
-    XCTAssertEqual(toggle.value as? String, "1")
-    app.closeAccount()
+    chooseStreakMode("Show on Home", in: app)
     let streak = app.buttons["home.craftingStreak"]
     XCTAssertTrue(streak.waitForExistence(timeout: 5))
-    XCTAssertEqual(streak.label, "5-day crafting streak")
+    expectLabel("5-day crafting streak", for: streak)
     XCTAssertTrue(isOnScreen(streak, in: app))
     streak.tap()
     XCTAssertTrue(app.buttons["notes.add"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.descendants(matching: .any)["notes.craftingStreak"].exists)
     app.terminate()
-    app.launchArguments = ["-ui-testing-authenticated", "-overview-fixture", "design"]
     app.launch()
     XCTAssertTrue(streak.waitForExistence(timeout: 5))
-    app.buttons["account.open"].tap()
-    for _ in 0..<5 where !isOnScreen(toggle, in: app) || !toggle.isHittable { app.swipeUp() }
-    toggle.switchControl.tap()
-    app.closeAccount()
-    XCTAssertTrue(streak.waitForNonExistence(timeout: 5))
+    chooseStreakMode("Show in Notes", in: app)
+    XCTAssertFalse(streak.exists)
+    XCTAssertTrue(app.openNotes())
+    let status = app.descendants(matching: .any)["notes.craftingStreak"].firstMatch
+    XCTAssertTrue(status.waitForExistence(timeout: 5))
+    expectLabel("5-day crafting streak", for: status)
+    XCTAssertFalse(app.buttons["notes.craftingStreak"].exists)
+    try capture(app, "crafting-streak-notes")
+    app.terminate()
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    app.launch()
+    XCTAssertFalse(streak.exists)
+    XCTAssertTrue(app.openNotes())
+    XCTAssertTrue(status.waitForExistence(timeout: 5))
+    XCTAssertTrue(isOnScreen(status, in: app))
+    try capture(app, "crafting-streak-notes-accessibility")
+  }
+
+  func testCraftingWeekMarksUnmarksAndPrefillsNoteDate() throws {
+    let app = launch("design")
+    chooseStreakMode("Show on Home", in: app)
+    let streak = app.buttons["home.craftingStreak"]
+    expectLabel("5-day crafting streak", for: streak)
+
+    let active = app.buttons[streakDayID(daysAgo: 6)]
+    XCTAssertTrue(active.waitForExistence(timeout: 5))
+    XCTAssertTrue(active.label.hasSuffix(", crafted"))
+    let missed = app.buttons[streakDayID(daysAgo: 5)]
+    XCTAssertTrue(missed.label.hasSuffix(", missed"))
+    missed.tap()
+    app.buttons["Mark as a crafting day"].tap()
+    expectLabel("7-day crafting streak", for: streak)
+    XCTAssertTrue(missed.label.hasSuffix(", marked by you"))
+
+    missed.tap()
+    app.buttons["Unmark this day"].tap()
+    expectLabel("5-day crafting streak", for: streak)
+    XCTAssertTrue(missed.label.hasSuffix(", missed"))
+
+    missed.tap()
+    app.buttons["Add a note for this day"].tap()
+    let target = app.buttons["notes.target.design-project-0"]
+    XCTAssertTrue(target.waitForExistence(timeout: 5))
+    target.tap()
+    let caption = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "placeholderValue == %@", "Caption (optional)")).firstMatch
+    XCTAssertTrue(caption.waitForExistence(timeout: 5))
+    caption.tap()
+    caption.typeText("Crafting streak note")
+    app.buttons["detail.progress.noteSubmit"].tap()
+    expectLabel("7-day crafting streak", for: streak)
+    XCTAssertTrue(missed.label.hasSuffix(", crafted"))
+    try capture(app, "crafting-streak-week")
+    active.tap()
+    XCTAssertTrue(app.buttons["Add a note for this day"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Unmark this day"].exists)
+    XCTAssertFalse(app.buttons["Mark as a crafting day"].exists)
+  }
+
+  private func expectLabel(_ label: String, for element: XCUIElement) {
+    expectation(for: NSPredicate(format: "exists == true AND label == %@", label), evaluatedWith: element)
+    waitForExpectations(timeout: 10)
+  }
+
+  private func streakDayID(daysAgo: Int) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "America/New_York")!
+    let date = calendar.date(byAdding: .day, value: -daysAgo, to: .now)!
+    let parts = calendar.dateComponents([.year, .month, .day], from: date)
+    return String(format: "craftingStreak.day.%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+  }
+
+  func testCraftingStreakDistinguishesZeroFromUnavailable() throws {
+    for (scenario, label) in [
+      ("empty", "Start a crafting streak"),
+      ("error", "Crafting streak unavailable"),
+    ] {
+      let app = launch(scenario)
+      chooseStreakMode("Show on Home", in: app)
+      let streak = app.buttons["home.craftingStreak"]
+      XCTAssertTrue(streak.waitForExistence(timeout: 5))
+      let expected = NSPredicate(format: "label == %@", label)
+      expectation(for: expected, evaluatedWith: streak)
+      waitForExpectations(timeout: 5)
+      XCTAssertTrue(isOnScreen(streak, in: app))
+      try capture(app, "crafting-streak-\(scenario)")
+      app.terminate()
+    }
   }
 
   func testNotesTabSharesNewLogsAndKeepsItsOwnDetailStack() throws {
