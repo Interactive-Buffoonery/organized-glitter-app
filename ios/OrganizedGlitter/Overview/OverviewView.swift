@@ -332,10 +332,12 @@ struct OverviewView: View {
         .font(.karla(.headline))
         .accessibilityAddTraits(.isHeader)
       if scope.includes(.diamonds) {
-        snapshotRow("Diamond paintings in progress", count: model.snapshot.activeDiamonds)
+        let count = model.snapshot.activeDiamonds
+        snapshotRow(count == 1 ? "Diamond painting" : "Diamond paintings", count: count)
       }
       if scope.includes(.pages) {
-        snapshotRow("Coloring pages in progress", count: model.snapshot.activePages)
+        let count = model.snapshot.activePages
+        snapshotRow(count == 1 ? "Coloring page" : "Coloring pages", count: count)
       }
       snapshotRow("Completed this month", count: model.snapshot.completed(in: scope))
     }
