@@ -38,8 +38,9 @@ struct LibraryItemMetadata: Equatable {
     case .book(let book):
       let credits = [
         Self.bookFormatLabel(book.bookFormat),
-        book.expand?.publisher?.name.nonEmpty ?? book.series,
-        book.expand?.illustrator?.name,
+        book.expand?.publisher.flatMap { $0.id == book.publisher ? $0.name.nonEmpty : nil }
+          ?? book.series,
+        book.expand?.illustrator.flatMap { $0.id == book.illustrator ? $0.name : nil },
       ].compactMap { $0?.nonEmpty }.joined(separator: " · ")
       maker = credits.nonEmpty ?? (mode == .list ? "No publisher" : "")
       specifications =

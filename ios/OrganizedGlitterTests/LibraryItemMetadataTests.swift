@@ -66,28 +66,33 @@ struct LibraryItemMetadataTests {
   }
 
   @Test func bookCreditsFollowWebOrderAndFallbacks() throws {
-    let fields = """
-      {"id":"book","user":"example","title":"Quiet Pages","status":"purchased",
-       "series":"Example Series","book_format":"paperback","total_pages":40,
-       "created":"2026-09-01","updated":"2026-09-01"}
-      """
-    let book = try JSONDecoder().decode(ColoringBookRecord.self, from: Data(fields.utf8))
+    func decodedBook(format: String, relations: String = "") throws -> ColoringBookRecord {
+      let fields = """
+        {"id":"book","user":"example","title":"Quiet Pages","status":"purchased",
+         "series":"Example Series","book_format":"\(format)","total_pages":40,\(relations)
+         "created":"2026-09-01","updated":"2026-09-01"}
+        """
+      return try JSONDecoder().decode(ColoringBookRecord.self, from: Data(fields.utf8))
+    }
+    let relations = #""publisher":"publisher","illustrator":"illustrator","#
+    let book = try decodedBook(format: "paperback", relations: relations)
     let illustrator = NamedRelationRecord(id: "illustrator", name: "Example Illustrator")
     let publisher = NamedRelationRecord(id: "publisher", name: "Example Press")
-    let value = LibraryItemMetadata(item: .book(book.withExpand(
-      ColoringBookExpand(publisher: publisher, illustrator: illustrator))))
+    let expand = ColoringBookExpand(publisher: publisher, illustrator: illustrator)
+    let value = LibraryItemMetadata(item: .book(book.withExpand(expand)))
     #expect(value.maker == "Softcover · Example Press · Example Illustrator")
     #expect(value.detailLine == "0 of 40 pages colored")
     #expect(value.lifecycle.isEmpty)
     #expect(LibraryItemMetadata(item: .book(book.withExpand(
       ColoringBookExpand(publisher: nil, illustrator: illustrator)))).maker
         == "Softcover · Example Series · Example Illustrator")
-
-    var illustratorOnly = featureBook("illustrated", title: "Illustrated Pages").withExpand(
-      ColoringBookExpand(publisher: nil, illustrator: illustrator))
-    illustratorOnly.bookFormat = "unknown"
-    #expect(LibraryItemMetadata(item: .book(illustratorOnly), mode: .list).maker
-      == "Example Illustrator")
+    #expect(LibraryItemMetadata(item: .book(
+      try decodedBook(format: "paperback").withExpand(expand))).maker
+        == "Softcover · Example Series")
+    #expect(LibraryItemMetadata(item: .book(
+      try decodedBook(format: "unknown", relations: #""illustrator":"illustrator","#)
+        .withExpand(ColoringBookExpand(publisher: nil, illustrator: illustrator))), mode: .list)
+      .maker == "Example Series · Example Illustrator")
     let empty = LibraryItem.book(featureBook("empty", title: "Empty"))
     #expect(LibraryItemMetadata(item: empty, mode: .list).maker == "No publisher")
     #expect(LibraryItemMetadata(item: empty).maker.isEmpty)
