@@ -16,6 +16,7 @@ struct LibraryItemMetadata: Equatable {
 
   init(
     item: LibraryItem,
+    mode: LibraryViewMode = .covers,
     sortField: LibrarySort.Field? = nil,
     locale: Locale = .current,
     timeZone: TimeZone = .current
@@ -35,7 +36,12 @@ struct LibraryItemMetadata: Equatable {
       specifications = Self.join([size, project.drillShape?.capitalized])
       lifecycle = Self.lifecycle(project, sortField: sortField, locale: locale, timeZone: timeZone)
     case .book(let book):
-      maker = Self.join([book.expand?.publisher?.name])
+      let credits = [
+        Self.bookFormatLabel(book.bookFormat),
+        book.expand?.publisher?.name.nonEmpty ?? book.series,
+        book.expand?.illustrator?.name,
+      ].compactMap { $0?.nonEmpty }.joined(separator: " · ")
+      maker = credits.nonEmpty ?? (mode == .list ? "No publisher" : "")
       specifications =
         "\(book.completedPages ?? 0) of \(book.totalPages) \(book.totalPages == 1 ? "page" : "pages") colored"
       lifecycle = ""
@@ -43,6 +49,18 @@ struct LibraryItemMetadata: Equatable {
       maker = Self.join([page.expand?.book?.title])
       specifications = "Page \(page.pageNumber)"
       lifecycle = ""
+    }
+  }
+
+  private static func bookFormatLabel(_ format: String?) -> String? {
+    switch format {
+    case "paperback": "Softcover"
+    case "hardcover": "Hardcover"
+    case "pdf": "PDF"
+    case "printable_pages": "Printable pages"
+    case "magazine": "Magazine"
+    case "other": "Other"
+    default: nil
     }
   }
 

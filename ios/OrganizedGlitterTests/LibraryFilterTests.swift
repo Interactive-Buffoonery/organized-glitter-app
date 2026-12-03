@@ -276,9 +276,14 @@ struct LibraryFilterTests {
     model.selectedStatuses = ["purchased", "completed"]
     await model.load()
     #expect(model.listingIdentity != includeAll)
-    #expect(model.filters.isEmpty)
+    #expect(model.filters.includeArchived)
+    #expect(model.filters.includeDestashed)
     #expect(!model.isShelved)
     #expect(model.items.map(\.recordID) == ["completed", "purchased"])
+
+    model.selectedStatuses = []
+    await model.load()
+    #expect(model.shelves.map(\.status) == ["in_progress", "purchased", "completed", "archived", "destashed"])
 
     model.apply(LibraryRequest(section: .books, status: "destashed"))
     await model.load()

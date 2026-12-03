@@ -65,13 +65,32 @@ struct LibraryItemMetadataTests {
       "Moon Garden, Example Kits · Example Artist, 50×70.5 · Round, Received 2/3/26, In stash")
   }
 
-  @Test func bookShowsPublisherAndColoredCount() {
-    let book = featureBook("book", title: "Quiet Pages").withExpand(ColoringBookExpand(
-      publisher: NamedRelationRecord(id: "publisher", name: "Example Press"), illustrator: nil))
-    let value = LibraryItemMetadata(item: .book(book))
-    #expect(value.maker == "Example Press")
+  @Test func bookCreditsFollowWebOrderAndFallbacks() throws {
+    let fields = """
+      {"id":"book","user":"example","title":"Quiet Pages","status":"purchased",
+       "series":"Example Series","book_format":"paperback","total_pages":40,
+       "created":"2026-09-01","updated":"2026-09-01"}
+      """
+    let book = try JSONDecoder().decode(ColoringBookRecord.self, from: Data(fields.utf8))
+    let illustrator = NamedRelationRecord(id: "illustrator", name: "Example Illustrator")
+    let publisher = NamedRelationRecord(id: "publisher", name: "Example Press")
+    let value = LibraryItemMetadata(item: .book(book.withExpand(
+      ColoringBookExpand(publisher: publisher, illustrator: illustrator))))
+    #expect(value.maker == "Softcover · Example Press · Example Illustrator")
     #expect(value.detailLine == "0 of 40 pages colored")
     #expect(value.lifecycle.isEmpty)
+    #expect(LibraryItemMetadata(item: .book(book.withExpand(
+      ColoringBookExpand(publisher: nil, illustrator: illustrator)))).maker
+        == "Softcover · Example Series · Example Illustrator")
+
+    var illustratorOnly = featureBook("illustrated", title: "Illustrated Pages").withExpand(
+      ColoringBookExpand(publisher: nil, illustrator: illustrator))
+    illustratorOnly.bookFormat = "unknown"
+    #expect(LibraryItemMetadata(item: .book(illustratorOnly), mode: .list).maker
+      == "Example Illustrator")
+    let empty = LibraryItem.book(featureBook("empty", title: "Empty"))
+    #expect(LibraryItemMetadata(item: empty, mode: .list).maker == "No publisher")
+    #expect(LibraryItemMetadata(item: empty).maker.isEmpty)
   }
 
   @Test func lifecycleKeepsCalendarDayAcrossTimeZones() {
