@@ -153,9 +153,9 @@ final class LibraryUITests: XCTestCase {
     let markersRow = app.buttons["mediums.row.fixturemarker01"]
     markersRow.tap()
     waitForMedium(markersRow, selected: true)
-    app.buttons["mediums.close"].tap()
+    tapWhenEnabled(app.buttons["mediums.close"])
     waitForMedium(markers, selected: true)
-    done.tap()
+    tapWhenEnabled(done)
 
     let names = app.staticTexts["detail.page.mediumNames"]
     let hasNames = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Pencils", "Markers")
@@ -173,7 +173,7 @@ final class LibraryUITests: XCTestCase {
     tapAfterScrolling(markers, in: app)
     waitForMedium(pencils, selected: false)
     waitForMedium(markers, selected: false)
-    done.tap()
+    tapWhenEnabled(done)
     expectation(for: NSPredicate(format: "label == %@", "None"), evaluatedWith: names)
     waitForExpectations(timeout: 8)
   }
@@ -277,6 +277,12 @@ final class LibraryUITests: XCTestCase {
   private func tapAfterScrolling(_ element: XCUIElement, in container: XCUIElement) {
     for _ in 0..<5 where !element.isHittable { container.swipeUp() }
     XCTAssertTrue(element.isHittable)
+    element.tap()
+  }
+
+  private func tapWhenEnabled(_ element: XCUIElement) {
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: element)
+    waitForExpectations(timeout: 8)
     element.tap()
   }
 

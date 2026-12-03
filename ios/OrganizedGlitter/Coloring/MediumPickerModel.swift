@@ -244,16 +244,18 @@ final class MediumPickerModel {
     errorMessage = nil
     defer { saving = false; detail.isMutating = false }
     do {
-      while Set(selection) != Set(confirmed) {
-        let sent = selection
-        let saved = try await library.savePageMediums(
-          pageID: pageID, baseline: confirmed, selection: Set(sent), connected: connected)
-        confirmed = saved.mediumIDs ?? sent.sorted()
-        baseline = confirmed
-      }
-      refreshSuggestions()
-      _ = await detail.load()
-      await onCollectionChanged()
+      repeat {
+        while Set(selection) != Set(confirmed) {
+          let sent = selection
+          let saved = try await library.savePageMediums(
+            pageID: pageID, baseline: confirmed, selection: Set(sent), connected: connected)
+          confirmed = saved.mediumIDs ?? sent.sorted()
+          baseline = confirmed
+        }
+        refreshSuggestions()
+        _ = await detail.load()
+        await onCollectionChanged()
+      } while Set(selection) != Set(confirmed)
       AccessibilityNotification.Announcement("Mediums saved").post()
     } catch {
       guard let attempt else {

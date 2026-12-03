@@ -35,7 +35,7 @@ struct MediumPickerInline: View {
         Button("Try again") { Task { await picker.load() } }
           .buttonStyle(.bordered)
           .disabled(!connectionAvailable)
-      } else if picker.entries.isEmpty {
+      } else if picker.entries.isEmpty, picker.unavailableCount == 0 {
         Text(MediumCopy.empty)
           .foregroundStyle(theme.mutedForeground)
           .fixedSize(horizontal: false, vertical: true)
