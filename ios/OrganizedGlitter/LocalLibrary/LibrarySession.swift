@@ -784,11 +784,10 @@ final class LibrarySession {
     }
   }
 
-  func mediumOptions() async throws -> [NamedRelationRecord] {
+  func mediumOptions() async throws -> [ManagedListEntry] {
     try checkActive()
     do {
-      let options: [NamedRelationRecord] = try await client.allRecords(
-        collection: "coloring_mediums", filter: PocketBaseFilter.equals(.user, userID), sort: "+name")
+      let options: [ManagedListEntry] = try await listEntries(kind: .medium)
       try checkActive()
       return options
     } catch {

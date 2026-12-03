@@ -7,6 +7,7 @@ struct LibraryItemDetailDestination: View {
   @Environment(\.connectionAvailable) private var connectionAvailable
   @State private var model: LibraryItemDetailModel
   @State private var capturedOpen = false
+  @State private var showingMediumPicker = false
   @State private var isConfirmingDelete = false
   @State private var deleteErrorMessage: String?
   @Binding private var logEditor: LibraryItemDetailModel?
@@ -60,6 +61,7 @@ struct LibraryItemDetailDestination: View {
           page: page,
           model: model,
           logEditor: $logEditor,
+          showingMediumPicker: $showingMediumPicker,
           onCollectionChanged: onCollectionChanged
         )
         .accessibilityIdentifier("detail.page")
@@ -185,6 +187,10 @@ struct LibraryItemDetailDestination: View {
         library: model.library,
         page: page,
         onLibraryRefresh: refreshCollection,
+        onOpenMediumPicker: {
+          formDrawer.dismiss()
+          showingMediumPicker = true
+        },
         onSaved: { saved in
           Task { await acceptSaved(.page(saved)) }
         }

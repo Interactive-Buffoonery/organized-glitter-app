@@ -601,6 +601,7 @@ struct ColoringPageEditor: View {
   let library: LibrarySession
   let page: ColoringPageRecord
   let onLibraryRefresh: () async -> Void
+  let onOpenMediumPicker: () -> Void
   let onSaved: (ColoringPageRecord) -> Void
 
   private let baseline: ColoringPageDraft
@@ -615,11 +616,13 @@ struct ColoringPageEditor: View {
     library: LibrarySession,
     page: ColoringPageRecord,
     onLibraryRefresh: @escaping () async -> Void = {},
+    onOpenMediumPicker: @escaping () -> Void,
     onSaved: @escaping (ColoringPageRecord) -> Void
   ) {
     self.library = library
     self.page = page
     self.onLibraryRefresh = onLibraryRefresh
+    self.onOpenMediumPicker = onOpenMediumPicker
     self.onSaved = onSaved
     let initialDraft = ColoringPageDraft(page: page)
     baseline = initialDraft
@@ -683,6 +686,12 @@ struct ColoringPageEditor: View {
             } else {
               TextField("Revealed subject", text: $draft.revealedSubject)
             }
+          }
+
+          Section {
+            Button(MediumCopy.title, action: onOpenMediumPicker)
+              .disabled(isSaving || draft != baseline)
+              .accessibilityIdentifier("pageEditor.mediums")
           }
 
           if let errorMessage {
