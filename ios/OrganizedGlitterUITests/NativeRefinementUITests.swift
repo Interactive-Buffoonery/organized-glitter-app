@@ -51,6 +51,12 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(element("detail.page", in: app).waitForExistence(timeout: 5))
     assertArtworkLoaded("Page artwork", in: app)
     try capture("refinement-06-page-detail")
+    let status = button("detail.status", in: app)
+    makeHittable(status, in: app)
+    XCTAssertEqual(status.value as? String, "In progress")
+    let dayCounter = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "Day [0-9]+"))
+    XCTAssertFalse(dayCounter.firstMatch.exists)
+    try capture("coloring-page-status")
   }
 
   func testCapturesShellActions() throws {
@@ -131,6 +137,10 @@ final class NativeRefinementUITests: XCTestCase {
     openCard(named: "Summer Garden Blooms", in: app)
     XCTAssertTrue(element("detail.diamond", in: app).waitForExistence(timeout: 5))
     XCTAssertTrue(element("detail.specs", in: app).waitForExistence(timeout: 5))
+    let started = element("detail.specs", in: app).descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "Started")).firstMatch
+    XCTAssertTrue(started.exists)
+    XCTAssertFalse((started.value as? String ?? "").contains("Day "))
     XCTAssertTrue(button("detail.progress.addNote", in: app).exists)
     let photo = app.images.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Progress photo from")

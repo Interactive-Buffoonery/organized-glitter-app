@@ -196,15 +196,7 @@ struct DiamondProjectDetailView: View {
           accessibilityValue: [Int(total).formatted(), colors].compactMap { $0 }.joined(separator: ", ")))
     }
     if let day = project.dateStarted.flatMap({ DetailDateOnly.monthDay($0) }) {
-      let today = DetailDateOnly.string(from: .now, timeZone: model.library.dateTimeZone)
-      let finished = project.status == DiamondStatus.completed.rawValue
-      let active = project.status == DiamondStatus.progress.rawValue || project.status == DiamondStatus.onhold.rawValue
-      let end = finished ? project.dateCompleted : (active ? project.dateCompleted?.nonEmpty ?? today : nil)
-      let elapsed = DetailDateOnly.activityLabel(start: project.dateStarted, end: end, finished: finished)
-      specs.append(
-        DetailSpec(
-          title: "Started", value: day, caption: elapsed,
-          accessibilityValue: [day, elapsed].compactMap { $0 }.joined(separator: ", ")))
+      specs.append(DetailSpec(title: "Started", value: day, caption: nil, accessibilityValue: day))
     }
     return specs
   }

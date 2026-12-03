@@ -4,14 +4,6 @@ import Testing
 @testable import OrganizedGlitter
 
 struct DetailDateOnlyTests {
-  @Test func activityDaysUseElapsedDaysForFinishedWork() {
-    #expect(DetailDateOnly.activityLabel(start: "2026-03-08", end: "2026-03-08", finished: true) == "Finished same day")
-    #expect(DetailDateOnly.activityLabel(start: "2026-03-08", end: "2026-03-09", finished: true) == "Finished in 1 day")
-    #expect(DetailDateOnly.activityLabel(start: "2026-03-08", end: "2026-03-09", finished: false) == "Day 2")
-    #expect(DetailDateOnly.activityLabel(start: "2026-03-09", end: "2026-03-08", finished: true) == nil)
-    #expect(DetailDateOnly.activityLabel(start: "2026-03-09", end: nil, finished: true) == nil)
-  }
-
   @Test func midnightDSTDayPreservesNewAndEditedNoteDate() throws {
     let zone = try #require(TimeZone(identifier: "America/Santiago"))
     let selectedDay = "2026-09-06"

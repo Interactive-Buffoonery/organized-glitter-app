@@ -59,16 +59,6 @@ struct ColoringPageDetailView: View {
     model.library.mediumAttempts.contains { $0.pageID == page.id }
   }
 
-  private var activityLabel: String? {
-    let end: String?
-    switch PageStatus(rawValue: page.status) {
-    case .completed: end = page.completedAt
-    case .inProgress, .onHold: end = DetailDateOnly.string(from: .now, timeZone: model.library.dateTimeZone)
-    default: return nil
-    }
-    return DetailDateOnly.activityLabel(start: page.startedAt, end: end, finished: page.status == "completed")
-  }
-
   var body: some View {
     let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
     let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
@@ -117,11 +107,6 @@ struct ColoringPageDetailView: View {
           DetailStatusMenu<PageStatus>(
             current: page.status, model: model, onCollectionChanged: onCollectionChanged)
             .disabled(hasMediumRecovery)
-          if let day = activityLabel {
-            Text(day)
-              .font(.karla(.subheadline))
-              .foregroundStyle(theme.pageSecondaryForeground)
-          }
           DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
           if mystery.isMystery && !mystery.isRevealed {
