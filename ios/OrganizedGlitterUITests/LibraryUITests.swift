@@ -2,9 +2,9 @@ import XCTest
 
 @MainActor
 final class LibraryUITests: XCTestCase {
-  private func launch(_ scenario: String) -> XCUIApplication {
+  private func launch(_ scenario: String, arguments: [String] = []) -> XCUIApplication {
     let app = XCUIApplication()
-    app.launchArguments += ["-ui-testing-authenticated", "-overview-fixture", scenario]
+    app.launchArguments += ["-ui-testing-authenticated", "-overview-fixture", scenario] + arguments
     app.launch()
     return app
   }
@@ -128,34 +128,35 @@ final class LibraryUITests: XCTestCase {
         .waitForExistence(timeout: 3))
   }
 
-  func testPageMediumsSaveOnceAndClearSelection() throws {
+  func testPageMediumsToggleFromChipsAndSheet() throws {
     let app = launch("populated")
-    openLibrary(app)
-    XCTAssertTrue(app.openCraft("Coloring"))
-    let book = app.buttons.matching(NSPredicate(
-      format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", "Moonlit meadows", "24 pages")).firstMatch
-    XCTAssertTrue(book.waitForExistence(timeout: 5))
-    book.tap()
-    let page = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "A moonlit garden")).firstMatch
-    if !page.waitForExistence(timeout: 2) { app.swipeUp() }
-    XCTAssertTrue(page.waitForExistence(timeout: 5))
-    page.tap()
+    openMoonlitPage(app)
     let edit = app.buttons["detail.page.mediums"]
-    if !edit.waitForExistence(timeout: 2) { app.swipeUp() }
-    XCTAssertTrue(edit.waitForExistence(timeout: 5))
-    edit.tap()
+    tapAfterScrolling(edit, in: app)
     let done = app.buttons["mediums.done"]
-    XCTAssertTrue(done.waitForExistence(timeout: 5))
-    XCTAssertFalse(done.isEnabled)
-    XCTAssertTrue(app.buttons["Pencils"].waitForExistence(timeout: 5))
-    app.buttons["Pencils"].tap()
-    app.buttons["Markers"].tap()
-    XCTAssertTrue(app.buttons["Pencils"].isSelected)
-    XCTAssertTrue(app.buttons["Markers"].isSelected)
-    XCTAssertTrue(app.buttons["mediums.clear"].isEnabled)
-    try capture(app, "mediums-selected")
-    XCTAssertTrue(done.isEnabled)
+    let all = app.buttons["mediums.all"]
+    let pencils = app.buttons["Pencils"]
+    let markers = app.buttons["Markers"]
+    XCTAssertTrue(pencils.waitForExistence(timeout: 5))
+    XCTAssertEqual(all.label, "All coloring mediums (2)")
+    tapAfterScrolling(pencils, in: app)
+    waitForMedium(pencils, selected: true)
+    try capture(app, "mediums-chips")
+
+    tapAfterScrolling(all, in: app)
+    let pencilsRow = app.buttons["mediums.row.fixturepencil01"]
+    XCTAssertTrue(pencilsRow.waitForExistence(timeout: 5))
+    XCTAssertTrue(pencilsRow.isSelected)
+    XCTAssertEqual(pencilsRow.label, "Pencils")
+    XCTAssertTrue(app.staticTexts["On this page"].exists)
+    try capture(app, "mediums-sheet")
+    let markersRow = app.buttons["mediums.row.fixturemarker01"]
+    markersRow.tap()
+    waitForMedium(markersRow, selected: true)
+    app.buttons["mediums.close"].tap()
+    waitForMedium(markers, selected: true)
     done.tap()
+
     let names = app.staticTexts["detail.page.mediumNames"]
     let hasNames = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Pencils", "Markers")
     expectation(for: hasNames, evaluatedWith: names)
@@ -165,12 +166,124 @@ final class LibraryUITests: XCTestCase {
     XCTAssertTrue(noNotes.isHittable)
     try capture(app, "page-notes-empty")
     for _ in 0..<3 where !edit.isHittable { app.swipeDown() }
+    XCTAssertTrue(edit.isHittable)
     edit.tap()
-    XCTAssertTrue(app.buttons["Pencils"].waitForExistence(timeout: 5))
-    app.buttons["Pencils"].tap()
-    app.buttons["Markers"].tap()
+    XCTAssertTrue(pencils.waitForExistence(timeout: 5))
+    tapAfterScrolling(pencils, in: app)
+    waitForMedium(pencils, selected: false)
+    tapAfterScrolling(markers, in: app)
+    waitForMedium(markers, selected: false)
     done.tap()
     expectation(for: NSPredicate(format: "label == %@", "None"), evaluatedWith: names)
+    waitForExpectations(timeout: 8)
+  }
+
+  func testPageMediumsSearchAndAddFromSheet() throws {
+    let app = launch("populated")
+    openMoonlitPage(app)
+
+    app.buttons["detail.edit"].tap()
+    XCTAssertTrue(app.navigationBars["Edit Page"].waitForExistence(timeout: 5))
+    let editor = app.collectionViews.containing(.button, identifier: "pageEditor.mediums").firstMatch
+    tapAfterScrolling(app.buttons["pageEditor.mediums"], in: editor.exists ? editor : app)
+    let all = app.buttons["mediums.all"]
+    XCTAssertTrue(all.waitForExistence(timeout: 5))
+    tapAfterScrolling(all, in: app)
+
+    let search = app.textFields["mediums.search"]
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    search.tap()
+    search.typeText("Pen")
+    let addNamed = app.buttons["mediums.sheet.new"]
+    XCTAssertEqual(addNamed.label, "Add \"Pen\"")
+    addNamed.tap()
+    let name = app.textFields["mediums.newName"]
+    XCTAssertTrue(name.waitForExistence(timeout: 5))
+    XCTAssertEqual(name.value as? String, "Pen")
+    XCTAssertFalse(app.staticTexts["Nothing called that yet. Add it here."].exists)
+    app.buttons["Cancel"].tap()
+
+    search.tap()
+    search.typeText("Watercolor set")
+    XCTAssertTrue(app.staticTexts["Nothing called that yet. Add it here."].exists)
+    XCTAssertEqual(name.value as? String, "Watercolor set")
+    search.typeText("\n")
+    XCTAssertTrue(app.staticTexts["Colors"].exists)
+    try capture(app, "mediums-add")
+    tapAfterScrolling(app.buttons["mediums.add"], in: app)
+
+    let added = app.buttons.matching(NSPredicate(
+      format: "identifier BEGINSWITH %@ AND label == %@", "mediums.row.", "Watercolor set")).firstMatch
+    waitForMedium(added, selected: true)
+    XCTAssertEqual(search.placeholderValue, "Search 3 coloring mediums")
+    XCTAssertNotEqual(search.value as? String, "Watercolor set")
+
+    tapAfterScrolling(app.buttons["mediums.manage"], in: app)
+    let manageNavigation = app.navigationBars["Mediums"]
+    XCTAssertTrue(manageNavigation.waitForExistence(timeout: 5))
+    manageNavigation.buttons["Add medium"].tap()
+    let managedName = app.textFields["Name"]
+    XCTAssertTrue(managedName.waitForExistence(timeout: 5))
+    managedName.tap()
+    managedName.typeText("Brush markers")
+    app.navigationBars["Add medium"].buttons["Save"].tap()
+    XCTAssertTrue(app.staticTexts["Brush markers"].waitForExistence(timeout: 5))
+    manageNavigation.buttons.firstMatch.tap()
+    let managed = app.buttons.matching(NSPredicate(
+      format: "identifier BEGINSWITH %@ AND label == %@", "mediums.row.", "Brush markers")).firstMatch
+    waitForMedium(managed, selected: false)
+    waitForMedium(added, selected: true)
+    app.buttons["mediums.close"].tap()
+    XCTAssertEqual(all.label, "All coloring mediums (4)")
+    waitForMedium(app.buttons["Watercolor set"], selected: true)
+  }
+
+  func testPageMediumsAtLargestAccessibilitySize() throws {
+    let app = launch("populated", arguments: [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ])
+    openMoonlitPage(app)
+    tapAfterScrolling(app.buttons["detail.page.mediums"], in: app)
+    let chip = app.buttons["Pencils"]
+    XCTAssertTrue(chip.waitForExistence(timeout: 5))
+    tapAfterScrolling(chip, in: app)
+    waitForMedium(chip, selected: true)
+    XCTAssertGreaterThanOrEqual(chip.frame.height, 44)
+    XCTAssertLessThanOrEqual(chip.frame.maxX, app.frame.maxX)
+    try capture(app, "mediums-chips-largest-type")
+
+    tapAfterScrolling(app.buttons["mediums.all"], in: app)
+    let row = app.buttons["mediums.row.fixturepencil01"]
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    XCTAssertEqual(row.label, "Pencils")
+    XCTAssertTrue(row.isSelected)
+    XCTAssertLessThanOrEqual(row.frame.maxX, app.frame.maxX)
+    try capture(app, "mediums-sheet-largest-type")
+  }
+
+  private func openMoonlitPage(_ app: XCUIApplication) {
+    openLibrary(app)
+    XCTAssertTrue(app.openCraft("Coloring"))
+    let book = app.buttons.matching(NSPredicate(
+      format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", "Moonlit meadows", "24 pages")).firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 5))
+    book.tap()
+    let page = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "A moonlit garden")).firstMatch
+    if !page.waitForExistence(timeout: 2) { app.swipeUp() }
+    XCTAssertTrue(page.waitForExistence(timeout: 5))
+    tapAfterScrolling(page, in: app)
+  }
+
+  private func tapAfterScrolling(_ element: XCUIElement, in container: XCUIElement) {
+    for _ in 0..<5 where !element.isHittable { container.swipeUp() }
+    XCTAssertTrue(element.isHittable)
+    element.tap()
+  }
+
+  private func waitForMedium(_ medium: XCUIElement, selected: Bool) {
+    expectation(for: NSPredicate(
+      format: "exists == true AND enabled == true AND selected == %@", NSNumber(value: selected)),
+      evaluatedWith: medium)
     waitForExpectations(timeout: 8)
   }
 

@@ -12,22 +12,28 @@ struct ColoringPageDetailView: View {
   let page: ColoringPageRecord
   let model: LibraryItemDetailModel
   @Binding var logEditor: LibraryItemDetailModel?
+  @Binding var showingMediumPicker: Bool
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
   @State private var colorKeys: ColorKeysModel
   @State private var colorReference: ColorReferenceModel
   @State private var showsColors = false
+  @State private var mediumPicker: MediumPickerModel
 
   init(
     page: ColoringPageRecord, model: LibraryItemDetailModel, logEditor: Binding<LibraryItemDetailModel?>,
+    showingMediumPicker: Binding<Bool>,
     onCollectionChanged: @escaping @MainActor @Sendable () async -> Void
   ) {
     self.page = page
     self.model = model
     _logEditor = logEditor
+    _showingMediumPicker = showingMediumPicker
     self.onCollectionChanged = onCollectionChanged
     _colorKeys = State(initialValue: ColorKeysModel(library: model.library, pageID: page.id))
     _colorReference = State(initialValue: ColorReferenceModel(library: model.library, pageID: page.id))
+    _mediumPicker = State(initialValue: MediumPickerModel(
+      pageID: page.id, detail: model, onCollectionChanged: onCollectionChanged))
   }
 
   @State private var deletingPhoto: String?
@@ -52,8 +58,6 @@ struct ColoringPageDetailView: View {
   private var revealControlsDisabled: Bool {
     model.isMutating || model.unresolvedWriteState != nil || isPreparingPhoto || pendingPhoto != nil || hasMediumRecovery
   }
-
-  @State private var showingMediumEditor = false
 
   private var hasMediumRecovery: Bool {
     model.library.mediumAttempts.contains { $0.pageID == page.id }
@@ -129,20 +133,25 @@ struct ColoringPageDetailView: View {
           }
           if let revealErrorMessage { AccessibleErrorLabel(message: revealErrorMessage) }
 
-          VStack(alignment: .leading, spacing: 12) {
-            Label("Mediums", systemImage: "pencil.tip")
-              .font(.karla(.headline))
-            Text(MediumNames.summary(ids: page.selectedMediumIDs, options: page.expand?.mediums ?? []))
-              .fixedSize(horizontal: false, vertical: true)
-              .accessibilityIdentifier("detail.page.mediumNames")
-            Button(hasMediumRecovery ? "Review medium save" : page.selectedMediumIDs.isEmpty ? "Add mediums" : "Edit mediums") {
-              showingMediumEditor = true
+          if showingMediumPicker {
+            MediumPickerInline(picker: mediumPicker) { showingMediumPicker = false }
+              .id("coloring-page-mediums")
+          } else {
+            VStack(alignment: .leading, spacing: 12) {
+              Label("Mediums", systemImage: "pencil.tip")
+                .font(.karla(.headline))
+              Text(MediumNames.summary(ids: page.selectedMediumIDs, options: page.expand?.mediums ?? []))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("detail.page.mediumNames")
+              Button(hasMediumRecovery ? "Review medium save" : page.selectedMediumIDs.isEmpty ? "Add mediums" : "Edit mediums") {
+                showingMediumPicker = true
+              }
+              .buttonStyle(.bordered)
+              .disabled((!connectionAvailable && !hasMediumRecovery) || model.isMutating || model.unresolvedWriteState != nil
+                || pendingPhoto != nil || isPreparingPhoto)
+              .accessibilityIdentifier("detail.page.mediums")
+              if !hasMediumRecovery { NeedsConnectionHint() }
             }
-            .buttonStyle(.bordered)
-            .disabled((!connectionAvailable && !hasMediumRecovery) || model.isMutating || model.unresolvedWriteState != nil
-              || pendingPhoto != nil || isPreparingPhoto)
-            .accessibilityIdentifier("detail.page.mediums")
-            if !hasMediumRecovery { NeedsConnectionHint() }
           }
 
           ColoringPageColorsSummary(keys: colorKeys, reference: colorReference) { showsColors = true }
@@ -344,6 +353,9 @@ struct ColoringPageDetailView: View {
           isTakingPhoto = false
         }
       }
+      .onChange(of: showingMediumPicker) { _, showing in
+        if showing { proxy.scrollTo("coloring-page-mediums", anchor: .top) }
+      }
       .task(id: selectedItem) {
         await prepareSelection()
       }
@@ -365,9 +377,6 @@ struct ColoringPageDetailView: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       Text("The page goes back to being a mystery.")
-    }
-    .sheet(isPresented: $showingMediumEditor) {
-      PageMediumEditor(page: page, model: model, onCollectionChanged: onCollectionChanged)
     }
   }
 
