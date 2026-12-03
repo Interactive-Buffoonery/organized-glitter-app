@@ -18,7 +18,7 @@ struct LibraryGalleryCard: View {
   }
 
   var body: some View {
-    let metadata = LibraryItemMetadata(item: item, sortField: sortField)
+    let metadata = LibraryItemMetadata(item: item, mode: mode, sortField: sortField)
     Group {
       if mode == .list {
         if dynamicTypeSize.isAccessibilitySize {

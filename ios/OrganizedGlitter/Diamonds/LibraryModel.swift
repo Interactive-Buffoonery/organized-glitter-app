@@ -350,10 +350,6 @@ final class LibraryModel {
   var selectedStatuses: Set<String> = [] {
     didSet {
       guard oldValue != selectedStatuses else { return }
-      if section == .books, !selectedStatuses.isEmpty {
-        filters.includeArchived = false
-        filters.includeDestashed = false
-      }
       guard hasLoaded, !adjustingListing else { return }
       library.captureAnalytics(section.filterAnalyticsEvent,
         properties: ["record_type": section.analyticsCollection, "filter_active": !selectedStatuses.isEmpty])

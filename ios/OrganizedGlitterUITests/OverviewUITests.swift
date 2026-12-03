@@ -27,6 +27,19 @@ final class OverviewUITests: XCTestCase {
     element.exists && !element.frame.isEmpty && app.frame.contains(element.frame)
   }
 
+  func testLibrarySnapshotUsesShortCountLabels() throws {
+    let app = launch("design")
+    let heading = app.staticTexts["Library snapshot"]
+    for _ in 0..<10 where !isOnScreen(heading, in: app) { app.swipeUp() }
+    XCTAssertTrue(isOnScreen(heading, in: app))
+    for label in ["Diamond paintings", "Coloring page"] {
+      let row = app.descendants(matching: .any).matching(NSPredicate(
+        format: "label == %@ OR label BEGINSWITH %@", label, "\(label),")).firstMatch
+      XCTAssertTrue(row.exists, "Missing \(label) snapshot row")
+    }
+    try capture(app, "overview-library-snapshot")
+  }
+
   func testOverviewCraftAndSortPersistAcrossLaunches() {
     let app = launch("populated")
     let craft = app.buttons["overview.craft"]

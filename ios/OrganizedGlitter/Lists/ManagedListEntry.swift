@@ -35,9 +35,9 @@ enum ColoringMediumType: String, CaseIterable, Identifiable, Sendable {
   case alcoholMarker = "alcohol_marker"
   case waterBasedMarker = "water_based_marker"
   case gelPen = "gel_pen"
-  case watercolor, pastel
+  case watercolor, pastel, other
   case acrylicPaintPen = "acrylic_paint_pen"
-  case other
+  case acrylicGelPen = "acrylic_gel_pen"
 
   var id: Self { self }
 
@@ -49,8 +49,9 @@ enum ColoringMediumType: String, CaseIterable, Identifiable, Sendable {
     case .gelPen: "Gel pen"
     case .watercolor: "Watercolor"
     case .pastel: "Pastel"
-    case .acrylicPaintPen: "Acrylic paint pen"
     case .other: "Other"
+    case .acrylicPaintPen: "Acrylic paint pen"
+    case .acrylicGelPen: "Acrylic gel pen"
     }
   }
 }

@@ -92,18 +92,6 @@ enum DetailDateOnly {
     return formatter.string(from: date)
   }
 
-  static func activityLabel(start: String?, end: String?, finished: Bool) -> String? {
-    guard let start, let end,
-      let first = date(start, timeZone: .gmt), let last = date(end, timeZone: .gmt)
-    else { return nil }
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = .gmt
-    guard let days = calendar.dateComponents([.day], from: first, to: last).day, days >= 0 else { return nil }
-    if !finished { return "Day \(days + 1)" }
-    if days == 0 { return "Finished same day" }
-    return days == 1 ? "Finished in 1 day" : "Finished in \(days) days"
-  }
-
   /// One whole unit: days below 14 days, weeks below 63 days, then completed
   /// calendar months rather than fixed 30-day periods.
   static func elapsed(

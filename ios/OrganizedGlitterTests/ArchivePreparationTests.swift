@@ -4,6 +4,24 @@ import Testing
 @testable import OrganizedGlitter
 
 struct ArchivePreparationTests {
+  @Test func restoreReviewAcceptsAcrylicGelPenMediums() throws {
+    let source = try ArchiveWorkspace()
+    defer { withExtendedLifetime(source) {} }
+    let url = source.url.appending(path: "library.zip")
+    let writer = try ArchiveZIPWriter(url: url)
+    try writer.add("manifest.json", Data("""
+      {"source":"organized-glitter","schemaVersion":4,"diamondProjects":[],
+       "coloringBooks":[],"warnings":[],"files":[],
+       "coloringMediums":[{"ref":"coloring-medium:gel","oldId":"gel",
+         "name":"Studio set","type":"acrylic_gel_pen","colorCount":12}]}
+      """.utf8))
+    try writer.finish()
+
+    let review = try PreparedArchives(urls: [url])
+    let medium = try #require(review.legacy?.mediums.first)
+    #expect(ColoringMediumType(rawValue: medium.text("type")) == .acrylicGelPen)
+  }
+
   @Test(arguments: [1, 2, 4])
   func reviewKeepsAStableCopyOfTheChosenFile(version: Int) throws {
     let source = try ArchiveWorkspace()

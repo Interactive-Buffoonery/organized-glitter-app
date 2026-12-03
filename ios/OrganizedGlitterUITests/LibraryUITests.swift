@@ -236,6 +236,21 @@ final class LibraryUITests: XCTestCase {
     modes.buttons["Covers"].tap()
   }
 
+  func testColoringBookRowsShowFormatBeforePublisher() throws {
+    let app = launch("design")
+    openLibrary(app)
+    XCTAssertTrue(app.openCraft("Coloring"))
+    let modes = app.segmentedControls["library.viewMode"]
+    XCTAssertTrue(modes.waitForExistence(timeout: 5))
+    modes.buttons["List"].tap()
+    defer { modes.buttons["Covers"].tap() }
+
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@",
+      "Smithsonian Libraries Coloring Pages, Volume 2, PDF · Smithsonian Libraries")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    try capture(app, "coloring-book-rows")
+  }
+
   func testTableSortsAndOpensDiamondDetails() throws {
     let app = launch("design")
     openLibrary(app)

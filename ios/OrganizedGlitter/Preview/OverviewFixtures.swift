@@ -1061,6 +1061,7 @@
           "status": book.1, "total_pages": book.2, "completed_pages": index == 0 ? 1 : 0,
           "completion_percentage": index == 0 ? 100.0 / Double(book.2) : 0,
           "cover_image": "design-book-\(index).jpg", "publisher": "design-publisher-\(index)",
+          "book_format": "pdf",
           "created": "2026-09-01",
           "updated": "2026-09-19 10:00:00",
           "expand": ["publisher": ["id": "design-publisher-\(index)", "name": book.3]],
