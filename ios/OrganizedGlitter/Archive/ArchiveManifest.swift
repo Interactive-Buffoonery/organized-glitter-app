@@ -241,7 +241,7 @@ enum ArchiveMetadata: String, CaseIterable {
     guard statuses?.contains(row.text("status")) ?? true,
       row["title"] == nil || !row.text("title").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       self != .medium || ["colored_pencil", "alcohol_marker", "water_based_marker", "gel_pen",
-        "watercolor", "pastel", "other", "acrylic_paint_pen"].contains(row.text("type")),
+        "watercolor", "pastel", "other", "acrylic_paint_pen", "acrylic_gel_pen"].contains(row.text("type")),
       self != .page || (row["pageNumber"]?.int ?? 0) > 0,
       self != .project || row["kitCategory"] == nil || ["full", "mini"].contains(row.text("kitCategory"))
     else { throw ArchiveError.invalidManifest }
