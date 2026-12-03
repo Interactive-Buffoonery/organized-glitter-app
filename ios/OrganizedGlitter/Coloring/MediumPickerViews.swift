@@ -27,7 +27,7 @@ struct MediumPickerInline: View {
           .frame(minHeight: 44)
           .accessibilityIdentifier("mediums.done")
       }
-      if let attempt = picker.attempt {
+      if let attempt = picker.attempt, !picker.saving {
         PageMediumRecovery(library: picker.library, attempt: attempt) { await picker.reload() }
       } else if picker.loading {
         ProgressView(MediumCopy.loading)
@@ -44,7 +44,17 @@ struct MediumPickerInline: View {
       } else {
         MediumFlowLayout(spacing: 8) {
           ForEach(picker.suggestions) { medium in
-            MediumChip(picker: picker, medium: medium)
+            MediumChip(picker: picker, title: medium.name, checked: picker.selection.contains(medium.id)) {
+              await picker.toggle(medium.id, connected: $0)
+            }
+          }
+          if picker.unavailableCount > 0 {
+            let count = picker.unavailableCount
+            MediumChip(picker: picker, title: "\(count) unavailable medium\(count == 1 ? "" : "s")", checked: true) {
+              await picker.removeUnavailable(connected: $0)
+            }
+            .accessibilityHint("Removes them from this page")
+            .accessibilityIdentifier("mediums.unavailable")
           }
           if !isAdding {
             Button { isAdding = true } label: {
@@ -102,6 +112,9 @@ struct MediumPickerSheet: View {
     NavigationStack {
       List {
         Group {
+          if let attempt = picker.attempt, !picker.saving {
+            Section { PageMediumRecovery(library: picker.library, attempt: attempt) { await picker.reload() } }
+          }
           if let formName = addName ?? (isNoMatch ? typed : nil) {
             Section {
               if isNoMatch {
@@ -134,7 +147,7 @@ struct MediumPickerSheet: View {
                     }
                     .contentShape(.rect)
                   }
-                  .disabled(!picker.canEdit(connected: connectionAvailable))
+                  .disabled(!picker.canToggle(connected: connectionAvailable))
                   .accessibilityAddTraits(checked ? .isSelected : [])
                   .accessibilityIdentifier("mediums.row.\(medium.id)")
                 }
@@ -206,18 +219,19 @@ struct MediumPickerSheet: View {
 
 private struct MediumChip: View {
   let picker: MediumPickerModel
-  let medium: ManagedListEntry
+  let title: String
+  let checked: Bool
+  let action: (_ connected: Bool) async -> Void
   @Environment(\.connectionAvailable) private var connectionAvailable
   @Environment(\.theme) private var theme
 
   var body: some View {
-    let checked = picker.selection.contains(medium.id)
     Button {
-      Task { await picker.toggle(medium.id, connected: connectionAvailable) }
+      Task { await action(connectionAvailable) }
     } label: {
       HStack(spacing: 4) {
         if checked { Image(systemName: "checkmark").accessibilityHidden(true) }
-        Text(medium.name).fixedSize(horizontal: false, vertical: true)
+        Text(title).fixedSize(horizontal: false, vertical: true)
       }
       .font(.karla(.subheadline))
       .padding(.horizontal, 12)
@@ -229,7 +243,7 @@ private struct MediumChip: View {
       .contentShape(.rect(cornerRadius: 22))
     }
     .buttonStyle(.plain)
-    .disabled(!picker.canEdit(connected: connectionAvailable))
+    .disabled(!picker.canToggle(connected: connectionAvailable))
     .accessibilityAddTraits(checked ? .isSelected : [])
   }
 }
@@ -367,7 +381,10 @@ private struct MediumTypeRequest: View {
             if let errorMessage { AccessibleErrorLabel(message: errorMessage) }
           }
         } footer: {
-          if !didSend { NeedsConnectionHint() }
+          if !didSend {
+            Text("Enter 10 to 5,000 characters. Your account email and ID are included with your feedback.")
+            NeedsConnectionHint()
+          }
         }
         .listRowBackground(theme.card)
       }
@@ -382,7 +399,7 @@ private struct MediumTypeRequest: View {
         if !didSend {
           ToolbarItem(placement: .confirmationAction) {
             Button("Send") { Task { await send() } }
-              .disabled(isSending || !connectionAvailable)
+              .disabled(isSending || !connectionAvailable || !canSend)
           }
         }
       }
@@ -391,7 +408,12 @@ private struct MediumTypeRequest: View {
     .interactiveDismissDisabled(isSending)
   }
 
+  private var canSend: Bool {
+    (10...5000).contains(message.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count)
+  }
+
   private func send() async {
+    guard !isSending else { return }
     isSending = true
     errorMessage = nil
     defer { isSending = false }

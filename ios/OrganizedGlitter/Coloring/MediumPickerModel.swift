@@ -140,6 +140,17 @@ final class MediumPickerModel {
   var sections: [MediumPickerSection] { MediumPickerLogic.sections(matches, selection: selection) }
   var hasExactMatch: Bool { MediumPickerLogic.hasExactMatch(entries, query: search) }
 
+  /// Selected IDs the account no longer lists, so they have no chip of their own.
+  var unavailableCount: Int {
+    guard hasLoadedEntries else { return 0 }
+    return selection.count { id in !entries.contains { $0.id == id } }
+  }
+
+  /// Taps stay live while a save runs; the running save sends them.
+  func canToggle(connected: Bool) -> Bool {
+    saving ? connected && !adding : canEdit(connected: connected)
+  }
+
   func canEdit(connected: Bool) -> Bool {
     connected && !loading && !refreshing && !saving && !adding && !detail.isMutating
       && detail.unresolvedWriteState == nil && attempt == nil && baseline != nil
@@ -156,6 +167,7 @@ final class MediumPickerModel {
       if let attempt {
         baseline = attempt.base.mediums
         selection = attempt.patch.mediums
+        refreshSuggestions()
         return
       }
       var current: ColoringPageRecord = try library.record(collection: "coloring_pages", id: pageID)
@@ -190,8 +202,8 @@ final class MediumPickerModel {
 
   func finish() {
     shown = []
-    suggestions = []
     search = ""
+    refreshSuggestions()
   }
 
   /// Starts over after a recovered or discarded save.
@@ -203,37 +215,55 @@ final class MediumPickerModel {
   }
 
   func toggle(_ id: String, connected: Bool) async {
-    guard canEdit(connected: connected), let baseline else { return }
+    guard canToggle(connected: connected) else { return }
     if !selection.contains(id), selection.count >= Self.selectionLimit {
       errorMessage = "Choose no more than 99 mediums."
       return
     }
-    let previous = selection
     if let index = selection.firstIndex(of: id) {
       selection.remove(at: index)
     } else {
       selection.append(id)
     }
+    await save(connected: connected)
+  }
+
+  func removeUnavailable(connected: Bool) async {
+    guard canToggle(connected: connected), hasLoadedEntries else { return }
+    selection.removeAll { id in !entries.contains { $0.id == id } }
+    await save(connected: connected)
+  }
+
+  /// One write at a time. Taps made while it runs change `selection`, and the
+  /// loop sends them next. A failed save goes back to what the account has,
+  /// as on the web, unless the attempt was recorded for recovery.
+  private func save(connected: Bool) async {
+    guard !saving, var confirmed = baseline else { return }
     saving = true
     detail.isMutating = true
     errorMessage = nil
     defer { saving = false; detail.isMutating = false }
     do {
-      let saved = try await library.savePageMediums(
-        pageID: pageID, baseline: baseline, selection: Set(selection), connected: connected)
-      self.baseline = saved.mediumIDs ?? selection.sorted()
+      while Set(selection) != Set(confirmed) {
+        let sent = selection
+        let saved = try await library.savePageMediums(
+          pageID: pageID, baseline: confirmed, selection: Set(sent), connected: connected)
+        confirmed = saved.mediumIDs ?? sent.sorted()
+        baseline = confirmed
+      }
       refreshSuggestions()
       _ = await detail.load()
       await onCollectionChanged()
       AccessibilityNotification.Announcement("Mediums saved").post()
     } catch {
-      guard attempt != nil else {
-        selection = previous
+      guard let attempt else {
+        selection = confirmed
         errorMessage = error.userMessage(
           permission: "Your account does not have permission to save this page.",
           fallback: MediumCopy.saveFailed)
         return
       }
+      selection = attempt.patch.mediums
       errorMessage = error.userMessage(
         permission: "Sign in again to recover this medium save.",
         offline: "Reconnect to check the medium save. Your selection is kept on this device.",
