@@ -56,7 +56,7 @@ struct ColoringMediumForm: View {
       }
       .themedScrollBackground()
       .font(.karla(.body))
-      .navigationTitle(entry == nil ? "Add medium" : "Edit medium")
+      .navigationTitle(entry == nil ? "Add coloring medium" : "Edit coloring medium")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -103,9 +103,9 @@ struct ColoringMediumForm: View {
     } catch APIError.cancelled {
     } catch {
       errorMessage = error.userMessage(
-        permission: "Your account does not have permission to manage mediums.",
-        offline: APIError.needsConnection("Saving a medium"),
-        fallback: "The medium could not be saved. Try again.")
+        permission: "Your account does not have permission to manage coloring mediums.",
+        offline: APIError.needsConnection("Saving a coloring medium"),
+        fallback: "The coloring medium could not be saved. Try again.")
     }
   }
 }

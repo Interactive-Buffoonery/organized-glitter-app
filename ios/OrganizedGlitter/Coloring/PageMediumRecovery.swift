@@ -25,7 +25,7 @@ struct PageMediumRecovery: View {
         Button {
           run { _ = try await library.resumePageMediums(attempt.id, connected: connectionAvailable) }
         } label: {
-          Text("Recover medium save").frame(minHeight: 44, alignment: .leading).contentShape(.rect)
+          Text("Recover coloring medium save").frame(minHeight: 44, alignment: .leading).contentShape(.rect)
         }
         .buttonStyle(.borderless)
         .disabled(busy || !connectionAvailable)
@@ -54,14 +54,14 @@ struct PageMediumRecovery: View {
         .disabled(busy)
         .accessibilityIdentifier("mediums.discard")
       }
-      if busy { ProgressView("Checking medium save…") }
+      if busy { ProgressView("Checking coloring medium save…") }
     }
-    .confirmationDialog("Discard this medium selection?", isPresented: $confirmingDiscard) {
+    .confirmationDialog("Discard this coloring medium selection?", isPresented: $confirmingDiscard) {
       Button("Discard draft", role: .destructive) {
         run { try await library.discardPageMediums(attempt.id) }
       }
     } message: {
-      Text("The medium selection saved on this device will be removed.")
+      Text("The coloring medium selection saved on this device will be removed.")
     }
   }
 
@@ -72,11 +72,11 @@ struct PageMediumRecovery: View {
   private var message: String {
     switch attempt.state {
     case .awaitingReceipt:
-      "The result of this medium save needs checking. Recovery uses the same saved request; keep it until the service confirms the result."
+      "The result of this coloring medium save needs checking. Recovery uses the same saved request; keep it until the service confirms the result."
     case .conflict:
-      "Mediums changed on another device. Review the account selection before reapplying your draft."
+      "Coloring mediums changed on another device. Review the account selection before reapplying your draft."
     case .missing:
-      "The service could not find this page. Your medium selection is still on this device."
+      "The service could not find this page. Your coloring medium selection is still on this device."
     case .rejected:
       "The account could not accept this selection. Keep or discard the draft before editing again."
     case .integrityFailure:
@@ -93,11 +93,11 @@ struct PageMediumRecovery: View {
       do {
         try await operation()
         await onResolved()
-        AccessibilityNotification.Announcement("Medium selection reviewed").post()
+        AccessibilityNotification.Announcement("Coloring medium selection reviewed").post()
       } catch {
         errorMessage = error.userMessage(
-          permission: "Sign in again to recover this medium save.",
-          offline: "Reconnect to recover this medium save.",
+          permission: "Sign in again to recover this coloring medium save.",
+          offline: "Reconnect to recover this coloring medium save.",
           fallback: "The save is still being reviewed. Your selection remains on this device.")
       }
     }
@@ -110,7 +110,7 @@ enum MediumNames {
     let names = options.filter { ids.contains($0.id) }
       .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.name)
     let unknown = ids.count - Set(options.map(\.id)).intersection(ids).count
-    let unavailable = unknown == 0 ? [] : ["\(unknown) unavailable medium\(unknown == 1 ? "" : "s")"]
+    let unavailable = unknown == 0 ? [] : ["\(unknown) unavailable coloring medium\(unknown == 1 ? "" : "s")"]
     return (names + unavailable).formatted(.list(type: .and))
   }
 }

@@ -638,7 +638,7 @@ struct ColoringPageEditor: View {
       Form {
         Group {
           if let mediumAttempt {
-            Section("Review medium save") {
+            Section("Review coloring medium save") {
               PageMediumRecovery(library: library, attempt: mediumAttempt)
             }
           }
@@ -747,7 +747,7 @@ struct ColoringPageEditor: View {
       dismiss()
     } catch {
       if error as? PageMediumSaveError == .recoveryRequired {
-        errorMessage = "A medium save needs review. Check its result before saving again."
+        errorMessage = "A coloring medium save needs review. Check its result before saving again."
         return
       }
       errorMessage = error.userMessage(

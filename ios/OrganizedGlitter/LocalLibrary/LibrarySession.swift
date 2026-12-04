@@ -79,7 +79,7 @@ final class LibrarySession {
 
   private func syncNotice(includesPendingCount: Bool) -> String? {
     if !mediumAttempts.isEmpty {
-      return "A medium save needs review. Its recovery request is kept on this device."
+      return "A coloring medium save needs review. Its recovery request is kept on this device."
     }
     if !conflicts.isEmpty {
       return "\(conflicts.count) saved item\(conflicts.count == 1 ? "" : "s") need review. Your edits are still on this device."
@@ -765,7 +765,7 @@ final class LibrarySession {
     do {
       guard connected else { throw APIError.offline }
       guard selection.count <= 99 else {
-        throw APIError.validation("Choose no more than 99 mediums.")
+        throw APIError.validation("Choose no more than 99 coloring mediums.")
       }
       try await beginOnlineWrite()
       defer { endOnlineWrite() }
@@ -962,7 +962,7 @@ final class LibrarySession {
       try checkActive()
       do { try await store.acceptMediumAttempt(attempt, record: page, scope: scope) }
       catch {
-        mutationSyncMessage = "Saved to your account. Recover the medium save to update this device."
+        mutationSyncMessage = "Saved to your account. Recover the coloring medium save to update this device."
         throw PageMediumSaveError.recoveryRequired
       }
       try await loadLocal()

@@ -13,13 +13,13 @@ enum MediumCopy {
   static let searchLabel = "Search coloring mediums"
   static let noMatch = "Nothing called that yet. Add it here."
   static let addFailed = "Could not add coloring medium"
-  static let saveFailed = "Mediums did not save"
+  static let saveFailed = "Coloring mediums did not save"
   static let name = "Name"
   static let namePlaceholder = "Prismacolor Premier 150"
   static let type = "Type"
   static let missingType = "Don't see the coloring medium you need?"
   static let askForType = "Ask for it"
-  static let askForTypeTitle = "Ask for a medium type"
+  static let askForTypeTitle = "Ask for a coloring medium type"
   static let askForTypeSubtitle = "Tell me which coloring medium you use and I will add it."
   static let brand = "Brand"
   static let colorCount = "Colors"
@@ -192,10 +192,10 @@ final class MediumPickerModel {
       return
     } catch {
       errorMessage = error.userMessage(
-        permission: "Your account cannot view these mediums.",
-        offline: baseline == nil ? "Mediums could not be loaded. Try again."
-          : "Reconnect to the internet to see all of your mediums.",
-        fallback: "Mediums could not be loaded. Try again.")
+        permission: "Your account cannot view these coloring mediums.",
+        offline: baseline == nil ? "Coloring mediums could not be loaded. Try again."
+          : "Reconnect to the internet to see all of your coloring mediums.",
+        fallback: "Coloring mediums could not be loaded. Try again.")
     }
     refreshSuggestions()
   }
@@ -217,7 +217,7 @@ final class MediumPickerModel {
   func toggle(_ id: String, connected: Bool) async {
     guard canToggle(connected: connected) else { return }
     if !selection.contains(id), selection.count >= Self.selectionLimit {
-      errorMessage = "Choose no more than 99 mediums."
+      errorMessage = "Choose no more than 99 coloring mediums."
       return
     }
     if let index = selection.firstIndex(of: id) {
@@ -256,7 +256,7 @@ final class MediumPickerModel {
         _ = await detail.load()
         await onCollectionChanged()
       } while Set(selection) != Set(confirmed)
-      AccessibilityNotification.Announcement("Mediums saved").post()
+      AccessibilityNotification.Announcement("Coloring mediums saved").post()
     } catch {
       guard let attempt else {
         selection = confirmed
@@ -267,13 +267,13 @@ final class MediumPickerModel {
       }
       selection = attempt.patch.mediums
       errorMessage = error.userMessage(
-        permission: "Sign in again to recover this medium save.",
-        offline: "Reconnect to check the medium save. Your selection is kept on this device.",
-        fallback: "The medium save needs review. Your selection is kept on this device.")
+        permission: "Sign in again to recover this coloring medium save.",
+        offline: "Reconnect to check the coloring medium save. Your selection is kept on this device.",
+        fallback: "The coloring medium save needs review. Your selection is kept on this device.")
     }
   }
 
-  /// Creates the medium, then ticks it for this page.
+  /// Creates the coloring medium, then ticks it for this page.
   func add(_ draft: ColoringMediumDraft, connected: Bool) async -> Bool {
     guard canEdit(connected: connected),
       let payload = draft.changes(from: nil, userID: library.userID)
@@ -294,14 +294,14 @@ final class MediumPickerModel {
         await toggle(created.id, connected: connected)
       } else {
         refreshSuggestions()
-        errorMessage = "Medium added. Deselect one before attaching another; a page supports 99 mediums."
+        errorMessage = "Coloring medium added. Deselect one before attaching another; a page supports 99 coloring mediums."
       }
       return true
     } catch {
       adding = false
       errorMessage = error.userMessage(
-        permission: "Your account cannot add a medium.",
-        offline: APIError.needsConnection("Adding a medium"), fallback: MediumCopy.addFailed)
+        permission: "Your account cannot add a coloring medium.",
+        offline: APIError.needsConnection("Adding a coloring medium"), fallback: MediumCopy.addFailed)
       return false
     }
   }
