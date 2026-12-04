@@ -195,7 +195,7 @@ struct ColoringStatsCollection: Decodable, Sendable {
       .init("Publishers", list: topPublishersGroup, fallback: topPublishers),
       .init("Illustrators", list: topIllustratorsGroup, fallback: topIllustrators),
       .init("Tags", list: topTagsGroup, fallback: topTags),
-      .init("Mediums", list: topMediumsGroup, fallback: topMediums),
+      .init("Coloring mediums", list: topMediumsGroup, fallback: topMediums),
       .init("Book status", bookStatusSplit),
       .init("Page status", pageStatusSplit),
       .init("Book completion", completionBuckets),

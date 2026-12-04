@@ -219,14 +219,14 @@ final class LibraryUITests: XCTestCase {
     XCTAssertNotEqual(search.value as? String, "Watercolor set")
 
     tapAfterScrolling(app.buttons["mediums.manage"], in: app)
-    let manageNavigation = app.navigationBars["Mediums"]
+    let manageNavigation = app.navigationBars["Coloring mediums"]
     XCTAssertTrue(manageNavigation.waitForExistence(timeout: 5))
-    manageNavigation.buttons["Add medium"].tap()
+    manageNavigation.buttons["Add coloring medium"].tap()
     let managedName = app.textFields["Name"]
     XCTAssertTrue(managedName.waitForExistence(timeout: 5))
     managedName.tap()
     managedName.typeText("Brush markers")
-    app.navigationBars["Add medium"].buttons["Save"].tap()
+    app.navigationBars["Add coloring medium"].buttons["Save"].tap()
     XCTAssertTrue(app.staticTexts["Brush markers"].waitForExistence(timeout: 5))
     manageNavigation.buttons.firstMatch.tap()
     let managed = app.buttons.matching(NSPredicate(

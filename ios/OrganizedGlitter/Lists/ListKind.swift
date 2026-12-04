@@ -31,7 +31,7 @@ enum ListKind: String, CaseIterable, Identifiable, Sendable {
     case .publisher: "Publishers"
     case .illustrator: "Illustrators"
     case .coloringTag: "Coloring Tags"
-    case .medium: "Mediums"
+    case .medium: "Coloring mediums"
     }
   }
 
@@ -42,7 +42,7 @@ enum ListKind: String, CaseIterable, Identifiable, Sendable {
     case .diamondTag, .coloringTag: "Tag"
     case .publisher: "Publisher"
     case .illustrator: "Illustrator"
-    case .medium: "Medium"
+    case .medium: "Coloring medium"
     }
   }
 

@@ -138,12 +138,12 @@ struct ColoringPageDetailView: View {
               .id("coloring-page-mediums")
           } else {
             VStack(alignment: .leading, spacing: 12) {
-              Label("Mediums", systemImage: "pencil.tip")
+              Label("Coloring mediums", systemImage: "pencil.tip")
                 .font(.karla(.headline))
               Text(MediumNames.summary(ids: page.selectedMediumIDs, options: page.expand?.mediums ?? []))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("detail.page.mediumNames")
-              Button(hasMediumRecovery ? "Review medium save" : page.selectedMediumIDs.isEmpty ? "Add mediums" : "Edit mediums") {
+              Button(hasMediumRecovery ? "Review coloring medium save" : page.selectedMediumIDs.isEmpty ? "Add coloring mediums" : "Edit coloring mediums") {
                 showingMediumPicker = true
               }
               .buttonStyle(.bordered)

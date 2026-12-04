@@ -265,7 +265,7 @@ struct PageMediumSaveTests {
         collection: "coloring_pages", id: "page", body: ["status": "completed"])
     }
     #expect(MediumNames.summary(ids: ["unknown", "a"], options: [.init(id: "a", name: "Pencils")])
-      == "Pencils and 1 unavailable medium")
+      == "Pencils and 1 unavailable coloring medium")
   }
 
   @Test

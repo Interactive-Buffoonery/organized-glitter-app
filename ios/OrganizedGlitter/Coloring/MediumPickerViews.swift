@@ -50,7 +50,7 @@ struct MediumPickerInline: View {
           }
           if picker.unavailableCount > 0 {
             let count = picker.unavailableCount
-            MediumChip(picker: picker, title: "\(count) unavailable medium\(count == 1 ? "" : "s")", checked: true) {
+            MediumChip(picker: picker, title: "\(count) unavailable coloring medium\(count == 1 ? "" : "s")", checked: true) {
               await picker.removeUnavailable(connected: $0)
             }
             .accessibilityHint("Removes them from this page")
