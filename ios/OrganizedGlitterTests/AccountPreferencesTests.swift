@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import OrganizedGlitter
@@ -130,7 +131,7 @@ struct AccountPreferencesTests {
         (200, #"{"id":"preview-user","analytics_opt_out":true}"#),
       ])
     _ = try await client.signIn(identity: "sarah@example.test", password: "password")
-    let gate = TestResponseGate()
+    let gate = AccountPreferencesResponseGate()
     AccountPreferencesURLProtocol.responseGate = gate
     defer {
       gate.release()
@@ -318,7 +319,7 @@ struct AccountPreferencesTests {
       (200, #"{"id":"preview-user","analytics_opt_out":false}"#),
     ])
     _ = try await client.signIn(identity: "sarah@example.test", password: "password")
-    let gate = TestResponseGate()
+    let gate = AccountPreferencesResponseGate()
     AccountPreferencesURLProtocol.responseGate = gate
     defer {
       gate.release()
@@ -396,11 +397,40 @@ struct AccountPreferencesTests {
   }
 }
 
+private final class AccountPreferencesResponseGate: Sendable {
+  let started = TestSignal()
+  private enum State {
+    case waiting
+    case held(@Sendable () -> Void)
+    case released
+  }
+  private let state = Mutex(State.waiting)
+
+  func hold(_ respond: @escaping @Sendable () -> Void) {
+    let alreadyReleased = state.withLock { state in
+      if case .released = state { return true }
+      state = .held(respond)
+      return false
+    }
+    started.signal()
+    if alreadyReleased { respond() }
+  }
+
+  func release() {
+    let respond: (@Sendable () -> Void)? = state.withLock { state in
+      defer { state = .released }
+      if case .held(let respond) = state { return respond }
+      return nil
+    }
+    respond?()
+  }
+}
+
 private final class AccountPreferencesURLProtocol: URLProtocol, @unchecked Sendable {
   nonisolated(unsafe) static var requests: [URLRequest] = []
   nonisolated(unsafe) static var requestBodies: [Data] = []
   nonisolated(unsafe) static var responses: [(Int, String)] = []
-  nonisolated(unsafe) static var responseGate: TestResponseGate?
+  nonisolated(unsafe) static var responseGate: AccountPreferencesResponseGate?
 
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -411,7 +441,14 @@ private final class AccountPreferencesURLProtocol: URLProtocol, @unchecked Senda
     let (status, body) = Self.responses.removeFirst()
     let gate = Self.responseGate
     Self.responseGate = nil
-    gate?.holdResponse()
+    if let gate {
+      gate.hold { self.respond(status: status, body: body) }
+    } else {
+      respond(status: status, body: body)
+    }
+  }
+
+  private func respond(status: Int, body: String) {
     let response = HTTPURLResponse(
       url: request.url!, statusCode: status, httpVersion: nil,
       headerFields: ["Content-Type": "application/json"]

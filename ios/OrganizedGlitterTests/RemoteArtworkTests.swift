@@ -11,8 +11,8 @@ struct RemoteArtworkTests {
   #if DEBUG
   @Test
   func fixtureRunUsesFixtureTransportAndDecodesArtwork() async throws {
+    // The fixture transport shares this session across loads and test repetitions.
     let session = RemoteArtworkLoader.sessionForDebugRun(isFixtureRun: true)
-    defer { session.invalidateAndCancel() }
     let loader = RemoteArtworkLoader(session: session)
 
     let image = try await loader.load(
@@ -100,10 +100,12 @@ struct RemoteArtworkTests {
 
     first.cancel()
     let cancelledBeforeFetchFinished = await firstFinished.arrives()
+    let remainingWaiters = await store.inFlightWaiterCount(for: url)
     await gate.finish()
 
     #expect(sharedFetch)
     #expect(cancelledBeforeFetchFinished)
+    #expect(remainingWaiters == 1)
     await #expect(throws: CancellationError.self) { _ = try await first.value }
 
     let secondData = try await second.value
@@ -111,6 +113,7 @@ struct RemoteArtworkTests {
     let cachedByteCount = await store.cachedByteCount
     #expect(secondData == Data(repeating: 9, count: 128))
     #expect(fetchCount == 1)
+    #expect(await gate.fetchWasCancelled == false)
     #expect(cachedByteCount == 128)
   }
 
@@ -137,14 +140,21 @@ struct RemoteArtworkTests {
     let gate = ArtworkFetchGate(data: Data(repeating: 3, count: 128))
     let fetchStarted = TestSignal()
     let fetchCancelled = TestSignal()
+    let loadFinished = TestSignal()
+    let requestFinished = TestSignal()
     let url = URL(string: "https://artwork.example.test/private.jpg")!
     let load = Task {
-      try await store.data(for: url) {
-        try await withTaskCancellationHandler {
-          fetchStarted.signal()
-          return try await gate.fetch()
-        } onCancel: {
-          fetchCancelled.signal()
+      defer { loadFinished.signal() }
+      return try await ArtworkRequestLifetime.$current.withValue(
+        ArtworkRequestLifetime(finished: requestFinished)
+      ) {
+        try await store.data(for: url) {
+          try await withTaskCancellationHandler {
+            fetchStarted.signal()
+            return try await gate.fetch()
+          } onCancel: {
+            fetchCancelled.signal()
+          }
         }
       }
     }
@@ -157,9 +167,11 @@ struct RemoteArtworkTests {
     #expect(started)
     #expect(cancelled)
 
+    try #require(await loadFinished.arrives(), "Purge did not resume the caller")
     await #expect(throws: CancellationError.self) {
       try await load.value
     }
+    try #require(await requestFinished.arrives(), "The store did not finish the stale request")
     let cachedByteCount = await store.cachedByteCount
     let cachedEntryCount = await store.cachedEntryCount
     #expect(cachedByteCount == 0)
@@ -191,8 +203,10 @@ struct RemoteArtworkTests {
     let session = URLSession(configuration: configuration)
     defer { session.invalidateAndCancel() }
     let loader = RemoteArtworkLoader(session: session)
+    let finished = TestSignal()
     let task = Task {
-      try await loader.load(
+      defer { finished.signal() }
+      return try await loader.load(
         from: URL(string: "https://artwork.example.test/image.jpg")!,
         maxPixelDimension: 660
       )
@@ -201,7 +215,8 @@ struct RemoteArtworkTests {
     defer { task.cancel() }
     try #require(await started.arrives(), "The artwork request did not reach the transport")
     task.cancel()
-    #expect(await stopped.arrives(), "The transport did not stop loading")
+    try #require(await stopped.arrives(), "The transport did not stop loading")
+    try #require(await finished.arrives(), "Cancellation did not resume the caller")
 
     await #expect(throws: CancellationError.self) {
       try await task.value
@@ -290,11 +305,27 @@ struct RemoteArtworkTests {
   }
 }
 
+private final class ArtworkRequestLifetime: Sendable {
+  @TaskLocal static var current: ArtworkRequestLifetime?
+  private let finished: TestSignal
+
+  init(finished: TestSignal) {
+    self.finished = finished
+  }
+
+  deinit {
+    // The store's fetch and completion tasks inherit this value. Purge can
+    // resume the caller early, but the value lives until both tasks finish.
+    finished.signal()
+  }
+}
+
 private actor ArtworkFetchGate {
   private let data: Data
   private var continuations: [CheckedContinuation<Data, Never>] = []
   private var finished = false
   private(set) var fetchCount = 0
+  private(set) var fetchWasCancelled = false
 
   init(data: Data) {
     self.data = data
@@ -302,6 +333,9 @@ private actor ArtworkFetchGate {
 
   func fetch() async throws -> Data {
     fetchCount += 1
+    defer {
+      if Task.isCancelled { fetchWasCancelled = true }
+    }
     if finished { return data }
     return await withCheckedContinuation { continuation in
       continuations.append(continuation)
