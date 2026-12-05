@@ -332,8 +332,15 @@ final class LibraryUITests: XCTestCase {
     XCTAssertTrue(modes.waitForExistence(timeout: 5))
     modes.buttons["List"].tap()
     XCTAssertTrue(modes.buttons["List"].isSelected)
+    defer {
+      for craft in ["Diamond art", "Coloring"] where app.openCraft(craft) {
+        modes.buttons["Covers"].tap()
+      }
+    }
     XCTAssertTrue(app.openCraft("Coloring"))
+    XCTAssertTrue(modes.waitForExistence(timeout: 5))
     modes.buttons["List"].tap()
+    XCTAssertTrue(modes.buttons["List"].isSelected)
     let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@",
       "Smithsonian Libraries Coloring Pages, Volume 2, PDF · Smithsonian Libraries")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -354,10 +361,8 @@ final class LibraryUITests: XCTestCase {
     card.tap()
     XCTAssertTrue(app.buttons["detail.title"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.element(boundBy: 0).tap()
-    modes.buttons["Covers"].tap()
     XCTAssertTrue(app.openCraft("Coloring"))
     XCTAssertTrue(modes.buttons["Compact"].isSelected)
-    modes.buttons["Covers"].tap()
   }
 
   func testTableSortsAndOpensDiamondDetails() throws {
