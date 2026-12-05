@@ -53,6 +53,11 @@ craft-project library and files are private. Read `README.md` and
   through the transactional mobile contract and refresh after accepted writes.
 - Use role-appropriate native controls and provide accessibility labels.
 
+## Tests
+
+Before writing, changing, or reviewing tests, follow
+[`.agents/skills/writing-tests/SKILL.md`](./.agents/skills/writing-tests/SKILL.md).
+
 ## Git
 
 - All changes land through pull requests.
