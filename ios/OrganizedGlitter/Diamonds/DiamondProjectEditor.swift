@@ -116,6 +116,8 @@ struct DiamondProjectEditor: View {
   @Environment(\.protectedFiles) private var protectedFiles
   @State private var draft: DiamondProjectDraft
   @State private var coverChange: CoverChange = .unchanged
+  @State private var hasAlbum = false
+  @State private var keepsRemovedCover = false
   @State private var triedTagIDs: Set<String> = []
   @State private var confirmedTagIDs: Set<String>
   @State private var savedRecord: DiamondProjectRecord?
@@ -164,7 +166,8 @@ struct DiamondProjectEditor: View {
           CoverImageSection(
             currentCoverURL: currentCoverURL,
             placeholderSystemImage: "photo",
-            accessibilityNoun: "Project photo", change: $coverChange)
+            accessibilityNoun: "Project photo", change: $coverChange,
+            keepsRemovedCover: hasAlbum ? $keepsRemovedCover : nil)
 
           Section("Project") {
             TextField("Title", text: $draft.title)
@@ -241,6 +244,10 @@ struct DiamondProjectEditor: View {
         .listRowBackground(theme.card)
       }
       .accessibilityIdentifier("editor.project.form")
+      .task {
+        guard let project else { return }
+        hasAlbum = (try? await library.coverAlbum(projectID: project.id))?.album != nil
+      }
       .disabled(isSaving)
       .themedScrollBackground()
       .navigationTitle(project == nil ? "New Project" : "Edit Project")
@@ -313,9 +320,19 @@ struct DiamondProjectEditor: View {
       }
       if coverChange != .unchanged {
         do {
-          savedRecord = try await CoverUpload.apply(
-            coverChange, collection: "projects", recordID: saved.id,
-            field: "image", library: library)
+          let command: CoverAlbumCommand? = switch coverChange {
+          case .replace(let photo): .replaceCover(photo)
+          case .remove: .removeCover(keepInAlbum: hasAlbum && keepsRemovedCover)
+          case .unchanged: nil
+          }
+          if target != nil, let command {
+            _ = try await library.updateCoverAlbum(projectID: saved.id, command)
+            savedRecord = try library.record(collection: "projects", id: saved.id)
+          } else {
+            savedRecord = try await CoverUpload.apply(
+              coverChange, collection: "projects", recordID: saved.id,
+              field: "image", library: library)
+          }
           coverChange = .unchanged
         } catch APIError.cancelled {
           return

@@ -252,7 +252,7 @@ private struct PhotoViewerActionBar: View {
       ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 16))
     layout {
       if actions.mainID != selection {
-        Button("Set as main photo", systemImage: "star") {
+        Button(actions.setMainTitle, systemImage: "star") {
           actions.setMain(selection)
           onMutation()
         }

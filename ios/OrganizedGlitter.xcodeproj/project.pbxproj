@@ -47,9 +47,11 @@
 		29EDFCDFFCAF48780917160C /* AccountEntryRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 661EB906F4E0A5C03C8FFCBE /* AccountEntryRouteTests.swift */; };
 		2AAB0928557CF682C6A6A3B3 /* AppleSignInNonce.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA3A446D1DA89D12E6B2C19C /* AppleSignInNonce.swift */; };
 		2B08EFD3E1C235B8594CC292 /* RegistrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D9C4E6FD2A3DBB49CDA8FAC /* RegistrationView.swift */; };
+		2B7C480665B0B8BC7003AF7A /* CoverAlbum.swift in Sources */ = {isa = PBXBuildFile; fileRef = E59CC7F854A5ABAAEDA5000F /* CoverAlbum.swift */; };
 		2BA1A795B985D84079DD03AE /* ManageListsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FA8D9A572BE6D1021A6045 /* ManageListsTests.swift */; };
 		2BB798BE9323EDD3C37778BF /* CraftingStreakButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEC44758C553643E7EA01FFE /* CraftingStreakButton.swift */; };
 		2D0B12BCFFE91DEE1EF7FE43 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0ECDFD08BB4369434B3DDE /* SignInView.swift */; };
+		2E35B6D043187772621D389E /* CoverAlbumSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93B2906BDDAF1955B52FD65C /* CoverAlbumSection.swift */; };
 		2EC3BE5AF709E07D62523B46 /* ColorKeySymbolView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC13625BFD837568452FF66B /* ColorKeySymbolView.swift */; };
 		2EF21D807CD8080F770961AC /* NotesFeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C79F0EBDE1748E21AA64057 /* NotesFeedTests.swift */; };
 		2F8894180886E6E585144624 /* AccountDeletionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 163A02909FBC6A0E21E28530 /* AccountDeletionUITests.swift */; };
@@ -173,6 +175,7 @@
 		9DAF75E605FD6F143E7AF052 /* ArchivePreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA22923042613B62BC3E08C4 /* ArchivePreparation.swift */; };
 		9E113B58D90C3FAA2B37DAE5 /* AppShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F029D79800F22CE6C8BCB60 /* AppShellView.swift */; };
 		9EE4833CB34FDEB0917AD529 /* AppleAuthorizationOutcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97725269D3AC4CF8523DD4C6 /* AppleAuthorizationOutcome.swift */; };
+		9FC33051751A7B048714889C /* CoverAlbumTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16CC586AA38137A7D9485A81 /* CoverAlbumTests.swift */; };
 		A3525539B2414B971910BAE9 /* ListKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = B134B8ADD6EB5AD3FDB9B074 /* ListKind.swift */; };
 		A5B239C543296F1A22FD8141 /* VerificationRequestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84804F12B2E01DD51C4BD891 /* VerificationRequestView.swift */; };
 		A5B829C397C3D3C57874E753 /* ArchiveRestore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F0546B7E9828D1AF96531E5 /* ArchiveRestore.swift */; };
@@ -291,6 +294,7 @@
 		13C4B9656060CFE9B5E72A69 /* KeychainSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainSessionStore.swift; sourceTree = "<group>"; };
 		15A7FD3C8DA9EFE11CA84D25 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		163A02909FBC6A0E21E28530 /* AccountDeletionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDeletionUITests.swift; sourceTree = "<group>"; };
+		16CC586AA38137A7D9485A81 /* CoverAlbumTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverAlbumTests.swift; sourceTree = "<group>"; };
 		16EFD2613FAF9192C3224D13 /* StatsModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsModels.swift; sourceTree = "<group>"; };
 		175A46D53612F59C2BB38B19 /* MediumPickerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediumPickerViews.swift; sourceTree = "<group>"; };
 		17C84B4EFC8CF9B3E3D99758 /* DiamondSectionHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiamondSectionHelper.swift; sourceTree = "<group>"; };
@@ -421,6 +425,7 @@
 		911823E33E157F4AA5946C5D /* PocketBaseFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketBaseFilter.swift; sourceTree = "<group>"; };
 		920CFCE135DE59618B266A5D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9293732657D92D51736C184B /* BackendContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackendContractTests.swift; sourceTree = "<group>"; };
+		93B2906BDDAF1955B52FD65C /* CoverAlbumSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverAlbumSection.swift; sourceTree = "<group>"; };
 		941EA2246248FD7B1ACEBF06 /* AccountEmailLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountEmailLink.swift; sourceTree = "<group>"; };
 		9526832EDC7F29E6FBF67167 /* PickForMeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickForMeView.swift; sourceTree = "<group>"; };
 		95AFAD87235078628F00321F /* LibraryCSVTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCSVTests.swift; sourceTree = "<group>"; };
@@ -507,6 +512,7 @@
 		DFAFBB8C5F9E9879CC5A0860 /* SymbolRequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SymbolRequestSheet.swift; sourceTree = "<group>"; };
 		E05CD6F576A55CBFC96BBDE7 /* ProtectedFileAccessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedFileAccessTests.swift; sourceTree = "<group>"; };
 		E0CD4E065759D3DC0D45CF73 /* PrivateArtworkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateArtworkStore.swift; sourceTree = "<group>"; };
+		E59CC7F854A5ABAAEDA5000F /* CoverAlbum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverAlbum.swift; sourceTree = "<group>"; };
 		E6617A2BD4ECAA51B928AC47 /* CameraPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPicker.swift; sourceTree = "<group>"; };
 		E7EA344F5E1133CC94BAC6DB /* RecordStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordStatusTests.swift; sourceTree = "<group>"; };
 		E841D3F9B09655375C7BFEEB /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
@@ -812,6 +818,7 @@
 		819D4881869CA16C7DCF8E46 /* Diamonds */ = {
 			isa = PBXGroup;
 			children = (
+				93B2906BDDAF1955B52FD65C /* CoverAlbumSection.swift */,
 				0181086A3E70834F1F03899E /* DiamondProjectDetailView.swift */,
 				9A3D9D8C588673C2C32B6E0E /* DiamondProjectEditor.swift */,
 				AD878AAAB32610FA4A0748A9 /* LibraryFilters.swift */,
@@ -919,6 +926,7 @@
 				8D820E2DE14E788D05CB4600 /* ColoringPageMediumTests.swift */,
 				90D0BA2C02A998FAA415BABD /* ColorKeysTests.swift */,
 				BD3684D2B99C0E9EE0ADC905 /* ColorKeySymbolTests.swift */,
+				16CC586AA38137A7D9485A81 /* CoverAlbumTests.swift */,
 				0C6940EAB60F12991E1C4E15 /* CoverImageTests.swift */,
 				5A318B2C17B822D44688273C /* CraftingStreakTests.swift */,
 				6650DF564D525230D4A66EEE /* DetailDateOnlyTests.swift */,
@@ -993,6 +1001,7 @@
 			children = (
 				E6617A2BD4ECAA51B928AC47 /* CameraPicker.swift */,
 				3BA1C2905C72D6E9490DCF36 /* CameraRollSave.swift */,
+				E59CC7F854A5ABAAEDA5000F /* CoverAlbum.swift */,
 				BC53A77B8E88AC5C89B750FB /* CoverImageSection.swift */,
 				DCD3D05754AEB5E4718E7BD7 /* CoverUpload.swift */,
 				4598F11155765ABCC33C5CA7 /* DetailDateOnly.swift */,
@@ -1177,6 +1186,7 @@
 				06D7BAB45F72012BC6F68BC1 /* ColorKeysTests.swift in Sources */,
 				0382C749EC050E1904711CAB /* ColoringEditorTests.swift in Sources */,
 				4264CD1E0C8948C1AF647295 /* ColoringPageMediumTests.swift in Sources */,
+				9FC33051751A7B048714889C /* CoverAlbumTests.swift in Sources */,
 				A86F37DD7A777928D61BA34C /* CoverImageTests.swift in Sources */,
 				7D75CBBC869499BA095138BA /* CraftingStreakTests.swift in Sources */,
 				4B70B069E5969197AB1BAF67 /* DetailDateOnlyTests.swift in Sources */,
@@ -1290,6 +1300,8 @@
 				100BE9E76C3F8F819393FE4E /* ColoringPageDetailView.swift in Sources */,
 				55F0675A7496DDB8D63DA5B3 /* ColoringPageMediumWrite.swift in Sources */,
 				8550BA81AF0ADB18FF6EF1BF /* Connectivity.swift in Sources */,
+				2B7C480665B0B8BC7003AF7A /* CoverAlbum.swift in Sources */,
+				2E35B6D043187772621D389E /* CoverAlbumSection.swift in Sources */,
 				C5B48D3377B606FB1E94D862 /* CoverArtwork.swift in Sources */,
 				1F44219391316C4F080670A6 /* CoverImageSection.swift in Sources */,
 				677C36F16CDE821DB69B2174 /* CoverUpload.swift in Sources */,
