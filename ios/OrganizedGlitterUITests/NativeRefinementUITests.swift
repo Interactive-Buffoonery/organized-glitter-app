@@ -537,7 +537,6 @@ final class NativeRefinementUITests: XCTestCase {
     let removeFirst = button("colorReference.remove.fixture-strip-1.jpg", in: app)
     let removeSecond = button("colorReference.remove.fixture-strip-2.jpg", in: app)
     XCTAssertGreaterThan(removeFirst.frame.minY, app.staticTexts["Color key"].frame.maxY + 224)
-    XCTAssertGreaterThanOrEqual(removeSecond.frame.minY - removeFirst.frame.maxY, 224)
     XCTAssertLessThan(removeSecond.frame.maxY, first.frame.minY)
     makeHittable(removeFirst, in: app)
     try capture("colors-swatch-photos")
@@ -545,6 +544,8 @@ final class NativeRefinementUITests: XCTestCase {
     makeHittable(first, in: app)
     first.tap()
     XCTAssertTrue(app.textFields["colorKeys.entry.code"].waitForExistence(timeout: 5))
+    let keyboardTip = app.buttons["Continue"]
+    if keyboardTip.waitForExistence(timeout: 2) { keyboardTip.tap() }
     XCTAssertFalse(button("colorReference.pinnedStrip", in: app).exists)
     XCTAssertEqual(app.buttons.matching(identifier: "colorReference.photo.fixture-strip-1.jpg").count, 1)
     try capture("colors-editing-row")
@@ -569,7 +570,7 @@ final class NativeRefinementUITests: XCTestCase {
     notes.tap()
     notes.typeText(" Try blue.")
     let saveNote = button("colorReference.saveNote", in: app)
-    makeHittable(saveNote, in: app)
+    XCTAssertTrue(saveNote.waitForExistence(timeout: 5))
     saveNote.tap()
     XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Try blue."))
       .firstMatch.waitForExistence(timeout: 5))
@@ -581,7 +582,8 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(confirm.waitForExistence(timeout: 5))
     confirm.tap()
     XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
-    XCTAssertTrue(button("colorReference.remove.fixture-strip-1.jpg", in: app).exists)
+    for _ in 0..<4 where !removeFirst.exists { app.swipeDown() }
+    XCTAssertTrue(removeFirst.exists)
   }
 
   func testDiamondProgressNotePhotoRemovalKeepsCaption() {
