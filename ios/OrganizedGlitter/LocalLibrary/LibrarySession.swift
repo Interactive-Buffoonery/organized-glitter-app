@@ -1364,11 +1364,12 @@ final class LibrarySession {
     try checkActive()
     do {
       let records: RecordList<ColorReferenceRecord> = try await client.list(
-        collection: ColorReferenceRecord.collection, perPage: 1, filter: PocketBaseFilter.all([
+        collection: ColorReferenceRecord.collection, perPage: 2, filter: PocketBaseFilter.all([
           PocketBaseFilter.equals(.page, pageID), PocketBaseFilter.equals(.user, userID),
         ]))
       try checkActive()
-      if let reference = records.items.first {
+      // ponytail: pick the strip here, not in the filter, so this works before the `kind` field exists.
+      if let reference = records.items.first(where: { $0.kind != "swatch" }) {
         guard reference.user == userID, reference.page == pageID else { throw APIError.decoding }
         return reference
       }

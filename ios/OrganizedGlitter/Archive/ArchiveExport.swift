@@ -240,16 +240,22 @@ struct ArchiveExport {
         })
         page["progressNotes"] = notes(pageNotes[pageID] ?? [], under: slate, prefix: "coloring-page-note", role: .pageNote)
         let pageReferences = references[pageID] ?? []
-        guard pageReferences.count <= 1 else { throw ArchiveError.invalidResponse }
-        if let reference = pageReferences.first,
-          !reference.text("notes").isEmpty || !reference.strings("photos").isEmpty
-        {
+        // Records saved before swatch photos have no kind; they are the strip.
+        let strips = pageReferences.filter { $0.text("kind") != "swatch" }
+        let swatches = pageReferences.filter { $0.text("kind") == "swatch" }
+        guard strips.count <= 1, swatches.count <= 1 else { throw ArchiveError.invalidResponse }
+        // The strip keeps its original `swatches/` folder so old and new exports match.
+        for (key, reference, folder) in [
+          ("colorReference", strips.first, "swatches"), ("swatchReference", swatches.first, "swatch-sheets"),
+        ] {
+          guard let reference, !reference.text("notes").isEmpty || !reference.strings("photos").isEmpty
+          else { continue }
           let refID = reference.text("id")
           let ref = "coloring-color-reference:\(refID)"
-          page["colorReference"] = .object([
+          page[key] = .object([
             "ref": .string(ref), "notes": .string(reference.text("notes")),
             "photoPaths": .array(reference.strings("photos").enumerated().compactMap { index, name in
-              photo(name, under: "\(slate)/swatches/\(index + 1)", role: .swatch, id: refID, ref: ref)
+              photo(name, under: "\(slate)/\(folder)/\(index + 1)", role: .swatch, id: refID, ref: ref)
             }),
           ])
         }
