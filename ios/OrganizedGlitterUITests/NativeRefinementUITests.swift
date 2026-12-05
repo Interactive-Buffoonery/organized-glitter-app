@@ -524,7 +524,7 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("colorkeys-ax5-entry")
   }
 
-  func testPageColorsShowsSwatchPhotosOnceInsideColorKey() {
+  func testPageColorsShowsSwatchPhotosOnceInsideColorKey() throws {
     let app = launchFixture(arguments: ["-fixture-color-reference"])
     colorKeySetupButton(in: app).tap()
     button("colorKeys.setup.save", in: app).tap()
@@ -534,15 +534,20 @@ final class NativeRefinementUITests: XCTestCase {
     let photo = button("colorReference.photo.fixture-strip-1.jpg", in: app)
     XCTAssertTrue(photo.waitForExistence(timeout: 5))
     XCTAssertEqual(photo.label, "Open swatch photo 1")
-    XCTAssertGreaterThanOrEqual(photo.frame.height, 224)
-    XCTAssertGreaterThan(photo.frame.minY, app.staticTexts["Color key"].frame.maxY)
-    XCTAssertLessThan(photo.frame.maxY, first.frame.minY)
+    let removeFirst = button("colorReference.remove.fixture-strip-1.jpg", in: app)
+    let removeSecond = button("colorReference.remove.fixture-strip-2.jpg", in: app)
+    XCTAssertGreaterThan(removeFirst.frame.minY, app.staticTexts["Color key"].frame.maxY + 224)
+    XCTAssertGreaterThanOrEqual(removeSecond.frame.minY - removeFirst.frame.maxY, 224)
+    XCTAssertLessThan(removeSecond.frame.maxY, first.frame.minY)
+    makeHittable(removeFirst, in: app)
+    try capture("colors-swatch-photos")
 
     makeHittable(first, in: app)
     first.tap()
     XCTAssertTrue(app.textFields["colorKeys.entry.code"].waitForExistence(timeout: 5))
     XCTAssertFalse(button("colorReference.pinnedStrip", in: app).exists)
     XCTAssertEqual(app.buttons.matching(identifier: "colorReference.photo.fixture-strip-1.jpg").count, 1)
+    try capture("colors-editing-row")
 
     let second = button("colorKeys.row.1", in: app)
     let code = app.textFields["colorKeys.entry.code"]

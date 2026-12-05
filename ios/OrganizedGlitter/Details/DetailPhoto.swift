@@ -183,6 +183,7 @@ struct DetailPhotoTile: View {
       }
       .background(theme.muted.opacity(0.45))
       .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium))
+      .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.medium))
   }
 
   private func placeholder(systemImage: String) -> some View {
