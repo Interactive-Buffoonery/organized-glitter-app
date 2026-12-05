@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The editable symbol key on the Colors screen.
-struct ColorKeysSection: View {
+/// The editable symbol key on the Colors screen, with swatch photos under its heading.
+struct ColorKeysSection<Photos: View>: View {
   @Environment(\.accountEmail) private var accountEmail
   @Environment(\.connectionAvailable) private var connectionAvailable
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -18,6 +18,7 @@ struct ColorKeysSection: View {
   @State private var copyCount = 0
   /// Prefills a symbol request, such as "Book · Page 3".
   let bookLabel: String
+  @ViewBuilder let photos: Photos
 
   @State private var requestedKey: ColorKeyRecord?
 
@@ -34,6 +35,7 @@ struct ColorKeysSection: View {
   private var section: some View {
     VStack(alignment: .leading, spacing: 12) {
       header
+      photos
       switch model.loadState {
       case .idle where model.keys.isEmpty, .loading where model.keys.isEmpty:
         ProgressView("Loading colors…")
