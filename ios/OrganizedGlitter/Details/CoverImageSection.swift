@@ -9,7 +9,10 @@ struct CoverImageSection: View {
   let placeholderSystemImage: String
   let accessibilityNoun: String
   @Binding var change: CoverChange
+  /// When set, removing a saved cover asks whether to keep it in the album.
+  var keepsRemovedCover: Binding<Bool>?
 
+  @State private var isConfirmingRemoval = false
   @State private var isTakingPhoto = false
   @State private var cameraImage: UIImage?
   @State private var selectedItem: PhotosPickerItem?
@@ -87,12 +90,23 @@ struct CoverImageSection: View {
       }
       if hasCover {
         Button("Remove Photo", systemImage: "trash", role: .destructive) {
-          change = currentCoverURL == nil ? .unchanged : .remove
-          selectedItem = nil
+          if keepsRemovedCover != nil, currentCoverURL != nil {
+            isConfirmingRemoval = true
+          } else {
+            change = currentCoverURL == nil ? .unchanged : .remove
+            selectedItem = nil
+          }
         }
         .frame(minHeight: 44)
         .foregroundStyle(theme.destructive)
         .accessibilityLabel("Remove \(accessibilityNoun)")
+        .confirmationDialog("Remove cover photo?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
+          Button("Keep in album") { remove(keeping: true) }
+          Button("Delete photo", role: .destructive) { remove(keeping: false) }
+          Button("Cancel", role: .cancel) {}
+        } message: {
+          Text("You can keep it in this kit\u{2019}s album or delete it for good.")
+        }
       }
       if isProcessing { ProgressView("Preparing photo") }
       if let errorMessage { AccessibleErrorLabel(message: errorMessage) }
@@ -108,6 +122,12 @@ struct CoverImageSection: View {
         .font(.karla(.title2))
         .foregroundStyle(theme.mutedForeground)
     }
+  }
+
+  private func remove(keeping: Bool) {
+    keepsRemovedCover?.wrappedValue = keeping
+    change = .remove
+    selectedItem = nil
   }
 
   private func prepareSelection() async {

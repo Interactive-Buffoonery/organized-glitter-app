@@ -1072,6 +1072,63 @@ final class LibrarySession {
     return saved
   }
 
+  func coverAlbum(projectID: String) async throws -> CoverAlbumState {
+    try checkActive()
+    do {
+      let state = try await client.coverAlbum(projectID: projectID)
+      try checkActive()
+      return state
+    } catch {
+      try checkActive()
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  /// Online-only. Reads the latest cover and album, then saves one revision-guarded update.
+  func updateCoverAlbum(projectID: String, _ command: CoverAlbumCommand) async throws -> CoverAlbumState {
+    var beganWrite = false
+    defer { if beganWrite { endOnlineWrite() } }
+    var reserved: Set<LocalRecordKey> = []
+    defer { onlineRecords.subtract(reserved) }
+    let saved: CoverAlbumSave
+    do {
+      guard await client.isAuthenticated(as: userID) else { throw APIError.cancelled }
+      try await beginOnlineWrite()
+      beganWrite = true
+      reserved = try await reserveOnlineRecord(collection: "projects", id: projectID)
+      let current = try await client.coverAlbum(projectID: projectID)
+      let token = try await client.fileToken()
+      let client = client
+      let update = try await command.update(current: current) { name in
+        try await client.fileData(
+          at: client.fileURL(collection: "projects", recordID: projectID, filename: name, token: token),
+          maximumByteCount: 10_485_760)
+      }
+      saved = try await client.updateCoverAlbum(projectID: projectID, update: update, revision: current.revision)
+    } catch {
+      let operation: AnalyticsOperation = switch command {
+      case .replaceCover, .addPhoto: .addPhoto
+      case .setCover: .setMainPhoto
+      case .deletePhoto, .removeCover: .deletePhoto
+      }
+      captureOnlineFailure(error, operation: operation, collection: "projects")
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+    try checkActive()
+    try await acceptOnline(saved.project)
+    analytics?.record(.updated, collection: "projects", accountID: userID)
+    switch command {
+    case .replaceCover, .addPhoto:
+      captureAnalytics(.photoAdded, properties: ["record_type": "projects", "save_destination": "server"])
+    case .deletePhoto, .removeCover:
+      captureAnalytics(.photoDeleted, properties: ["record_type": "projects", "save_destination": "server"])
+    case .setCover: break
+    }
+    return saved.state
+  }
+
   func delete(collection: String, id: String) async throws {
     var beganWrite = false
     defer { if beganWrite { endOnlineWrite() } }
