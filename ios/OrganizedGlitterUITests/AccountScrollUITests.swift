@@ -13,9 +13,12 @@ final class AccountScrollUITests: XCTestCase {
     XCTAssertTrue(list.waitForExistence(timeout: 5))
 
     for _ in 0..<4 { list.swipeUp() }
+    let signOut = app.buttons["Sign out of Organized Glitter"]
+    XCTAssertTrue(signOut.wait(for: \.isHittable, toEqual: true, timeout: 5))
     for _ in 0..<4 { list.swipeDown() }
-    sleep(3)
 
+    let editName = app.buttons["Edit profile name"]
+    XCTAssertTrue(editName.wait(for: \.isHittable, toEqual: true, timeout: 5))
     XCTAssertEqual(app.state, .runningForeground)
     XCTAssertTrue(list.exists)
   }

@@ -237,11 +237,17 @@ struct OAuthTests {
     let model = AppModel(client: makeClient(store), sessionStore: store, themeStore: ThemeStore())
     while model.phase == .restoring { await Task.yield() }
     model.socialProviders = [.google]
+    let (callbacks, continuation) = AsyncStream<Void>.makeStream()
+    defer {
+      continuation.finish()
+      model.cancelOAuth()
+    }
     model.signInWithOAuth(provider: .google, present: { _, _ in
-      try await Task.sleep(for: .seconds(30))
+      var pending = callbacks.makeAsyncIterator()
+      _ = await pending.next()
       throw CancellationError()
     }, timeout: .zero)
-    while model.isSubmitting { await Task.yield() }
+    try await waitForAuthSubmission(model)
     #expect(model.phase == .signedOut)
     #expect(model.oauthError == "Sign-in timed out. Try again.")
     #expect(try store.load() == nil)

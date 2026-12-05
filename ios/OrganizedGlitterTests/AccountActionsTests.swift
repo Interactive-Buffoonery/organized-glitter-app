@@ -95,14 +95,20 @@ struct AccountActionsTests {
     let (model, _, store, _) = try await accountModel()
     defer { try? store.clear() }
     let library = try #require(model.library)
-    AccountActionProtocol.reauthDelay = 0.1
+    let gate = TestResponseGate()
+    AccountActionProtocol.reauthGate = gate
+    defer {
+      gate.release()
+      AccountActionProtocol.reauthGate = nil
+    }
     let task = Task {
       try await model.changePassword(
         oldPassword: "OldExample1", password: "NewExample2", confirmation: "NewExample2",
         library: library, onAccepted: {})
     }
-    while AccountActionProtocol.authRequests < 2 { await Task.yield() }
+    try #require(await gate.started.arrives(), "The request did not reach the transport")
     await model.expireSession()
+    gate.release()
     await #expect(throws: APIError.cancelled) { _ = try await task.value }
     #expect(model.phase == .signedOut)
     #expect(try store.load() == nil)
@@ -182,7 +188,7 @@ private final class AccountActionProtocol: URLProtocol, @unchecked Sendable {
   nonisolated(unsafe) static var reauthStatus = 200
   nonisolated(unsafe) static var refreshStatus = 503
   nonisolated(unsafe) static var reauthOwner = "account-owner"
-  nonisolated(unsafe) static var reauthDelay: TimeInterval = 0
+  nonisolated(unsafe) static var reauthGate: TestResponseGate?
   nonisolated(unsafe) static var authRequests = 0
   nonisolated(unsafe) static var oldSessionWasCleared = false
 
@@ -192,7 +198,7 @@ private final class AccountActionProtocol: URLProtocol, @unchecked Sendable {
     reauthStatus = 200
     refreshStatus = 503
     reauthOwner = "account-owner"
-    reauthDelay = 0
+    reauthGate = nil
     authRequests = 0
     oldSessionWasCleared = false
   }
@@ -211,7 +217,7 @@ private final class AccountActionProtocol: URLProtocol, @unchecked Sendable {
       if reauth {
         Self.oldSessionWasCleared = (try? Self.store?.load()) == nil
         status = Self.reauthStatus
-        if Self.reauthDelay > 0 { Thread.sleep(forTimeInterval: Self.reauthDelay) }
+        Self.reauthGate?.holdResponse()
       }
       let owner = reauth ? Self.reauthOwner : "account-owner"
       let token = reauth ? "new-token" : "old-token"

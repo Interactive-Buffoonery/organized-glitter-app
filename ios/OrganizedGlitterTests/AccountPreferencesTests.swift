@@ -126,14 +126,22 @@ struct AccountPreferencesTests {
       responses: [
         (200, #"{"token":"token","record":{"id":"preview-user","verified":true}}"#),
         (200, #"{"id":"preview-user","analytics_opt_out":false}"#),
+        (200, #"{"id":"preview-user","analytics_opt_out":true}"#),
+        (200, #"{"id":"preview-user","analytics_opt_out":true}"#),
       ])
     _ = try await client.signIn(identity: "sarah@example.test", password: "password")
-    AccountPreferencesURLProtocol.responseDelay = 0.1
+    let gate = TestResponseGate()
+    AccountPreferencesURLProtocol.responseGate = gate
+    defer {
+      gate.release()
+      AccountPreferencesURLProtocol.responseGate = nil
+    }
     let model = AccountPreferencesModel(client: client, user: .preview)
 
     let refresh = Task { await model.refreshAnalyticsPreference() }
-    while AccountPreferencesURLProtocol.requests.count < 2 { await Task.yield() }
+    try #require(await gate.started.arrives(), "The request did not reach the transport")
     #expect(!(await model.updateAnalyticsEnabled(false)))
+    gate.release()
     await refresh.value
 
     #expect(AccountPreferencesURLProtocol.requests.map(\.httpMethod) == ["POST", "GET"])
@@ -310,11 +318,17 @@ struct AccountPreferencesTests {
       (200, #"{"id":"preview-user","analytics_opt_out":false}"#),
     ])
     _ = try await client.signIn(identity: "sarah@example.test", password: "password")
-    AccountPreferencesURLProtocol.responseDelay = 0.1
+    let gate = TestResponseGate()
+    AccountPreferencesURLProtocol.responseGate = gate
+    defer {
+      gate.release()
+      AccountPreferencesURLProtocol.responseGate = nil
+    }
     let model = AccountPreferencesModel(client: client, user: .preview)
     let save = Task { await model.updateAnalyticsEnabled(true) }
-    while AccountPreferencesURLProtocol.requests.count < 2 { await Task.yield() }
+    try #require(await gate.started.arrives(), "The request did not reach the transport")
     model.pauseAnalyticsLocally()
+    gate.release()
     #expect(await save.value)
     #expect(model.isAnalyticsLocallyPaused)
   }
@@ -370,7 +384,7 @@ struct AccountPreferencesTests {
     AccountPreferencesURLProtocol.requests = []
     AccountPreferencesURLProtocol.requestBodies = []
     AccountPreferencesURLProtocol.responses = responses
-    AccountPreferencesURLProtocol.responseDelay = 0
+    AccountPreferencesURLProtocol.responseGate = nil
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [AccountPreferencesURLProtocol.self]
     return PocketBaseClient(
@@ -386,7 +400,7 @@ private final class AccountPreferencesURLProtocol: URLProtocol, @unchecked Senda
   nonisolated(unsafe) static var requests: [URLRequest] = []
   nonisolated(unsafe) static var requestBodies: [Data] = []
   nonisolated(unsafe) static var responses: [(Int, String)] = []
-  nonisolated(unsafe) static var responseDelay: TimeInterval = 0
+  nonisolated(unsafe) static var responseGate: TestResponseGate?
 
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -394,8 +408,10 @@ private final class AccountPreferencesURLProtocol: URLProtocol, @unchecked Senda
   override func startLoading() {
     Self.requests.append(request)
     Self.requestBodies.append(request.bodyData)
-    if Self.responseDelay > 0 { Thread.sleep(forTimeInterval: Self.responseDelay) }
     let (status, body) = Self.responses.removeFirst()
+    let gate = Self.responseGate
+    Self.responseGate = nil
+    gate?.holdResponse()
     let response = HTTPURLResponse(
       url: request.url!, statusCode: status, httpVersion: nil,
       headerFields: ["Content-Type": "application/json"]
