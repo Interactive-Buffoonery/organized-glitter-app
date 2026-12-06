@@ -19,6 +19,7 @@ extension ColorReferenceRecord {
 
 struct ColorReferenceSection: View {
   @Environment(\.connectionAvailable) private var connectionAvailable
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.theme) private var theme
 
   let model: ColorReferenceModel
@@ -34,10 +35,6 @@ struct ColorReferenceSection: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Swatch photos and notes")
-        .font(.karla(.title3).weight(.semibold))
-        .accessibilityAddTraits(.isHeader)
-
       if !model.isLoaded && model.loadError == nil {
         ProgressView("Loading color reference…")
       }
@@ -93,28 +90,27 @@ struct ColorReferenceSection: View {
   @ViewBuilder
   private var gallery: some View {
     if photos.isEmpty {
-      Text("No photo of the strip yet")
+      Text("No swatch photo yet")
         .foregroundStyle(theme.pageSecondaryForeground)
     } else {
-      ScrollView(.horizontal) {
-        LazyHStack(alignment: .top, spacing: 12) {
-          ForEach(photos) { photo in
-            VStack(spacing: 0) {
-              DetailPhotoTile(photo: photo, contentMode: .fill, maxPixelDimension: 320)
-                .frame(width: 104, height: 104)
-                .photoViewerSource(photo.id, accessibilityLabel: "Open \(photo.accessibilityLabel)")
-              Button("Remove \(photo.accessibilityLabel.lowercased())", systemImage: "trash", role: .destructive) {
-                removing = photo
-              }
-              .labelStyle(.iconOnly)
-              .frame(minHeight: 44)
-              .disabled(!canEdit)
-              .accessibilityIdentifier("colorReference.remove.\(photo.id)")
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)], spacing: 12) {
+        ForEach(photos) { photo in
+          VStack(alignment: .leading, spacing: 0) {
+            DetailPhotoTile(photo: photo, contentMode: .fill, maxPixelDimension: 1_280)
+              .frame(maxWidth: .infinity)
+              .frame(height: horizontalSizeClass == .regular ? 288 : 224)
+              .photoViewerSource(photo.id, accessibilityLabel: "Open \(photo.accessibilityLabel.lowercased())")
+              .accessibilityIdentifier("colorReference.photo.\(photo.id)")
+            Button("Remove \(photo.accessibilityLabel.lowercased())", systemImage: "trash", role: .destructive) {
+              removing = photo
             }
+            .labelStyle(.iconOnly)
+            .frame(minWidth: 44, minHeight: 44)
+            .disabled(!canEdit)
+            .accessibilityIdentifier("colorReference.remove.\(photo.id)")
           }
         }
       }
-      .scrollIndicators(.hidden)
     }
   }
 
@@ -291,48 +287,5 @@ private struct ColorReferenceUpload: View {
         errorMessage = message
       }
     }
-  }
-}
-
-struct PinnedColorStrip: View {
-  @Environment(\.photoViewer) private var viewer
-
-  let photos: [DetailPhoto]
-  @Binding var index: Int
-
-  var body: some View {
-    if !photos.isEmpty {
-      let position = min(index, photos.count - 1)
-      let photo = photos[position]
-      HStack(spacing: 4) {
-        if photos.count > 1 {
-          step("Previous strip photo", icon: "chevron.left", to: position - 1)
-        }
-        Button {
-          viewer?.open(photo.id)
-        } label: {
-          DetailPhotoTile(photo: photo, contentMode: .fit, maxPixelDimension: 1_200)
-            .frame(height: 78)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open color strip \(position + 1) of \(photos.count)")
-        .accessibilityIdentifier("colorReference.pinnedStrip")
-        if photos.count > 1 {
-          step("Next strip photo", icon: "chevron.right", to: position + 1)
-        }
-      }
-      .frame(maxWidth: 760)
-      .padding(.horizontal, 20)
-      .padding(.vertical, 6)
-      .frame(maxWidth: .infinity)
-      .background(.regularMaterial)
-    }
-  }
-
-  private func step(_ title: String, icon: String, to next: Int) -> some View {
-    Button(title, systemImage: icon) { index = next }
-      .labelStyle(.iconOnly)
-      .frame(minWidth: 44, minHeight: 44)
-      .disabled(!photos.indices.contains(next))
   }
 }

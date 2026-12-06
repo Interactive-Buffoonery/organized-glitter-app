@@ -524,36 +524,44 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("colorkeys-ax5-entry")
   }
 
-  func testPageColorsEditsReferenceAndKeepsStripPinnedWhileEditing() {
+  func testPageColorsShowsSwatchPhotosOnceInsideColorKey() throws {
     let app = launchFixture(arguments: ["-fixture-color-reference"])
     colorKeySetupButton(in: app).tap()
     button("colorKeys.setup.save", in: app).tap()
     let first = button("colorKeys.row.0", in: app)
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+
+    let photo = button("colorReference.photo.fixture-strip-1.jpg", in: app)
+    XCTAssertTrue(photo.waitForExistence(timeout: 5))
+    XCTAssertEqual(photo.label, "Open swatch photo 1")
+    let removeFirst = button("colorReference.remove.fixture-strip-1.jpg", in: app)
+    let removeSecond = button("colorReference.remove.fixture-strip-2.jpg", in: app)
+    XCTAssertGreaterThan(removeFirst.frame.minY, app.staticTexts["Color key"].frame.maxY + 224)
+    XCTAssertLessThan(removeSecond.frame.maxY, first.frame.minY)
+    makeHittable(removeFirst, in: app)
+    try capture("colors-swatch-photos")
+
     makeHittable(first, in: app)
     first.tap()
-
-    let pinned = button("colorReference.pinnedStrip", in: app)
-    XCTAssertTrue(pinned.waitForExistence(timeout: 5))
-    XCTAssertEqual(pinned.label, "Open color strip 1 of 2")
-    app.buttons["Next strip photo"].tap()
-    XCTAssertEqual(pinned.label, "Open color strip 2 of 2")
+    XCTAssertTrue(app.textFields["colorKeys.entry.code"].waitForExistence(timeout: 5))
+    let keyboardTip = app.buttons["Continue"]
+    if keyboardTip.waitForExistence(timeout: 2) { keyboardTip.tap() }
+    XCTAssertFalse(button("colorReference.pinnedStrip", in: app).exists)
+    XCTAssertEqual(app.buttons.matching(identifier: "colorReference.photo.fixture-strip-1.jpg").count, 1)
+    try capture("colors-editing-row")
 
     let second = button("colorKeys.row.1", in: app)
     let code = app.textFields["colorKeys.entry.code"]
     code.tap()
     code.typeText("B000")
-    app.swipeUp()
-    XCTAssertTrue(pinned.isHittable)
     makeHittable(second, in: app)
     second.tap()
     XCTAssertTrue(first.waitForExistence(timeout: 5))
     XCTAssertTrue(first.label.hasPrefix("One, B000"))
-    XCTAssertEqual(pinned.label, "Open color strip 2 of 2")
 
     let cancel = app.buttons["Cancel"]
     makeHittable(cancel, in: app)
     cancel.tap()
-    XCTAssertTrue(pinned.waitForNonExistence(timeout: 5))
 
     let editNote = button("colorReference.editNote", in: app)
     makeHittable(editNote, in: app)
@@ -562,7 +570,7 @@ final class NativeRefinementUITests: XCTestCase {
     notes.tap()
     notes.typeText(" Try blue.")
     let saveNote = button("colorReference.saveNote", in: app)
-    makeHittable(saveNote, in: app)
+    XCTAssertTrue(saveNote.waitForExistence(timeout: 5))
     saveNote.tap()
     XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Try blue."))
       .firstMatch.waitForExistence(timeout: 5))
@@ -574,7 +582,8 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(confirm.waitForExistence(timeout: 5))
     confirm.tap()
     XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
-    XCTAssertTrue(button("colorReference.remove.fixture-strip-1.jpg", in: app).exists)
+    for _ in 0..<4 where !removeFirst.exists { app.swipeDown() }
+    XCTAssertTrue(removeFirst.exists)
   }
 
   func testDiamondProgressNotePhotoRemovalKeepsCaption() {

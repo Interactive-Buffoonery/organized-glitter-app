@@ -86,34 +86,28 @@ struct ColoringPageColors: View {
   let reference: ColorReferenceModel
 
   @State private var entry: ColorKeyEntryTarget?
-  @State private var stripIndex = 0
 
   var body: some View {
-    let photos = reference.reference?.detailPhotos(using: protectedFiles, thumb: "320x320f") ?? []
-    let stripPhotos = reference.reference?.detailPhotos(using: protectedFiles, thumb: "0x240") ?? []
+    let photos = reference.reference?.detailPhotos(using: protectedFiles, thumb: "640x0") ?? []
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
           Text(bookLabel)
             .font(.karla(.subheadline))
             .foregroundStyle(theme.pageSecondaryForeground)
-          ColorReferenceSection(model: reference, photos: photos)
           ColorKeysSection(model: keys, entry: $entry, onEdit: { id in
             Task { @MainActor in
               await Task.yield()
               proxy.scrollTo(id, anchor: .top)
             }
-          }, bookLabel: bookLabel)
+          }, bookLabel: bookLabel) {
+            ColorReferenceSection(model: reference, photos: photos)
+          }
         }
         .frame(maxWidth: 760, alignment: .leading)
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
         .frame(maxWidth: .infinity)
-      }
-      .safeAreaInset(edge: .top, spacing: 0) {
-        if entry != nil {
-          PinnedColorStrip(photos: stripPhotos, index: $stripIndex)
-        }
       }
     }
     .scrollDismissesKeyboard(.interactively)
