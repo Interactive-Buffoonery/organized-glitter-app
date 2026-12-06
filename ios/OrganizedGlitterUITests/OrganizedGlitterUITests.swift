@@ -26,7 +26,10 @@ final class OrganizedGlitterUITests: XCTestCase {
       XCTAssertFalse(app.buttons["passwordResetConfirm"].exists)
       XCTAssertFalse(app.staticTexts["passwordResetComplete"].exists)
 
+      let resetNavigation = app.navigationBars["Password reset"]
+      XCTAssertTrue(resetNavigation.exists)
       app.buttons["passwordResetTrySignIn"].tap()
+      XCTAssertTrue(resetNavigation.waitForNonExistence(timeout: 5))
       XCTAssertTrue(app.buttons["welcomeSignIn"].waitForExistence(timeout: 5))
       app.terminate()
 
@@ -34,6 +37,7 @@ final class OrganizedGlitterUITests: XCTestCase {
       relaunched.launchArguments += ["-overview-fixture", scenario]
       relaunched.launch()
       XCTAssertTrue(relaunched.buttons["welcomeSignIn"].waitForExistence(timeout: 5))
+      XCTAssertFalse(relaunched.navigationBars["Password reset"].exists)
       relaunched.terminate()
     }
   }

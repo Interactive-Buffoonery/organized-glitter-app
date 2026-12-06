@@ -332,7 +332,19 @@ final class LibraryUITests: XCTestCase {
     XCTAssertTrue(modes.waitForExistence(timeout: 5))
     modes.buttons["List"].tap()
     XCTAssertTrue(modes.buttons["List"].isSelected)
+    defer {
+      for craft in ["Diamond art", "Coloring"] where app.openCraft(craft) {
+        modes.buttons["Covers"].tap()
+      }
+    }
     XCTAssertTrue(app.openCraft("Coloring"))
+    XCTAssertTrue(modes.waitForExistence(timeout: 5))
+    modes.buttons["List"].tap()
+    XCTAssertTrue(modes.buttons["List"].isSelected)
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@",
+      "Smithsonian Libraries Coloring Pages, Volume 2, PDF · Smithsonian Libraries")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    try capture(app, "coloring-book-rows")
     modes.buttons["Compact"].tap()
     XCTAssertTrue(modes.buttons["Compact"].isSelected)
     XCTAssertTrue(app.openCraft("Diamond art"))
@@ -349,25 +361,8 @@ final class LibraryUITests: XCTestCase {
     card.tap()
     XCTAssertTrue(app.buttons["detail.title"].waitForExistence(timeout: 5))
     app.navigationBars.buttons.element(boundBy: 0).tap()
-    modes.buttons["Covers"].tap()
     XCTAssertTrue(app.openCraft("Coloring"))
     XCTAssertTrue(modes.buttons["Compact"].isSelected)
-    modes.buttons["Covers"].tap()
-  }
-
-  func testColoringBookRowsShowFormatBeforePublisher() throws {
-    let app = launch("design")
-    openLibrary(app)
-    XCTAssertTrue(app.openCraft("Coloring"))
-    let modes = app.segmentedControls["library.viewMode"]
-    XCTAssertTrue(modes.waitForExistence(timeout: 5))
-    modes.buttons["List"].tap()
-    defer { modes.buttons["Covers"].tap() }
-
-    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@",
-      "Smithsonian Libraries Coloring Pages, Volume 2, PDF · Smithsonian Libraries")).firstMatch
-    XCTAssertTrue(row.waitForExistence(timeout: 5))
-    try capture(app, "coloring-book-rows")
   }
 
   func testTableSortsAndOpensDiamondDetails() throws {
@@ -394,7 +389,7 @@ final class LibraryUITests: XCTestCase {
     modes.buttons["Covers"].tap()
   }
 
-  func testRicherFiltersKeepClearReachableWithNoMatches() throws {
+  func testFiltersClearFromEmptyResultsAndInsideTheSheet() {
     let app = launch("design")
     openLibrary(app)
     let filters = app.buttons["library.filters"]
@@ -423,13 +418,7 @@ final class LibraryUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Summer Garden Blooms"].waitForExistence(timeout: 5))
     XCTAssertEqual(filters.label, "Filters, 0 active")
     XCTAssertFalse(app.staticTexts["library.filters.summary"].exists)
-  }
 
-  func testFilterSheetSummaryClearsAndStaysOpen() throws {
-    let app = launch("design")
-    openLibrary(app)
-    let filters = app.buttons["library.filters"]
-    XCTAssertTrue(filters.waitForExistence(timeout: 5))
     filters.tap()
     let summary = app.staticTexts["library.filters.sheetSummary"]
     let clear = app.buttons["library.filters.sheetClear"]
