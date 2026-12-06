@@ -357,9 +357,10 @@ final class ArchiveLegacyRestore {
     try await perform("\(prefix) photos", [:]) {
       try await self.gallery(page.strings("photoPaths"), current: current.strings("photos"), id: id)
     }
-    if let reference = page["colorReference"]?.object {
-      try await perform("\(prefix) color reference", [:]) {
-        try await self.reference(reference, pageRef: page.text("ref"), id: id)
+    for (key, swatch) in [("colorReference", false), ("swatchReference", true)] {
+      guard let reference = page[key]?.object else { continue }
+      try await perform("\(prefix) \(swatch ? "swatch photos" : "color reference")", [:]) {
+        try await self.reference(reference, pageRef: page.text("ref"), id: id, swatch: swatch)
       }
     }
     if let keys = page["colorKeys"]?.array, !keys.isEmpty {
@@ -425,16 +426,19 @@ final class ArchiveLegacyRestore {
     }
   }
 
-  private func reference(_ reference: ArchiveObject, pageRef: String, id: String) async throws {
+  private func reference(_ reference: ArchiveObject, pageRef: String, id: String, swatch: Bool) async throws {
     let paths = reference.strings("photoPaths")
     let route = "/api/coloring/pages/\(id)/color-reference"
     for index in 0..<max(1, paths.count) {
       let files = paths.isEmpty ? [] : try await photo(paths[index], field: "photos")
       if !paths.isEmpty && files.isEmpty { throw ArchiveError.missingPhoto }
-      let form = PocketBaseMultipartForm(fields: [
+      // Strip keys stay as they were so retrying an older restore resumes in place.
+      var fields = [
         "action": "restore", "notes": reference.text("notes"),
-        "restoreKey": "\(archive.fingerprint):\(pageRef)", "restoreOffset": String(index),
-      ], files: files)
+        "restoreKey": "\(archive.fingerprint):\(pageRef)\(swatch ? ":swatch" : "")", "restoreOffset": String(index),
+      ]
+      if swatch { fields["kind"] = "swatch" }
+      let form = PocketBaseMultipartForm(fields: fields, files: files)
       let response = try await transport.mutate(route, multipart: form)
       guard let added = response["addedPhotoCount"]?.int, (0...files.count).contains(added),
         response["reference"]?.object?.text("id").isEmpty == false

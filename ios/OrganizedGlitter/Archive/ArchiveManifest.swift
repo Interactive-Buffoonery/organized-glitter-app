@@ -369,7 +369,7 @@ struct LegacyArchive: Sendable {
         }
         if page["mediumIds"] != nil { _ = try array(page, "mediumIds") }
         try notes(page, kind: .pageNote, prefix: "coloring-page-note")
-        if let value = page["colorReference"] {
+        for value in ["colorReference", "swatchReference"].compactMap({ page[$0] }) {
           guard version >= 2, let reference = value.object, reference.text("notes").utf16.count <= 100_000
           else { throw ArchiveError.invalidManifest }
           try record(reference, kind: .reference, prefix: "coloring-color-reference")

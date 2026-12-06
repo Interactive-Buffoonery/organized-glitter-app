@@ -12,6 +12,8 @@ struct ColorReferenceRecord: Decodable, Sendable {
   let user: String
   let notes: String
   let photos: [String]
+  /// Missing on records saved before swatch photos; those are the strip.
+  let kind: String?
 }
 
 enum ColorReferenceChange: Sendable {
