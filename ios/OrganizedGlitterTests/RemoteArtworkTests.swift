@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import Synchronization
 import Testing
 import UniformTypeIdentifiers
 
@@ -10,8 +11,8 @@ struct RemoteArtworkTests {
   #if DEBUG
   @Test
   func fixtureRunUsesFixtureTransportAndDecodesArtwork() async throws {
+    // The fixture transport shares this session across loads and test repetitions.
     let session = RemoteArtworkLoader.sessionForDebugRun(isFixtureRun: true)
-    defer { session.invalidateAndCancel() }
     let loader = RemoteArtworkLoader(session: session)
 
     let image = try await loader.load(
@@ -31,15 +32,20 @@ struct RemoteArtworkTests {
   @Test
   func concurrentAndRepeatedLoadsReuseOneFetch() async throws {
     let store = RemoteArtworkDataStore(maximumByteCount: 1_024)
-    let probe = ArtworkFetchProbe(data: Data(repeating: 7, count: 128))
+    let gate = ArtworkFetchGate(data: Data(repeating: 7, count: 128))
     let url = URL(string: "https://artwork.example.test/shared.jpg")!
 
-    async let first = store.data(for: url) { try await probe.fetch() }
-    async let second = store.data(for: url) { try await probe.fetch() }
-    let (firstData, secondData) = try await (first, second)
-    let repeatedData = try await store.data(for: url) { try await probe.fetch() }
-    let fetchCount = await probe.fetchCount
+    async let first = store.data(for: url) { try await gate.fetch() }
+    async let second = store.data(for: url) { try await gate.fetch() }
+    let sharedFetch = await waitForTwoWaiters(in: store, for: url)
+    await gate.finish()
 
+    let (firstData, secondData) = try await (first, second)
+    let repeatedData = try await store.data(for: url) { try await gate.fetch() }
+    let fetchCount = await gate.fetchCount
+
+    #expect(sharedFetch)
+    #expect(firstData == Data(repeating: 7, count: 128))
     #expect(firstData == secondData)
     #expect(repeatedData == firstData)
     #expect(fetchCount == 1)
@@ -82,47 +88,32 @@ struct RemoteArtworkTests {
     let store = RemoteArtworkDataStore(maximumByteCount: 1_024)
     let gate = ArtworkFetchGate(data: Data(repeating: 9, count: 128))
     let url = URL(string: "https://artwork.example.test/coalesced.jpg")!
+    let firstFinished = TestSignal()
     let first = Task {
-      try await store.data(for: url) { try await gate.fetch() }
-    }
-    while await store.inFlightWaiterCount(for: url) < 1 {
-      await Task.yield()
+      defer { firstFinished.signal() }
+      return try await store.data(for: url) { try await gate.fetch() }
     }
     let second = Task {
       try await store.data(for: url) { try await gate.fetch() }
     }
-    while await store.inFlightWaiterCount(for: url) < 2 {
-      await Task.yield()
-    }
+    let sharedFetch = await waitForTwoWaiters(in: store, for: url)
 
     first.cancel()
-    let cancelledPromptly = await withTaskGroup(of: Bool.self) { group in
-      group.addTask {
-        do {
-          _ = try await first.value
-          return false
-        } catch is CancellationError {
-          return true
-        } catch {
-          return false
-        }
-      }
-      group.addTask {
-        try? await Task.sleep(for: .milliseconds(250))
-        return false
-      }
-      let result = await group.next() ?? false
-      await gate.finish()
-      group.cancelAll()
-      return result
-    }
+    let cancelledBeforeFetchFinished = await firstFinished.arrives()
+    let remainingWaiters = await store.inFlightWaiterCount(for: url)
+    await gate.finish()
+
+    #expect(sharedFetch)
+    #expect(cancelledBeforeFetchFinished)
+    #expect(remainingWaiters == 1)
+    await #expect(throws: CancellationError.self) { _ = try await first.value }
 
     let secondData = try await second.value
     let fetchCount = await gate.fetchCount
     let cachedByteCount = await store.cachedByteCount
-    #expect(cancelledPromptly)
     #expect(secondData == Data(repeating: 9, count: 128))
     #expect(fetchCount == 1)
+    #expect(await gate.fetchWasCancelled == false)
     #expect(cachedByteCount == 128)
   }
 
@@ -146,20 +137,41 @@ struct RemoteArtworkTests {
   @Test
   func purgeCancelsAndPreventsAnOldFetchFromRepopulatingMemory() async throws {
     let store = RemoteArtworkDataStore(maximumByteCount: 1_024)
-    let probe = ArtworkFetchProbe(data: Data(repeating: 3, count: 128), delay: .seconds(10))
+    let gate = ArtworkFetchGate(data: Data(repeating: 3, count: 128))
+    let fetchStarted = TestSignal()
+    let fetchCancelled = TestSignal()
+    let loadFinished = TestSignal()
+    let requestFinished = TestSignal()
     let url = URL(string: "https://artwork.example.test/private.jpg")!
     let load = Task {
-      try await store.data(for: url) { try await probe.fetch() }
+      defer { loadFinished.signal() }
+      return try await ArtworkRequestLifetime.$current.withValue(
+        ArtworkRequestLifetime(finished: requestFinished)
+      ) {
+        try await store.data(for: url) {
+          try await withTaskCancellationHandler {
+            fetchStarted.signal()
+            return try await gate.fetch()
+          } onCancel: {
+            fetchCancelled.signal()
+          }
+        }
+      }
     }
-    while await probe.fetchCount == 0 {
-      await Task.yield()
-    }
+    let started = await fetchStarted.arrives()
 
     await store.removeAll()
+    let cancelled = await fetchCancelled.arrives()
+    await gate.finish()
 
+    #expect(started)
+    #expect(cancelled)
+
+    try #require(await loadFinished.arrives(), "Purge did not resume the caller")
     await #expect(throws: CancellationError.self) {
       try await load.value
     }
+    try #require(await requestFinished.arrives(), "The store did not finish the stale request")
     let cachedByteCount = await store.cachedByteCount
     let cachedEntryCount = await store.cachedEntryCount
     #expect(cachedByteCount == 0)
@@ -183,19 +195,28 @@ struct RemoteArtworkTests {
   @Test
   func cancellingLoadStopsAnOutstandingRequest() async throws {
     let configuration = URLSessionConfiguration.ephemeral
+    let started = TestSignal()
+    let stopped = TestSignal()
+    NeverCompletingArtworkURLProtocol.signals.withLock { $0 = (started, stopped) }
+    defer { NeverCompletingArtworkURLProtocol.signals.withLock { $0 = nil } }
     configuration.protocolClasses = [NeverCompletingArtworkURLProtocol.self]
     let session = URLSession(configuration: configuration)
     defer { session.invalidateAndCancel() }
     let loader = RemoteArtworkLoader(session: session)
+    let finished = TestSignal()
     let task = Task {
-      try await loader.load(
+      defer { finished.signal() }
+      return try await loader.load(
         from: URL(string: "https://artwork.example.test/image.jpg")!,
         maxPixelDimension: 660
       )
     }
 
-    try await Task.sleep(for: .milliseconds(20))
+    defer { task.cancel() }
+    try #require(await started.arrives(), "The artwork request did not reach the transport")
     task.cancel()
+    try #require(await stopped.arrives(), "The transport did not stop loading")
+    try #require(await finished.arrives(), "Cancellation did not resume the caller")
 
     await #expect(throws: CancellationError.self) {
       try await task.value
@@ -234,6 +255,15 @@ struct RemoteArtworkTests {
     await decoded.insert(image, for: url, maxPixelDimension: 32, generation: generation)
 
     #expect(await decoded.image(for: url, maxPixelDimension: 32)?.cgImage.width == nil)
+  }
+
+  private func waitForTwoWaiters(in store: RemoteArtworkDataStore, for url: URL) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline, !Task.isCancelled {
+      if await store.inFlightWaiterCount(for: url) == 2 { return true }
+      await Task.yield()
+    }
+    return false
   }
 
   private func jpegData(
@@ -275,27 +305,27 @@ struct RemoteArtworkTests {
   }
 }
 
-private actor ArtworkFetchProbe {
-  private let data: Data
-  private let delay: Duration
-  private(set) var fetchCount = 0
+private final class ArtworkRequestLifetime: Sendable {
+  @TaskLocal static var current: ArtworkRequestLifetime?
+  private let finished: TestSignal
 
-  init(data: Data, delay: Duration = .milliseconds(50)) {
-    self.data = data
-    self.delay = delay
+  init(finished: TestSignal) {
+    self.finished = finished
   }
 
-  func fetch() async throws -> Data {
-    fetchCount += 1
-    try await Task.sleep(for: delay)
-    return data
+  deinit {
+    // The store's fetch and completion tasks inherit this value. Purge can
+    // resume the caller early, but the value lives until both tasks finish.
+    finished.signal()
   }
 }
 
 private actor ArtworkFetchGate {
   private let data: Data
-  private var continuation: CheckedContinuation<Data, Error>?
+  private var continuations: [CheckedContinuation<Data, Never>] = []
+  private var finished = false
   private(set) var fetchCount = 0
+  private(set) var fetchWasCancelled = false
 
   init(data: Data) {
     self.data = data
@@ -303,14 +333,21 @@ private actor ArtworkFetchGate {
 
   func fetch() async throws -> Data {
     fetchCount += 1
-    return try await withCheckedThrowingContinuation(isolation: self) { continuation in
-      self.continuation = continuation
+    defer {
+      if Task.isCancelled { fetchWasCancelled = true }
+    }
+    if finished { return data }
+    return await withCheckedContinuation { continuation in
+      continuations.append(continuation)
     }
   }
 
   func finish() {
-    continuation?.resume(returning: data)
-    continuation = nil
+    finished = true
+    for continuation in continuations {
+      continuation.resume(returning: data)
+    }
+    continuations.removeAll()
   }
 }
 
@@ -319,7 +356,13 @@ private final class NeverCompletingArtworkURLProtocol: URLProtocol, @unchecked S
 
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
-  override func startLoading() {}
+  static let signals = Mutex<(started: TestSignal, stopped: TestSignal)?>(nil)
 
-  override func stopLoading() {}
+  override func startLoading() {
+    Self.signals.withLock { $0?.started.signal() }
+  }
+
+  override func stopLoading() {
+    Self.signals.withLock { $0?.stopped.signal() }
+  }
 }

@@ -67,8 +67,12 @@ struct PocketBaseClientTests {
     password: Bool, signOut: Bool
   ) async throws {
     let client = await accountClient(responses: [(200, #"{"id":"account-owner"}"#)])
-    PocketBaseClientURLProtocol.responseDelay = 0.1
-    defer { PocketBaseClientURLProtocol.responseDelay = 0 }
+    let gate = TestResponseGate()
+    PocketBaseClientURLProtocol.responseGate = gate
+    defer {
+      gate.release()
+      PocketBaseClientURLProtocol.responseGate = nil
+    }
     let task = Task {
       if password {
         try await client.changePassword(
@@ -78,8 +82,9 @@ struct PocketBaseClientTests {
         try await client.requestEmailChange(email: "new@example.test")
       }
     }
-    while PocketBaseClientURLProtocol.requests.isEmpty { await Task.yield() }
+    try #require(await gate.started.arrives(), "The request did not reach the transport")
     if signOut { await client.signOut() } else { task.cancel() }
+    gate.release()
     await #expect(throws: APIError.cancelled) { try await task.value }
   }
 
@@ -382,8 +387,12 @@ struct PocketBaseClientTests {
     PocketBaseClientURLProtocol.responses = [
       (200, #"{"token":"token-1","record":{"id":"user-1","verified":true}}"#)
     ]
-    PocketBaseClientURLProtocol.responseDelay = 0.1
-    defer { PocketBaseClientURLProtocol.responseDelay = 0 }
+    let gate = TestResponseGate()
+    PocketBaseClientURLProtocol.responseGate = gate
+    defer {
+      gate.release()
+      PocketBaseClientURLProtocol.responseGate = nil
+    }
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [PocketBaseClientURLProtocol.self]
     let store = KeychainSessionStore(
@@ -398,10 +407,9 @@ struct PocketBaseClientTests {
     let signIn = Task {
       try await client.signInWithApple(code: "code", nonce: "nonce", name: nil)
     }
-    while PocketBaseClientURLProtocol.requests.isEmpty {
-      await Task.yield()
-    }
+    try #require(await gate.started.arrives(), "The request did not reach the transport")
     await client.signOut()
+    gate.release()
 
     await #expect(throws: APIError.cancelled) {
       _ = try await signIn.value
@@ -960,15 +968,20 @@ struct PocketBaseClientTests {
     )
 
     _ = try await client.signIn(identity: "sarah@example.test", password: "password")
-    PocketBaseClientURLProtocol.responseDelay = 0.1
-    defer { PocketBaseClientURLProtocol.responseDelay = 0 }
+    let gate = TestResponseGate()
+    PocketBaseClientURLProtocol.responseGate = gate
+    defer {
+      gate.release()
+      PocketBaseClientURLProtocol.responseGate = nil
+    }
 
     let refresh = Task {
       try await client.refreshAuthentication()
     }
-    try await Task.sleep(for: .milliseconds(10))
+    try #require(await gate.started.arrives(), "The request did not reach the transport")
     await client.signOut()
-    _ = try? await refresh.value
+    gate.release()
+    await #expect(throws: APIError.cancelled) { _ = try await refresh.value }
 
     #expect(try store.load() == nil)
   }
@@ -983,8 +996,12 @@ struct PocketBaseClientTests {
         #"{"token":"token-1","record":{"id":"user-1","email":"sarah@example.test","verified":true}}"#
       )
     ]
-    PocketBaseClientURLProtocol.responseDelay = 0.1
-    defer { PocketBaseClientURLProtocol.responseDelay = 0 }
+    let gate = TestResponseGate()
+    PocketBaseClientURLProtocol.responseGate = gate
+    defer {
+      gate.release()
+      PocketBaseClientURLProtocol.responseGate = nil
+    }
 
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [PocketBaseClientURLProtocol.self]
@@ -1000,11 +1017,9 @@ struct PocketBaseClientTests {
     let signIn = Task {
       try await client.signIn(identity: "sarah@example.test", password: "password")
     }
-    while PocketBaseClientURLProtocol.requests.isEmpty {
-      await Task.yield()
-    }
-
+    try #require(await gate.started.arrives(), "The request did not reach the transport")
     await client.signOut()
+    gate.release()
 
     await #expect(throws: APIError.cancelled) {
       _ = try await signIn.value
@@ -1317,7 +1332,7 @@ private final class PocketBaseClientURLProtocol: URLProtocol, @unchecked Sendabl
   nonisolated(unsafe) static var requests: [URLRequest] = []
   nonisolated(unsafe) static var requestBodies: [Data] = []
   nonisolated(unsafe) static var responses: [(Int, String)] = []
-  nonisolated(unsafe) static var responseDelay: TimeInterval = 0
+  nonisolated(unsafe) static var responseGate: TestResponseGate?
 
   override class func canInit(with request: URLRequest) -> Bool {
     true
@@ -1331,9 +1346,7 @@ private final class PocketBaseClientURLProtocol: URLProtocol, @unchecked Sendabl
     Self.requests.append(request)
     Self.requestBodies.append(request.bodyData)
     let (status, body) = Self.responses.removeFirst()
-    if Self.responseDelay > 0 {
-      Thread.sleep(forTimeInterval: Self.responseDelay)
-    }
+    Self.responseGate?.holdResponse()
 
     let response = HTTPURLResponse(
       url: request.url!,

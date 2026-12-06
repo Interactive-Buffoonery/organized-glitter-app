@@ -121,16 +121,21 @@ struct StatsTests {
   @Test
   func signOutDuringStatsRequestRejectsLateResult() async throws {
     StatsURLProtocol.requests = []
-    StatsURLProtocol.responses = [Self.diamond]
-    StatsURLProtocol.responseDelay = 0.1
-    defer { StatsURLProtocol.responseDelay = 0 }
+    StatsURLProtocol.responses = [Self.diamond, Self.completions, Self.yearly, Self.timing, Self.diamondCollection]
+    let gate = TestResponseGate()
+    StatsURLProtocol.summaryGate = gate
+    defer {
+      gate.release()
+      StatsURLProtocol.summaryGate = nil
+    }
     let client = Self.client()
     await client.prepareOfflineSession(Self.session)
     let request = Task { try await client.statsReports(selection: Self.diamondYear, userID: "test-user") }
-    while StatsURLProtocol.requests.isEmpty { await Task.yield() }
+    try #require(await gate.started.arrives(), "The request did not reach the transport")
     await client.signOut()
+    gate.release()
     await #expect(throws: APIError.cancelled) { try await request.value }
-    #expect(StatsURLProtocol.requests.count == 1)
+    #expect(StatsURLProtocol.requests.map(\.url?.path) == ["/api/stats/summary"])
   }
 
   @Test
@@ -171,14 +176,14 @@ struct StatsTests {
 private final class StatsURLProtocol: URLProtocol, @unchecked Sendable {
   nonisolated(unsafe) static var requests: [URLRequest] = []
   nonisolated(unsafe) static var responses: [String] = []
-  nonisolated(unsafe) static var responseDelay: TimeInterval = 0
+  nonisolated(unsafe) static var summaryGate: TestResponseGate?
 
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     Self.requests.append(request)
     let body = Self.responses.removeFirst()
-    if Self.responseDelay > 0 { Thread.sleep(forTimeInterval: Self.responseDelay) }
+    if request.url?.path == "/api/stats/summary" { Self.summaryGate?.holdResponse() }
     let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     client?.urlProtocol(self, didLoad: Data(body.utf8))

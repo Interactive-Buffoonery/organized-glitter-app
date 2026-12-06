@@ -252,7 +252,6 @@ struct AppModelTests {
 
   @Test
   func appleSignInOpensTheLocalLibrary() async throws {
-    DelayedAuthenticationURLProtocol.reset()
     let store = KeychainSessionStore(
       service: "com.interactivebuffoonery.organizedglitter.tests.\(UUID().uuidString)"
     )
@@ -276,13 +275,12 @@ struct AppModelTests {
       sourceID: sourceID
     )
 
-    for _ in 0..<100 where model.isSubmitting {
-      try await Task.sleep(for: .milliseconds(20))
-    }
+    try await waitForAuthSubmission(model)
     guard case .signedIn(let user) = model.phase else {
       Issue.record("Apple sign-in did not publish a session")
       return
     }
+    #expect(user.id == "user-1")
     #expect(model.library?.userID == user.id)
   }
 
@@ -521,8 +519,12 @@ struct AppModelTests {
 
   @Test
   func passwordResetSupersedesAnInFlightSignIn() async throws {
-    DelayedAuthenticationURLProtocol.reset()
-    defer { DelayedAuthenticationURLProtocol.reset() }
+    let gate = TestResponseGate()
+    DelayedAuthenticationURLProtocol.responseGate = gate
+    defer {
+      gate.release()
+      DelayedAuthenticationURLProtocol.responseGate = nil
+    }
 
     let store = KeychainSessionStore(
       service: "com.interactivebuffoonery.organizedglitter.tests.\(UUID().uuidString)"
@@ -543,11 +545,9 @@ struct AppModelTests {
     let signIn = Task {
       await model.signIn(identity: "sarah@example.test", password: "password")
     }
-    while DelayedAuthenticationURLProtocol.requests.isEmpty {
-      await Task.yield()
-    }
-
+    try #require(await gate.started.arrives(), "The request did not reach the transport")
     await model.passwordResetConfirmed()
+    gate.release()
     await signIn.value
 
     #expect(model.phase == .signedOut)
@@ -558,8 +558,12 @@ struct AppModelTests {
 
   @Test
   func passwordResetSupersedesAnInFlightRestoreWithoutShowingAnError() async throws {
-    DelayedAuthenticationURLProtocol.reset()
-    defer { DelayedAuthenticationURLProtocol.reset() }
+    let gate = TestResponseGate()
+    DelayedAuthenticationURLProtocol.responseGate = gate
+    defer {
+      gate.release()
+      DelayedAuthenticationURLProtocol.responseGate = nil
+    }
 
     let store = KeychainSessionStore(
       service: "com.interactivebuffoonery.organizedglitter.tests.\(UUID().uuidString)"
@@ -582,11 +586,9 @@ struct AppModelTests {
     let restoration = Task {
       await model.restoreSession()
     }
-    while DelayedAuthenticationURLProtocol.requests.isEmpty {
-      await Task.yield()
-    }
-
+    try #require(await gate.started.arrives(), "The request did not reach the transport")
     await model.passwordResetConfirmed()
+    gate.release()
     await restoration.value
 
     #expect(model.phase == .signedOut)
@@ -619,11 +621,7 @@ private final class AppleReadinessURLProtocol: URLProtocol, @unchecked Sendable 
 }
 
 private final class DelayedAuthenticationURLProtocol: URLProtocol, @unchecked Sendable {
-  nonisolated(unsafe) static var requests: [URLRequest] = []
-
-  static func reset() {
-    requests = []
-  }
+  nonisolated(unsafe) static var responseGate: TestResponseGate?
 
   override class func canInit(with request: URLRequest) -> Bool {
     true
@@ -634,14 +632,17 @@ private final class DelayedAuthenticationURLProtocol: URLProtocol, @unchecked Se
   }
 
   override func startLoading() {
-    Self.requests.append(request)
-    Thread.sleep(forTimeInterval: 0.1)
+    let isRefresh = request.url?.path.hasSuffix("/auth-refresh") == true
+    if isRefresh || request.url?.path.hasSuffix("/auth-with-password") == true {
+      Self.responseGate?.holdResponse()
+    }
 
-    let body =
-      #"{"token":"response-token","record":{"id":"user-1","email":"sarah@example.test","verified":true}}"#
+    let body = isRefresh
+      ? #"{"message":"Service unavailable"}"#
+      : #"{"token":"response-token","record":{"id":"user-1","email":"sarah@example.test","verified":true}}"#
     let response = HTTPURLResponse(
       url: request.url!,
-      statusCode: 200,
+      statusCode: isRefresh ? 503 : 200,
       httpVersion: nil,
       headerFields: ["Content-Type": "application/json"]
     )!

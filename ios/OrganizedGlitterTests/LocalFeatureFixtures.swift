@@ -1,4 +1,7 @@
 import Foundation
+import Observation
+import Testing
+import XCTest
 
 @testable import OrganizedGlitter
 
@@ -57,4 +60,45 @@ func featurePage(
     id: id, book: book, pageNumber: number, status: status, photos: [],
     revealedSubject: nil, completedAt: completedAt, startedAt: nil,
     created: "2026-09-01", updated: "2026-09-01", expand: nil)
+}
+
+final class TestSignal: Sendable {
+  private let expectation = XCTestExpectation(description: "Test signal")
+
+  func signal() {
+    expectation.fulfill()
+  }
+
+  func arrives() async -> Bool {
+    await XCTWaiter.fulfillment(of: [expectation], timeout: 5) == .completed
+  }
+}
+
+final class TestResponseGate: Sendable {
+  let started = TestSignal()
+  private let released = DispatchSemaphore(value: 0)
+
+  func holdResponse() {
+    started.signal()
+    if released.wait(timeout: .now() + 10) == .timedOut {
+      Issue.record("The test did not release the held response")
+    }
+  }
+
+  func release() {
+    released.signal()
+  }
+}
+
+@MainActor
+func waitForAuthSubmission(_ model: AppModel) async throws {
+  let finished = TestSignal()
+  let isSubmitting = withObservationTracking {
+    model.isSubmitting
+  } onChange: {
+    finished.signal()
+  }
+  if isSubmitting {
+    try #require(await finished.arrives(), "Authentication did not finish")
+  }
 }
