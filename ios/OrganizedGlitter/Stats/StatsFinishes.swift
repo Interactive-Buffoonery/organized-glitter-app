@@ -10,7 +10,13 @@ struct StatsMonth: Hashable, Sendable {
     month == 12 ? String(format: "%04d-01-01", year + 1) : String(format: "%04d-%02d-01", year, month + 1)
   }
 
-  var name: String { Calendar(identifier: .gregorian).monthSymbols[month - 1] }
+  static var calendar: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.locale = .autoupdatingCurrent
+    return calendar
+  }
+
+  var name: String { Self.calendar.standaloneMonthSymbols[month - 1] }
   var title: String { "\(name) \(year)" }
 
   func filter(for field: PocketBaseFilter.Field) -> String {

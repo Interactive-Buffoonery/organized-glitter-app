@@ -31,7 +31,7 @@ struct StatsCompletionChart: View {
   }
 
   private var months: [Column] {
-    let labels = Calendar(identifier: .gregorian).shortMonthSymbols
+    let labels = StatsMonth.calendar.shortStandaloneMonthSymbols
     return (1...12).map { month in
       func count(_ craft: CraftScope) -> Int {
         reports.first { $0.craft == craft }?.monthly?.months.first { $0.month == month }?.count ?? 0
@@ -95,7 +95,7 @@ struct StatsCompletionChart: View {
   }
 
   private var fallbackMonth: Int {
-    var calendar = Calendar(identifier: .gregorian)
+    var calendar = StatsMonth.calendar
     calendar.timeZone = library.dateTimeZone
     let now = Date.now
     return selection.time.year == calendar.component(.year, from: now) ? calendar.component(.month, from: now) : 12
