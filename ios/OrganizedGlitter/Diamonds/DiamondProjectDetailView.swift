@@ -95,14 +95,12 @@ struct DiamondProjectDetailView: View {
                 .accessibilityIdentifier("detail.diamond.source")
               }
             }
+          }
 
-            if let notes = project.generalNotes?.projectNoteSource.nonEmpty {
-              Text(FormattedNoteField.render(notes))
-                .foregroundStyle(theme.foreground)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(theme.card, in: .rect(cornerRadius: Theme.Radius.medium))
-            }
+          if let notes = project.generalNotes?.projectNoteSource
+            .trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+          {
+            DetailNotes(heading: "Notes about this kit", content: Text(FormattedNoteField.render(notes)))
           }
 
           DetailLoadError(model: model)

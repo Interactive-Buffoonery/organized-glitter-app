@@ -234,7 +234,7 @@ struct ColoringBookEditor: View {
             today: DetailDateOnly.pickerToday(in: library.dateTimeZone), receivesAfterPurchase: true)
           .disabled(savedBook != nil || isSaving)
 
-          Section("Notes") {
+          Section("Notes about this book") {
             TextField("Notes", text: $draft.notes, axis: .vertical)
               .lineLimit(3...8)
           }

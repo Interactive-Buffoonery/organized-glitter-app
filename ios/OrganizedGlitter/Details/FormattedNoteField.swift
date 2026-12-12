@@ -1,5 +1,26 @@
 import SwiftUI
 
+struct DetailNotes: View {
+  @Environment(\.theme) private var theme
+
+  let heading: String
+  let content: Text
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(heading)
+        .font(.karla(.title3).weight(.semibold))
+        .accessibilityAddTraits(.isHeader)
+      content
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .lineSpacing(3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .foregroundStyle(theme.foreground)
+  }
+}
+
 struct FormattedNoteField: View {
   let title: String
   @Binding var text: String

@@ -115,6 +115,10 @@ struct ColoringBookDetailView: View {
           }
         }
 
+        if let notes = book.notes?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
+          DetailNotes(heading: "Notes about this book", content: Text(verbatim: notes))
+        }
+
         DetailLoadError(model: model)
 
         if let mutationErrorMessage = model.mutationErrorMessage,

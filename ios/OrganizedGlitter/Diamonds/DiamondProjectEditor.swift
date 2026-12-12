@@ -247,8 +247,8 @@ struct DiamondProjectEditor: View {
             started: $draft.dateStarted, completed: $draft.dateCompleted,
             today: DetailDateOnly.pickerToday(in: library.dateTimeZone))
 
-          Section("Notes") {
-            FormattedNoteField(title: "General notes", text: $draft.generalNotes)
+          Section("Notes about this kit") {
+            FormattedNoteField(title: "Notes", text: $draft.generalNotes)
           }
 
           if project == nil || draft.tagIDs != baseline.tagIDs || coverChange != .unchanged {
