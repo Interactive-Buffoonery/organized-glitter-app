@@ -251,8 +251,7 @@ final class NativeRefinementUITests: XCTestCase {
     makeHittable(add, in: app)
     add.tap()
     let editor = app.navigationBars["Log progress"]
-    let caption = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "placeholderValue == %@", "Caption (optional)")).firstMatch
+    let caption = app.textFields["Caption (optional)"].firstMatch
     guard caption.waitForExistence(timeout: 5) else { return XCTFail("Missing note editor") }
     caption.tap()
     caption.typeText("Working on the petals")
