@@ -10,10 +10,11 @@ screen backgrounds. The Shelf redesign (Option B in
 
 - **Shell.** Home, Library, Notes, and an ordinary labeled Search tab in the native
   tab bar. Search uses `.searchable`.
-  Account opens from the Home toolbar avatar. Create is the toolbar `+`
-  `CreateMenu` on Home and Library.
-  Library’s More menu opens Stats, the library Randomizer page, and the separate
-  section-number tool. None of these has a tab. Completed library picks save to
+  Open Account from the Home toolbar avatar or directly from the iPad sidebar.
+  Create is the toolbar `+` `CreateMenu` on Home and Library.
+  Randomizer opens from the Library toolbar on iPhone and beside the craft
+  heading on iPad. Library’s More menu still opens Stats, Randomizer, and the
+  separate section-number tool. None of these has a tab. Completed library picks save to
   shared online spin history; section numbers are unsaved. Offline picks remain
   usable without queuing history writes. Stats opens on the current year.
   Choose All time or a year, filter by craft and browse the finishes behind

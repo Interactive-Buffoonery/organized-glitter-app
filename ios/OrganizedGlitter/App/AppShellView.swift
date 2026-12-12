@@ -3,6 +3,7 @@ import UIKit
 
 enum AppTab: Hashable {
   case home
+  case account
   case library
   case craft(LibrarySection)
   case shelf(LibrarySection, status: String)
@@ -12,7 +13,7 @@ enum AppTab: Hashable {
   var librarySection: LibrarySection? {
     switch self {
     case .craft(let section), .shelf(let section, _): section
-    case .home, .library, .notes, .search: nil
+    case .home, .account, .library, .notes, .search: nil
     }
   }
 
@@ -32,7 +33,7 @@ enum AppTab: Hashable {
         actions.append(SidebarAnalyticsAction(event: section.filterAnalyticsEvent,
           recordType: section.analyticsCollection, filterActive: false))
       }
-    case .home, .library, .notes, .search:
+    case .home, .account, .library, .notes, .search:
       break
     }
     return actions
@@ -158,6 +159,11 @@ struct AppShellView: View {
       // tab with a craft picker. `defaultVisibility(_:for:)` doesn't hide tabs
       // on iPhone.
       if sizeClass == .regular {
+        Tab("Account", systemImage: "person.crop.circle", value: .account) {
+          tabContent(NavigationStack { accountView })
+        }
+        .defaultVisibility(.hidden, for: .tabBar)
+
         ForEach(LibrarySection.available(for: accountPreferences.verticals)) { section in
           craftSidebarSection(section)
         }
@@ -199,6 +205,7 @@ struct AppShellView: View {
     .onChange(of: selectedTab, initial: true) { _, tab in
       let screen: String = switch tab {
       case .home: "home"
+      case .account: "account"
       case .library, .craft: "library"
       case .shelf: "shelf"
       case .notes: "notes"
@@ -218,6 +225,9 @@ struct AppShellView: View {
         }
       case (.compact, .craft), (.compact, .shelf):
         selectedTab = .library
+      case (.compact, .account):
+        selectedTab = .home
+        isShowingAccount = true
       default:
         break
       }

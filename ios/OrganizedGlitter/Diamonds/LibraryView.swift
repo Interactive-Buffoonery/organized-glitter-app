@@ -174,6 +174,12 @@ struct LibraryView: View {
     }
     .toolbar {
       if showsLibraryTools {
+        if horizontalSizeClass != .regular {
+          ToolbarItem(placement: .topBarLeading) {
+            randomizerButton
+              .labelStyle(.titleAndIcon)
+          }
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Menu {
             Button("Stats", systemImage: "chart.bar") { showsStats = true }
@@ -281,14 +287,30 @@ struct LibraryView: View {
     }
   }
 
+  private var randomizerButton: some View {
+    Button(RandomizerPageCopy.title, systemImage: "shuffle") { showsRandomizer = true }
+      .disabledWhileFormPresented(formDrawer)
+      .accessibilityIdentifier("library.randomizer")
+  }
+
   /// iPadOS 26 hides a tab root's navigation title when the tab bar is at
   /// the top, so regular width repeats it in the content.
   private var pageHeading: some View {
-    Text(presentation.title)
-      .font(.caveat(size: 44))
-      .foregroundStyle(theme.foreground)
-      .accessibilityAddTraits(.isHeader)
-      .accessibilityIdentifier("library.heading")
+    let stacked = dynamicTypeSize.isAccessibilitySize
+    let layout = stacked
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+      : AnyLayout(HStackLayout(spacing: 12))
+    return layout {
+      Text(presentation.title)
+        .font(.caveat(size: 44))
+        .foregroundStyle(theme.foreground)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("library.heading")
+      if showsLibraryTools {
+        if !stacked { Spacer(minLength: 0) }
+        randomizerButton.buttonStyle(QuietActionStyle())
+      }
+    }
   }
 
   private var filterRow: some View {

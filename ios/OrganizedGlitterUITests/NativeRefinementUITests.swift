@@ -166,6 +166,41 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(manage.waitForExistence(timeout: 5))
   }
 
+  func testLibraryOpensTheProjectRandomizerDirectly() throws {
+    let app = launchFixture()
+    openLibrary(app)
+
+    let randomizer = button("library.randomizer", in: app)
+    guard randomizer.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
+      return XCTFail("Randomizer should be visible before opening More")
+    }
+    XCTAssertEqual(randomizer.label, "Randomizer")
+    try capture("navigation-library")
+    randomizer.tap()
+    XCTAssertTrue(app.navigationBars["Randomizer"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["pickForMe.pick"].waitForExistence(timeout: 5))
+    try capture("navigation-randomizer")
+  }
+
+  func testIPadSidebarOpensAccountFromLibrary() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad sidebar.")
+    let app = launchFixture()
+    openLibrary(app)
+    XCTAssertTrue(element("library.heading", in: app).waitForExistence(timeout: 5))
+
+    if !app.cells["Home"].firstMatch.isHittable {
+      app.buttons["ToggleSideBar"].tap()
+    }
+    let account = app.cells["Account"].firstMatch
+    guard account.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
+      return XCTFail("Account should be visible in the sidebar")
+    }
+    try capture("navigation-sidebar")
+    account.tap()
+    XCTAssertTrue(app.staticTexts["Profile name"].waitForExistence(timeout: 5))
+    try capture("navigation-account")
+  }
+
   func testCapturesShellActions() throws {
     let app = launchFixture()
     XCTAssertTrue(app.buttons["create.menu"].waitForExistence(timeout: 5))
