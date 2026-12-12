@@ -19,8 +19,9 @@ after iOS 26 require availability checks.
 
 The web repository owns the schema, hooks and migrations. The native source
 pin for PocketBase 0.43.0 was checked with the Swift client against a
-disposable database using the schema and hooks at `6d63ba09`. The web
-upgrade check exercised the 14 migrations from `dd61349a` separately.
+disposable database using the schema and hooks at `f62d50c3`. The web
+upgrade check exercised the 14 migrations from `dd61349a` to `6d63ba09`.
+The progress photo endpoint added after that check uses the same schema.
 Verify production deployment again before release.
 
 ## Data policy
@@ -99,6 +100,24 @@ user continues. Preserve the fields and tags they did not edit. Continuing
 returns to the draft. Only Save sends the changes, with the reviewed
 revision for a page count or the reviewed filename for a cover. Ordinary
 metadata edits still use the offline queue.
+
+## Progress photos
+
+To make a progress photo the kit cover or the first page photo, send
+`noteId`, `filename` and `expectedPhoto` to
+`POST /api/detail/{kind}/{id}/progress-photo`. Keep both filenames from
+the preview. Send an empty string for a missing destination photo. In one
+transaction PocketBase checks the owner, parent, both filenames and space
+in the album or gallery. It copies the original, keeps the old artwork
+and leaves the journal entry intact. If the response is lost, review the
+refreshed photos before another change.
+
+An attachment edit uses the progress note record endpoint. Check the
+parent, current filename and any fields being changed just before the
+upload. Send only the new photo and changed fields. Progress notes have
+no server revision, so another edit to the same field can still arrive
+between the check and the update. Keep the draft on a failed save and
+avoid resubmitting an unconfirmed change automatically.
 
 ## Page status and Stats
 
