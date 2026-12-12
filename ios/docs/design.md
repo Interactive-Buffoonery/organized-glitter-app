@@ -77,6 +77,9 @@ screen backgrounds. The Shelf redesign (Option B in
   The toolbar and Progress section open the same log editor. Browse
   progress opens a searchable journal for this kit or page with a month
   picker and a photo grid. Keep unrevealed mystery photos out of previews.
+  Group progress entries by month. Put the day and weekday above each note
+  on compact screens and beside it on wide screens. Put captions directly
+  under their photos and text-only notes on the page, separated by thin rules.
   Show a known width or height even if the other measurement is missing.
   Keep the color count visible when the diamond count is unknown.
   Kit and book details separate the source link from the company or

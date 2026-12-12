@@ -2,6 +2,8 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
+private let progressDate = Date.FormatStyle(calendar: Calendar(identifier: .gregorian), timeZone: .gmt)
+
 struct ProgressNoteEntry: View {
   @Environment(\.timeZone) private var pickerTimeZone
   @Environment(\.photoViewer) private var viewer
@@ -30,27 +32,45 @@ struct ProgressNoteEntry: View {
 
   private var isEditing: Bool { editingNote != nil }
 
-  private var usesThumbnail: Bool {
-    !embeddedInJournal && !isEditing && typeSize < .xxLarge && photoURL != nil
-  }
+  @State private var rowHeight: CGFloat = 0
+
+  private var wide: Bool { width == .regular && typeSize < .xxLarge }
 
   var body: some View {
-    let layout = usesThumbnail
-      ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
-      : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-    layout {
-      if usesThumbnail || embeddedInJournal { photoButton }
-      VStack(alignment: .leading, spacing: usesThumbnail ? 2 : 10) {
-        if !embeddedInJournal {
-          dateAndActions
-          if !usesThumbnail { photoButton }
+    Group {
+      if embeddedInJournal {
+        VStack(alignment: .leading, spacing: 10) {
+          photoButton
+          caption
         }
-        caption
+      } else if wide {
+        HStack(alignment: .top, spacing: 16) {
+          let height = rowHeight
+          stamp
+            .frame(width: 64, alignment: .leading)
+            .visualEffect { effect, geometry in
+              let top = geometry.bounds(of: .scrollView(axis: .vertical))?.minY ?? 0
+              return effect.offset(y: max(0, min(top, height - geometry.size.height)))
+            }
+          content
+          actions
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+        .padding(.vertical, 20)
+      } else {
+        VStack(alignment: .leading, spacing: 8) {
+          HStack {
+            stamp
+            Spacer(minLength: 8)
+            actions
+          }
+          content
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 20)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .onChange(of: isEditing) { _, editing in onEditingChanged?(editing) }
-    .padding(embeddedInJournal ? 0 : 14)
     .frame(maxWidth: .infinity, alignment: .leading)
     .confirmationDialog(
       confirmation == .deleteNote ? deleteTitle : "Remove this photo?",
@@ -74,39 +94,77 @@ struct ProgressNoteEntry: View {
     }
   }
 
-  private var dateAndActions: some View {
-    HStack(alignment: .center) {
-      Text(formattedDate)
-        .font(.karla(.subheadline).weight(.semibold))
-        .foregroundStyle(theme.mutedForeground)
-        .accessibilityLabel("Progress logged \(formattedDate)")
-      Spacer(minLength: 8)
-      if !isEditing, onSave != nil || onDelete != nil || onRemovePhoto != nil {
-        Menu {
-          if onSave != nil {
-            Button("Edit note", systemImage: "pencil") { beginEditing() }
-          }
-          if canRemovePhoto {
-            Button("Remove photo", systemImage: "photo.badge.minus", role: .destructive) {
-              confirmation = .removePhoto(note)
-            }
-            .accessibilityIdentifier("progressNote.removePhoto")
-          }
-          if onDelete != nil {
-            Button(deleteTitle, systemImage: "trash", role: .destructive) {
-              confirmation = .deleteNote
-            }
-          }
-        } label: {
-          Image(systemName: "ellipsis")
-            .frame(width: 44, height: 44)
-            .contentShape(.rect)
-        }
-        .tint(theme.pageAction)
-        .accessibilityLabel("Actions for progress note from \(formattedDate)")
-        .accessibilityIdentifier("progressNote.actions.\(note.recordID)")
-        .disabled(actionsDisabled || isSaving)
+  @ViewBuilder
+  private var stamp: some View {
+    if let date = DetailDateOnly.date(note.date, timeZone: .gmt) {
+      let layout = wide
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+      layout {
+        Text(date, format: progressDate.day())
+          .font(.karla(wide ? .title : .title2).weight(.bold))
+          .monospacedDigit()
+          .foregroundStyle(theme.foreground)
+        Text(date, format: progressDate.weekday(.abbreviated))
+          .font(.karla(.subheadline).weight(.semibold))
+          .foregroundStyle(theme.pageSecondaryForeground)
       }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Progress logged \(formattedDate)")
+    } else {
+      Text("Undated").foregroundStyle(theme.pageSecondaryForeground)
+    }
+  }
+
+  @ViewBuilder
+  private var content: some View {
+    if photoURL != nil && !isEditing {
+      VStack(alignment: .leading, spacing: 0) {
+        photoButton
+        if note.content.nonEmpty != nil || errorMessage != nil {
+          VStack(alignment: .leading, spacing: 8) { caption }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.card)
+        }
+      }
+      .clipShape(.rect(cornerRadius: 8))
+    } else {
+      VStack(alignment: .leading, spacing: 10) {
+        if isEditing { photoButton }
+        caption
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+
+  @ViewBuilder
+  private var actions: some View {
+    if !isEditing, onSave != nil || onDelete != nil || onRemovePhoto != nil {
+      Menu {
+        if onSave != nil {
+          Button("Edit note", systemImage: "pencil") { beginEditing() }
+        }
+        if canRemovePhoto {
+          Button("Remove photo", systemImage: "photo.badge.minus", role: .destructive) {
+            confirmation = .removePhoto(note)
+          }
+          .accessibilityIdentifier("progressNote.removePhoto")
+        }
+        if onDelete != nil {
+          Button(deleteTitle, systemImage: "trash", role: .destructive) {
+            confirmation = .deleteNote
+          }
+        }
+      } label: {
+        Image(systemName: "ellipsis")
+          .frame(width: 44, height: 44)
+          .contentShape(.rect)
+      }
+      .tint(theme.pageAction)
+      .accessibilityLabel("Actions for progress note from \(formattedDate)")
+      .accessibilityIdentifier("progressNote.actions.\(note.recordID)")
+      .disabled(actionsDisabled || isSaving)
     }
   }
 
@@ -148,7 +206,7 @@ struct ProgressNoteEntry: View {
       }
     } else if let content = note.content.nonEmpty {
       Text(FormattedNoteField.render(content.projectNoteSource))
-        .font(.karla(.body))
+        .font(.karla(!embeddedInJournal && photoURL == nil ? .title3 : .body))
         .foregroundStyle(theme.foreground)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("progressNote.caption")
@@ -177,19 +235,12 @@ struct ProgressNoteEntry: View {
   }
 
   private func notePhoto(url: URL) -> some View {
-    let side: CGFloat = width == .regular ? 140 : 98
-    return RemoteArtwork(url: url, maxPixelDimension: embeddedInJournal ? 1_200 : 600) { phase in
+    RemoteArtwork(url: url, maxPixelDimension: 1_200) { phase in
       switch phase {
       case .success(let image):
-        if usesThumbnail {
-          image.resizable().scaledToFill()
-            .frame(width: side, height: side)
-            .accessibilityLabel("Progress photo from \(formattedDate)")
-        } else {
-          image.resizable().scaledToFit()
-            .frame(maxWidth: .infinity)
-            .accessibilityLabel("Progress photo from \(formattedDate)")
-        }
+        image.resizable().scaledToFit()
+          .frame(maxWidth: .infinity)
+          .accessibilityLabel("Progress photo from \(formattedDate)")
       case .failure:
         photoPlaceholder("Photo unavailable", systemImage: "photo.badge.exclamationmark")
           .aspectRatio(4 / 5, contentMode: .fit)
@@ -202,10 +253,9 @@ struct ProgressNoteEntry: View {
           .aspectRatio(4 / 5, contentMode: .fit)
       }
     }
-    .frame(width: usesThumbnail ? side : nil, height: usesThumbnail ? side : nil)
-    .frame(maxWidth: usesThumbnail ? side : .infinity, maxHeight: embeddedInJournal ? maxPhotoHeight : 320)
+    .frame(maxWidth: .infinity, maxHeight: embeddedInJournal ? maxPhotoHeight : (wide ? 620 : 510))
     .background(theme.muted.opacity(0.45))
-    .clipShape(.rect(cornerRadius: Theme.Radius.medium))
+    .clipShape(.rect(cornerRadius: embeddedInJournal || isEditing ? Theme.Radius.medium : 0))
     .contentShape(.rect)
   }
 
@@ -288,11 +338,16 @@ struct ProgressNotesSection: View {
           .foregroundStyle(theme.pageSecondaryForeground)
         } else {
           LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(model.progressNotes) { note in
-              if note.id != model.progressNotes.first?.id { Divider().padding(.horizontal, 14) }
+            let notes = model.progressNotes
+            ForEach(notes.enumerated(), id: \.element.id) { index, note in
+              if index == 0 || notes[index - 1].date.prefix(7) != note.date.prefix(7) {
+                monthHeading(note.date)
+              } else {
+                Divider().opacity(0.6)
+              }
               ProgressNoteEntry(
                 note: note,
-                photoURL: protectedFiles?.photoURL(for: note, thumb: ArtworkThumb.gallery),
+                photoURL: protectedFiles?.photoURL(for: note, thumb: ArtworkThumb.journal),
                 onOpenPhoto: onOpenPhoto.map { open in { open(note) } },
                 onSave: { original, content, date in
                   let error = await model.updateProgressNote(original, content: content, date: date)
@@ -321,7 +376,6 @@ struct ProgressNotesSection: View {
               .id("note-\(note.recordID)")
             }
           }
-          .background(theme.card, in: .rect(cornerRadius: 16))
         }
         if model.canLoadMoreProgressNotes {
           Button(model.isLoadingMore ? "Loading more progress" : "Load more progress") {
@@ -347,6 +401,20 @@ struct ProgressNotesSection: View {
       }
       .photoViewer(progressPhotos, library: model.library, surface: .progressNotes)
     }
+  }
+
+  private func monthHeading(_ day: String) -> some View {
+    HStack(spacing: 12) {
+      if let date = DetailDateOnly.date(day, timeZone: .gmt) {
+        Text(date, format: progressDate.month(.wide).year())
+      } else {
+        Text("Undated")
+      }
+      Rectangle().fill(theme.border).frame(height: 1).accessibilityHidden(true)
+    }
+    .font(.karla(.subheadline).weight(.semibold))
+    .foregroundStyle(theme.pageSecondaryForeground)
+    .accessibilityAddTraits(.isHeader)
   }
 
   private var header: some View {
