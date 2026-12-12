@@ -464,8 +464,8 @@ final class LibraryItemDetailModel {
 
   func updateProgressNote(_ note: ProgressNoteItem, content: String, date: Date) async -> String? {
     await updateProgressNote(note, fields: [
-      "content": .string(content.trimmingCharacters(in: .whitespacesAndNewlines)),
-      "date": .string(DetailDateOnly.string(from: date)),
+      "content": content.trimmingCharacters(in: .whitespacesAndNewlines),
+      "date": DetailDateOnly.string(from: date),
     ], action: "edit")
   }
 
@@ -473,11 +473,17 @@ final class LibraryItemDetailModel {
     guard let filename = note.image?.nonEmpty,
       progressNotes.first(where: { $0.id == note.id })?.image == filename
     else { return "This photo has changed. Refresh and try again." }
-    return await updateProgressNote(note, fields: ["image": .null], action: "photo removal")
+    if let error = await updateProgressNote(note, fields: ["image-": [filename]], action: "photo removal") {
+      return error
+    }
+    guard progressNotes.first(where: { $0.id == note.id })?.image?.nonEmpty == nil else {
+      return "This photo has changed. Refresh and try again."
+    }
+    return nil
   }
 
   private func updateProgressNote(
-    _ note: ProgressNoteItem, fields: [String: LocalJSONValue], action: String
+    _ note: ProgressNoteItem, fields: some Encodable & Sendable, action: String
   ) async -> String? {
     guard !isMutating, unresolvedWriteState == nil,
       progressNotes.contains(where: { $0.id == note.id })

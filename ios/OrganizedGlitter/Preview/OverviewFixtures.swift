@@ -756,6 +756,11 @@
         for (key, value) in upload.fields {
           record[key] = value
         }
+        if collection == "progress_notes" || collection == "coloring_page_progress_notes",
+          let removed = record.removeValue(forKey: "image-") as? [String],
+          let image = record["image"] as? String, removed.contains(image) {
+          record["image"] = ""
+        }
         if collection == "coloring_pages" {
           var photos = record["photos"] as? [String] ?? []
           photos.append(contentsOf: upload.files["photos+"] ?? [])

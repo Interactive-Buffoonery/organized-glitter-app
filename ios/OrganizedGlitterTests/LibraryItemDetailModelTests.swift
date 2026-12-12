@@ -274,6 +274,32 @@ struct LibraryItemDetailModelTests {
     try await library.close(removingData: false)
   }
 
+  @Test func removingANotePhotoKeepsAReplacementFromAnotherDevice() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [LostNoteURLProtocol.self]
+    let client = PocketBaseClient(
+      baseURL: URL(string: "https://photo-change.example.test")!,
+      sessionStore: KeychainSessionStore(service: "PhotoChange.\(UUID().uuidString)"),
+      urlSession: URLSession(configuration: configuration))
+    await client.prepareOfflineSession(StoredSession(token: "example-token", userID: "feature-user"))
+    let library = LibrarySession(client: client, userID: "feature-user", store: try LocalLibraryStore.inMemory())
+    let project = featureProject("project", title: "Moon Garden")
+    try await library.store.ingest(.diamond(project), scope: library.scope)
+    let original = DiamondProgressNoteRecord(
+      id: "photo-change", project: project.id, content: "First colors", date: "2026-09-01",
+      image: "shown.jpg", created: "2026-09-01", updated: "2026-09-01", expand: nil)
+    try await library.store.ingestNote(original, scope: library.scope)
+    let model = LibraryItemDetailModel(item: .diamond(project), library: library)
+    #expect(await model.load())
+
+    let message = await model.removeProgressNotePhoto(.diamond(original))
+
+    #expect(message == "This photo has changed. Refresh and try again.")
+    #expect(model.progressNotes.first?.image == "replacement.jpg")
+    #expect(model.progressNotes.first?.content == "New caption")
+    try await library.close(removingData: true)
+  }
+
   @Test func lostNoteResponseNeedsAuthoritativeRefreshBeforeRetry() async throws {
     LostNoteURLProtocol.snapshotAvailable = false
     LostNoteURLProtocol.createRequests = 0
@@ -600,6 +626,15 @@ private final class LostNoteURLProtocol: URLProtocol, @unchecked Sendable {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
+    if request.httpMethod == "PATCH", request.url?.path == "/api/collections/progress_notes/records/photo-change" {
+      let patch = try? JSONDecoder().decode([String: [String]].self, from: request.bodyData)
+      let image = patch == ["image-": ["shown.jpg"]] ? "replacement.jpg" : ""
+      respond("""
+        {"id":"photo-change","project":"project","content":"New caption","date":"2026-09-01",
+         "image":"\(image)","created":"2026-09-01","updated":"2026-09-02"}
+        """)
+      return
+    }
     if Self.createPageSucceeds, request.httpMethod == "POST",
       request.url?.path == "/api/collections/coloring_page_progress_notes/records"
     {
