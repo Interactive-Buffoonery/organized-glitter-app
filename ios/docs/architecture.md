@@ -86,6 +86,11 @@ user knows which album needs attention. Changing the limit requires
 coordinating the PocketBase file field, request sizes, web and native
 clients, and both archive readers.
 
+When restoring progress notes, match each saved note at most once. Reserve
+IDs from interrupted restores and matching source records first. For other
+records with the same date and caption, compare the original photo bytes
+by SHA-256. Two photos logged on the same day can both have empty captions.
+
 Book covers and page counts also use the online revision check. Compare
 the cover filename for a photo edit, or the original record timestamp when
 a page-count edit can change multiple fields. When a save conflicts, show

@@ -624,20 +624,36 @@ final class ArchiveLegacyRestore {
     let current = try await transport.rows(collection,
       filter: PocketBaseFilter.equals(coloring ? .page : .project, parentID),
       fields: "id,content,date,image")
-    func key(_ row: ArchiveObject, image: Bool) -> [String] {
-      [String(row.text("date").prefix(10)), row.text("content").trimmingCharacters(in: .whitespacesAndNewlines),
-        image ? "image" : "text"]
+    let zip = self.zip
+    let planned = notes.map { note in
+      let path = note.text("imagePath")
+      return (note: note, id: identity(note.text("ref")), key: NoteKey(note, hasPhoto: zip.entries[path] != nil))
     }
-    var existing = Set(current.map { key($0, image: !$0.text("image").isEmpty) })
-    let ids = Set(current.map { $0.text("id") })
-    for note in notes {
-      let id = identity(note.text("ref"))
+    var available = Dictionary(current.map { ($0.text("id"), $0) }, uniquingKeysWith: { first, _ in first })
+    // A saved note can satisfy only one entry. Reserve exact IDs before comparing other notes.
+    var pending = planned.filter { available.removeValue(forKey: $0.id) == nil }
+    pending.removeAll { entry in
+      let source = entry.note.text("oldId")
+      guard let row = available[source],
+        NoteKey(row, hasPhoto: !row.text("image").isEmpty) == entry.key else { return false }
+      available.removeValue(forKey: source)
+      return true
+    }
+    report.matched += notes.count - pending.count
+    let keys = Set(pending.map(\.key))
+    var matches = try await noteMatches(available.values, collection: collection, keys: keys)
+    for (note, id, key) in pending {
       let image = note.text("imagePath")
-      let available = !image.isEmpty && zip.entries[image] != nil
-      let noteKey = key(note, image: available)
-      if ids.contains(id) || existing.contains(noteKey) {
-        report.matched += 1
-        continue
+      if matches[key] != nil {
+        var digest = ""
+        if let entry = zip.entries[image] {
+          digest = try await PreparedArchives.background { try zip.digest(entry) }
+        }
+        if let count = matches[key]?[digest], count > 0 {
+          matches[key]?[digest] = count - 1
+          report.matched += 1
+          continue
+        }
       }
       let files = try await photo(image, field: "image")
       var row = note.subset("content date")
@@ -649,8 +665,46 @@ final class ArchiveLegacyRestore {
       guard response.text("id") == id, response.text(field) == parentID else { throw ArchiveError.invalidResponse }
       report.notes += 1
       report.photos += files.count
-      existing.insert(noteKey)
     }
+  }
+
+  private struct NoteKey: Hashable {
+    let day: String
+    let caption: String
+    let hasPhoto: Bool
+
+    init(_ row: ArchiveObject, hasPhoto: Bool) {
+      day = String(row.text("date").prefix(10))
+      caption = row.text("content").trimmingCharacters(in: .whitespacesAndNewlines)
+      self.hasPhoto = hasPhoto
+    }
+  }
+
+  private func noteMatches(
+    _ rows: some Sequence<ArchiveObject>, collection: String, keys: Set<NoteKey>
+  ) async throws -> [NoteKey: [String: Int]] {
+    let library = transport.library
+    var token = ""
+    var renewal = Date.distantPast
+    var matches: [NoteKey: [String: Int]] = [:]
+    for row in rows {
+      let image = row.text("image")
+      let key = NoteKey(row, hasPhoto: !image.isEmpty)
+      guard keys.contains(key) else { continue }
+      var digest = ""
+      if key.hasPhoto {
+        try library.checkArchiveAccess(writing: true)
+        if Date.now >= renewal {
+          token = try await library.client.archiveFileToken(scope: library.scope)
+          renewal = Date.now.addingTimeInterval(ProtectedFileAccess.renewalDelay(for: token))
+        }
+        let data = try await library.client.archivePhoto(
+          scope: library.scope, collection: collection, id: row.text("id"), filename: image, token: token)
+        digest = try await PreparedArchives.background { SHA256.hash(data: data).archiveHex }
+      }
+      matches[key, default: [:]][digest, default: 0] += 1
+    }
+    return matches
   }
 
   private func photo(
