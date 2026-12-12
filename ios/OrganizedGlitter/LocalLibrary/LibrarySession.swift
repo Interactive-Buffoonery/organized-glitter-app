@@ -10,6 +10,7 @@ final class LibrarySession {
   let scope: LocalAccountScope
   let store: LocalLibraryStore
   private let coordinator: LocalSyncCoordinator
+  private var latestPageUndo: PageStatusUndo?
   private var syncTask: Task<Void, Error>?
   private var isReadRetry = false
   private var retryTask: Task<Void, Never>?
@@ -330,7 +331,7 @@ final class LibrarySession {
       try checkActive()
       do { try await loadLocal() }
       catch { throw LibraryRefreshFailure(.projection, error) }
-      await coordinator.confirmProjection()
+      latestPageUndo = await coordinator.confirmProjection()
       try checkActive()
 
       lastLibraryCheck = clock.now
@@ -519,8 +520,17 @@ final class LibrarySession {
     }
   }
 
+  func pageStatusUndo(for operationID: UUID, pageID: String) -> PageStatusUndo? {
+    guard let undo = latestPageUndo, undo.operationID == operationID, undo.pageID == pageID,
+      let entry = entries.first(where: { $0.item.localRecordKey == LocalRecordKey(kind: .page, id: pageID) }),
+      !entry.pending, entry.conflict == nil, entry.item.updated == undo.updated
+    else { return nil }
+    return undo
+  }
+
   func update<Record: Codable & Sendable>(
-    collection: String, id: String, body: some Encodable & Sendable
+    collection: String, id: String, body: some Encodable & Sendable,
+    operationID: UUID = UUID(), expectedPageUpdate: String? = nil
   ) async throws -> Record {
     try checkWritable()
     guard let kind = LocalRecordKind(rawValue: collection) else {
@@ -536,7 +546,7 @@ final class LibrarySession {
     localWrites += 1
     defer { localWrites -= 1; resumeWriteWaitersIfIdle() }
     let entry = try await store.queueEdit(
-      scope: scope, key: LocalRecordKey(kind: kind, id: id), patch: patch)
+      scope: scope, key: key, patch: patch, operationID: operationID, expectedPageUpdate: expectedPageUpdate)
     try checkActive()
     loadGeneration &+= 1
     appliedLoadGeneration = loadGeneration

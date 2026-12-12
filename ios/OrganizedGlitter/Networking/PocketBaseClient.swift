@@ -1068,6 +1068,12 @@ actor PocketBaseClient {
   }
 
   func applyLocalOperation(_ operation: LocalPendingOperation, tracksFailure: Bool = false) async throws -> LibraryItem {
+    try await applyLocalOperationWithReceipt(operation, tracksFailure: tracksFailure).record
+  }
+
+  func applyLocalOperationWithReceipt(
+    _ operation: LocalPendingOperation, tracksFailure: Bool = false
+  ) async throws -> (record: LibraryItem, undo: PageStatusUndo?) {
     struct Body: Encodable {
       let operationId: String
       let collection: String
@@ -1107,7 +1113,9 @@ actor PocketBaseClient {
     }
     guard record.localRecordKey == operation.key else { throw APIError.decoding }
     if result.status == 409 { throw LocalSyncConflict(current: record) }
-    return record
+    let undo = object["outcome"] as? String == "updated"
+      ? PageStatusUndo(operation: operation, record: record) : nil
+    return (record, undo)
   }
 
   func applyPageMediums(attempt: PageMediumAttempt) async throws -> ColoringPageRecord {

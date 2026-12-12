@@ -41,6 +41,7 @@ final class LibraryItemDetailModel {
   /// The note the server most recently confirmed from this model, for the saved-entry reveal.
   private(set) var lastAddedProgressNoteID: String?
   private(set) var statusSaveRevision = 0
+  private var lastStatusOperationID: UUID?
   private(set) var bookPages: [ColoringPageRecord] = []
   var needsBookPageRefresh = false
   private(set) var canLoadMoreBookPages = false
@@ -229,6 +230,35 @@ final class LibraryItemDetailModel {
     }
   }
 
+  var pageStatusUndo: PageStatusUndo? {
+    guard let lastStatusOperationID, case .page(let page) = item else { return nil }
+    return library.pageStatusUndo(for: lastStatusOperationID, pageID: page.id)
+  }
+
+  func undoPageStatus(_ undo: PageStatusUndo) async -> Bool {
+    guard !isMutating, unresolvedWriteState == nil, pageStatusUndo == undo else { return false }
+    isMutating = true
+    editErrorMessage = nil
+    defer { isMutating = false }
+    do {
+      let restored: ColoringPageRecord = try await library.update(
+        collection: "coloring_pages", id: undo.pageID, body: undo.patch, expectedPageUpdate: undo.updated)
+      lastStatusOperationID = nil
+      item = LibraryItem.page(restored).retainingListingContext(from: item)
+      statusSaveRevision += 1
+      await load()
+      return true
+    } catch LocalLibraryError.conflict {
+      lastStatusOperationID = nil
+      editErrorMessage = "This page changed since you set the status. The newer changes were kept."
+    } catch {
+      editErrorMessage = error.userMessage(
+        permission: "Your account does not have permission to change the status.",
+        fallback: "The status change couldn’t be undone. Try again.")
+    }
+    return false
+  }
+
   /// Status changes leave the saved lifecycle days intact.
   func setStatus(_ status: String) async -> Bool {
     guard !isMutating, unresolvedWriteState == nil, item.status != status else { return false }
@@ -237,7 +267,10 @@ final class LibraryItemDetailModel {
     editErrorMessage = nil
     defer { isMutating = false }
     do {
-      item = try await saveLocally(["status": status]).retainingListingContext(from: item)
+      let operationID = UUID()
+      item = try await saveLocally(["status": status], operationID: operationID)
+        .retainingListingContext(from: item)
+      lastStatusOperationID = operationID
       statusSaveRevision += 1
       await load()
       return true
@@ -311,14 +344,15 @@ final class LibraryItemDetailModel {
     return await updateFields([field: day ?? ""])
   }
 
-  private func saveLocally(_ patch: [String: String]) async throws -> LibraryItem {
+  private func saveLocally(_ patch: [String: String], operationID: UUID = UUID()) async throws -> LibraryItem {
     switch item {
     case .diamond(let project):
       .diamond(try await library.update(collection: "projects", id: project.id, body: patch))
     case .book(let book):
       .book(try await library.update(collection: "coloring_books", id: book.id, body: patch))
     case .page(let page):
-      .page(try await library.update(collection: "coloring_pages", id: page.id, body: patch))
+      .page(try await library.update(
+        collection: "coloring_pages", id: page.id, body: patch, operationID: operationID))
     }
   }
 

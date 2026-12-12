@@ -7,6 +7,7 @@ actor LocalSyncCoordinator {
   let scope: LocalAccountScope
   private var generation = 0
   private(set) var reconciliationOwed = false
+  private var latestPageUndo: PageStatusUndo?
 
   init(store: LocalLibraryStore, client: PocketBaseClient, scope: LocalAccountScope, analytics: NativeAnalytics? = nil) {
     self.analytics = analytics
@@ -59,7 +60,7 @@ actor LocalSyncCoordinator {
       }
       attempted = true
       do {
-        let record = try await client.applyLocalOperation(operation, tracksFailure: true)
+        let (record, undo) = try await client.applyLocalOperationWithReceipt(operation, tracksFailure: true)
         try checkActive(expectedGeneration)
         reconciliationOwed = true
         guard record.localRecordKey == operation.key else {
@@ -67,6 +68,9 @@ actor LocalSyncCoordinator {
         }
         let result = try await store.acknowledge(
           scope: scope, operationID: operation.id, record: record)
+        if operation.key.kind == .page {
+          latestPageUndo = result.entry?.pending == false ? undo : nil
+        }
         await analytics?.synchronized(operation, accountID: scope.userID)
         if let transition = result.conflictTransition {
           await captureConflict(transition)
@@ -110,8 +114,9 @@ actor LocalSyncCoordinator {
     }
   }
 
-  func confirmProjection() {
+  func confirmProjection() -> PageStatusUndo? {
     reconciliationOwed = false
+    return latestPageUndo
   }
 
   private func isRejectedOperation(_ error: Error) -> Bool {

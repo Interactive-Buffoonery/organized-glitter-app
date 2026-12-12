@@ -493,7 +493,7 @@ actor LocalLibraryStore: ModelActor {
   @discardableResult
   func queueEdit(
     scope: LocalAccountScope, key: LocalRecordKey,
-    patch: [String: LocalJSONValue]
+    patch: [String: LocalJSONValue], operationID: UUID = UUID(), expectedPageUpdate: String? = nil
   ) throws -> LocalLibraryEntry {
     guard try !hasPendingRemoval(scope: scope) else { throw LocalLibraryError.storageUnavailable }
     guard !patch.isEmpty else { throw LocalLibraryError.invalidValue }
@@ -509,12 +509,16 @@ actor LocalLibraryStore: ModelActor {
     }) else { throw PageMediumSaveError.recoveryRequired }
     guard stored.conflictValue == nil else { throw LocalLibraryError.conflict }
     let visible = try visibleObject(stored)
+    if let expectedPageUpdate {
+      guard key.kind == .page, stored.activeData == nil,
+        visible["updated"] as? String == expectedPageUpdate else { throw LocalLibraryError.conflict }
+    }
     _ = try overlay(visible, with: patch, kind: key.kind).validated(as: key.kind, decoder: decoder)
     let fields = baselineFields(for: key.kind, patch: patch)
     let base = try values(for: fields, in: visible)
 
     if stored.activeData == nil {
-      let operation = LocalPendingOperation(id: UUID(), key: key, base: base, patch: patch)
+      let operation = LocalPendingOperation(id: operationID, key: key, base: base, patch: patch)
       stored.activeData = try encoder.encode(operation)
     } else {
       var queued = try queuedEdits(stored)
