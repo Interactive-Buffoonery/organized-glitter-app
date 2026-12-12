@@ -165,6 +165,20 @@ enum LibraryCSVDate {
   // Project spreadsheets store calendar days. An optional clock or offset
   // validates the cell but never moves that day across midnight.
   static func projectDay(_ value: String) -> (day: String, correctedYear: Bool)? {
+    guard let date = parsedDate(value, correctYear: true) else { return nil }
+    return (DetailDateOnly.string(from: date.midnight, timeZone: utc), date.correctedYear)
+  }
+
+  // Order exports use the UTC day of the purchase, including explicit offsets.
+  static func imported(_ value: String) -> String? {
+    guard let date = parsedDate(value, correctYear: false) else { return nil }
+    let purchase = date.midnight.addingTimeInterval(TimeInterval(date.utcMinutes * 60))
+    return DetailDateOnly.string(from: purchase, timeZone: utc)
+  }
+
+  private static func parsedDate(
+    _ value: String, correctYear: Bool
+  ) -> (midnight: Date, correctedYear: Bool, utcMinutes: Int)? {
     let yearText, monthText, dayText, suffix: Substring
     if let match = value.prefixMatch(of: #/(\d{4})([-\/])(\d{1,2})\2(\d{1,2})/#) {
       (yearText, monthText, dayText) = (match.1, match.3, match.4)
@@ -182,26 +196,34 @@ enum LibraryCSVDate {
       return nil
     }
 
-    guard readableTime(suffix), let parsedYear = Int(yearText), let day = Int(dayText) else { return nil }
+    guard let minutes = utcMinutes(suffix), let parsedYear = Int(yearText), let day = Int(dayText) else { return nil }
     let months = ["january", "february", "march", "april", "may", "june",
                  "july", "august", "september", "october", "november", "december"]
     let month = Int(monthText) ?? months.firstIndex { $0.hasPrefix(monthText.lowercased()) }.map { $0 + 1 }
     let year = yearText.count == 2 ? parsedYear + (parsedYear < 50 ? 2000 : 1900) : parsedYear
-    guard let month, let validYear = correctedYear(year) else { return nil }
+    guard let month, let validYear = correctYear ? correctedYear(year) : year else { return nil }
     let date = String(format: "%04d-%02d-%02d", validYear, month, day)
-    guard DetailDateOnly.day(date) != nil else { return nil }
-    return (date, validYear != year)
+    guard let midnight = DetailDateOnly.date(date, timeZone: utc) else { return nil }
+    return (midnight, validYear != year, minutes)
   }
 
-  private static func readableTime(_ suffix: Substring) -> Bool {
-    if suffix.isEmpty { return true }
-    guard let match = suffix.wholeMatch(of: #/(?i)(?:T(?=\d{2})|,?\s+)(\d{1,2}):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?(?:\s*([ap]m))?(?:\s*(?:Z|GMT|UTC))?(?:\s*[+-](?:[01]\d|2[0-3]):?[0-5]\d)?/#),
-      let hour = Int(match.1) else { return false }
-    if match.5 != nil { return (1...12).contains(hour) }
-    if hour == 24 {
-      return match.2 == "00" && (match.3 ?? "00") == "00" && (match.4 ?? "").allSatisfy { $0 == "0" }
+  private static func utcMinutes(_ suffix: Substring) -> Int? {
+    if suffix.isEmpty { return 0 }
+    guard let match = suffix.wholeMatch(of: #/(?i)(?:T(?=\d{2})|,?\s+)(\d{1,2}):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?(?:\s*([ap]m))?(?:\s*(?:Z|GMT|UTC))?(?:\s*([+-])([01]\d|2[0-3]):?([0-5]\d))?/#),
+      var hour = Int(match.1), let minute = Int(match.2) else { return nil }
+    if let meridiem = match.5 {
+      guard (1...12).contains(hour) else { return nil }
+      hour = hour % 12 + (meridiem.lowercased() == "pm" ? 12 : 0)
+    } else if hour == 24 {
+      guard minute == 0, (match.3 ?? "00") == "00", (match.4 ?? "").allSatisfy({ $0 == "0" }) else { return nil }
+    } else if hour > 24 {
+      return nil
     }
-    return hour < 24
+    let local = hour * 60 + minute
+    guard let sign = match.6, let hours = match.7, let minutes = match.8,
+      let zoneHours = Int(hours), let zoneMinutes = Int(minutes) else { return local }
+    let offset = zoneHours * 60 + zoneMinutes
+    return sign == "-" ? local + offset : local - offset
   }
 
   private static func correctedYear(_ year: Int) -> Int? {
@@ -221,30 +243,6 @@ enum LibraryCSVDate {
     }
     return candidates.filter { (max(1900, now - 20)...(now + 10)).contains($0) }
       .min { abs($0 - now) < abs($1 - now) }
-  }
-
-  static func imported(_ value: String) -> String? {
-    if value.range(of: #"^\d{4}-\d{2}-\d{2}(?:$|[T ])"#, options: .regularExpression) != nil {
-      guard let day = DetailDateOnly.date(value, timeZone: utc) else { return nil }
-      if value.count == 10 { return DetailDateOnly.string(from: day, timeZone: utc) }
-      let timestamp = value.range(of: #"(?:Z|[+-]\d{2}:?\d{2})$"#, options: .regularExpression) != nil
-        ? value : value + "Z"
-      return PocketBaseDate.date(from: timestamp).map { DetailDateOnly.string(from: $0, timeZone: utc) }
-    }
-
-    let parser = DateFormatter()
-    parser.calendar = Calendar(identifier: .gregorian)
-    parser.locale = Locale(identifier: "en_US_POSIX")
-    parser.timeZone = utc
-    parser.isLenient = false
-    for format in ["M/d/yyyy", "M-d-yyyy", "yyyy/M/d", "MMMM d, yyyy", "MMM d, yyyy",
-                   "MMMM d yyyy", "MMM d yyyy", "d MMMM yyyy", "d MMM yyyy"] {
-      parser.dateFormat = format
-      if let date = parser.date(from: value) {
-        return DetailDateOnly.string(from: date, timeZone: utc)
-      }
-    }
-    return nil
   }
 
   static func exported(_ value: String?, timeZone: TimeZone) -> String {
