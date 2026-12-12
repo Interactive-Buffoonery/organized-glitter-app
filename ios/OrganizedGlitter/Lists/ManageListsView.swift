@@ -42,6 +42,7 @@ struct ListEntriesView: View {
   let onLibraryRequest: (LibraryRequest) -> Void
 
   @State private var entries: [ManagedListEntry]?
+  @State private var listRefreshFailed = false
   @State private var errorMessage: String?
   @State private var busy = false
   @State private var showNameAlert = false
@@ -57,6 +58,20 @@ struct ListEntriesView: View {
   var body: some View {
     let counts = library.hasSnapshot ? kind.usageCounts(in: library.items, userID: library.userID) : nil
     List {
+      if let entries, !entries.isEmpty, listRefreshFailed
+        || (kind != .medium && (library.showingStaleSnapshot || !library.hasSnapshot)) {
+        Section {
+          Label(
+            listRefreshFailed
+              ? "Couldn’t refresh this list. Showing the last downloaded entries."
+              : "Counts may be out of date.",
+            systemImage: "exclamationmark.circle")
+            .fixedSize(horizontal: false, vertical: true)
+          Button("Try Again") { Task { await load(refreshCounts: true) } }
+            .disabled(busy || !connectionAvailable)
+        }
+        .listRowBackground(theme.card)
+      }
       Section {
         if let entries {
           if entries.isEmpty {
@@ -116,7 +131,7 @@ struct ListEntriesView: View {
       }
     }
     .task { await load() }
-    .refreshable { await load() }
+    .refreshable { await load(refreshCounts: true) }
     .alert(editing == nil ? "Add \(kind.singular.lowercased())" : "Rename \(kind.singular.lowercased())",
            isPresented: $showNameAlert) {
       TextField("Name", text: $name)
@@ -280,16 +295,29 @@ struct ListEntriesView: View {
     entries = updated.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
   }
 
-  private func load() async {
+  private func load(refreshCounts: Bool = false) async {
     guard !busy else { return }
     busy = true
     defer { busy = false }
     errorMessage = nil
     do {
       entries = try await library.listEntries(kind: kind)
+      listRefreshFailed = false
     } catch APIError.cancelled {
+      return
+    } catch is CancellationError {
+      return
     } catch {
-      errorMessage = message(error, action: "Loading")
+      if entries?.isEmpty == false {
+        listRefreshFailed = true
+      } else {
+        entries = nil
+        errorMessage = message(error, action: "Loading")
+      }
+      return
+    }
+    if refreshCounts && kind != .medium {
+      try? await library.refreshFromServer()
     }
   }
 

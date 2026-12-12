@@ -75,6 +75,10 @@ final class LibrarySession {
     mutationSyncMessage ?? (refreshGraceTask != nil && pendingCount == 0 ? nil : refreshFailureMessage)
   }
 
+  var showingStaleSnapshot: Bool {
+    hasSnapshot && refreshFailureMessage != nil && refreshGraceTask == nil
+  }
+
   var syncNotice: String? { syncNotice(includesPendingCount: true) }
   var syncAnnouncement: String? { syncNotice(includesPendingCount: false) }
 
