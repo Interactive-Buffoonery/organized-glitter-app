@@ -639,14 +639,20 @@ struct ColoringBookWrite: Encodable, Sendable {
 struct ColoringPageDraft: Equatable {
   var status: String
   var revealedSubject: String
+  var startedAt: Date?
+  var completedAt: Date?
 
   init(page: ColoringPageRecord) {
     status = page.status
     revealedSubject = page.revealedSubject ?? ""
+    startedAt = page.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    completedAt = page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
   }
 
   func matchesSavedRecord(_ record: ColoringPageRecord) -> Bool {
     status == record.status
+      && DetailDateOnly.sameDay(startedAt, record.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) })
+      && DetailDateOnly.sameDay(completedAt, record.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) })
       && revealedSubject.trimmingCharacters(in: .whitespacesAndNewlines)
         == (record.revealedSubject ?? "")
   }
@@ -710,7 +716,8 @@ struct ColoringPageEditor: View {
                 maxPixelDimension: 360
               ) { phase in
                 if case .success(let image) = phase {
-                  image.resizable().scaledToFill()
+                  image.resizable().scaledToFit()
+                    .clipShape(.rect(cornerRadius: Theme.Radius.medium))
                 } else {
                   RoundedRectangle(cornerRadius: Theme.Radius.medium)
                     .fill(theme.muted)
@@ -720,8 +727,8 @@ struct ColoringPageEditor: View {
                     }
                 }
               }
-              .frame(width: 120, height: 120)
-              .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium))
+              .frame(maxWidth: .infinity)
+              .frame(height: 148)
               .accessibilityLabel("Page photo")
             }
 
@@ -731,8 +738,7 @@ struct ColoringPageEditor: View {
           Section {
             CompletionStatusPicker<PageStatus>(
               status: $draft.status, savedStatus: baseline.status,
-              completionDate: page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) },
-              savedDate: page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) },
+              completionDate: draft.completedAt, savedDate: baseline.completedAt,
               kind: .page)
 
             if library.isMysteryBook(page.book) {
@@ -740,9 +746,17 @@ struct ColoringPageEditor: View {
                 .font(.karla(.footnote))
                 .fixedSize(horizontal: false, vertical: true)
             } else {
-              TextField("Revealed subject", text: $draft.revealedSubject)
+              LabeledContent("Subject") {
+                TextField("Add a subject", text: $draft.revealedSubject, axis: .vertical)
+                  .multilineTextAlignment(.trailing)
+                  .accessibilityLabel("Page subject")
+              }
             }
           }
+
+          LifecycleDatesSection(
+            started: $draft.startedAt, completed: $draft.completedAt,
+            today: DetailDateOnly.pickerToday(in: library.dateTimeZone))
 
           Section {
             Button(MediumCopy.title, action: onOpenMediumPicker)
@@ -759,6 +773,7 @@ struct ColoringPageEditor: View {
         }
         .listRowBackground(theme.card)
       }
+      .disabled(isSaving)
       .themedScrollBackground()
       .navigationTitle("Edit Page")
       .navigationBarTitleDisplayMode(.inline)
@@ -808,19 +823,18 @@ struct ColoringPageEditor: View {
   }
 }
 
-// Never includes `user` or `book` keys: pages are created by the server when a
-// book's total changes, and ownership flows through the book relation. Like
-// the web app, a status change leaves `started_at`/`completed_at` alone; those
-// dates are set from the page detail view. Unchanged
-// fields are nil so the encoder omits the key and PATCH leaves them alone;
-// clearing the subject sends `""`.
+// Ownership flows through the book. Only send fields the user changed.
 struct ColoringPageWrite: Encodable, Sendable {
   let status: String?
   let revealedSubject: String?
+  let startedAt: String?
+  let completedAt: String?
 
   enum CodingKeys: String, CodingKey {
     case status
     case revealedSubject = "revealed_subject"
+    case startedAt = "started_at"
+    case completedAt = "completed_at"
   }
 
   static func make(
@@ -828,9 +842,14 @@ struct ColoringPageWrite: Encodable, Sendable {
     draft: ColoringPageDraft
   ) -> ColoringPageWrite {
     let trimmedSubject = draft.revealedSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+    let changedSubject = draft.revealedSubject != baseline.revealedSubject && trimmedSubject != baseline.revealedSubject
+    let completion = DetailDateOnly.write(draft.completedAt, replacing: baseline.completedAt, isCreate: false)
     return ColoringPageWrite(
-      status: draft.status != baseline.status ? draft.status : nil,
-      revealedSubject: trimmedSubject != baseline.revealedSubject ? trimmedSubject : nil
+      status: CompletionLifecycle.statusWrite(
+        intended: draft.status, saved: baseline.status, hasNewDate: completion?.nonEmpty != nil, isCreate: false),
+      revealedSubject: changedSubject ? trimmedSubject : nil,
+      startedAt: DetailDateOnly.write(draft.startedAt, replacing: baseline.startedAt, isCreate: false),
+      completedAt: completion
     )
   }
 }

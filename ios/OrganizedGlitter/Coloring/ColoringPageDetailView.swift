@@ -91,7 +91,7 @@ struct ColoringPageDetailView: View {
                 value: page.revealedSubject ?? "",
                 placeholder: "Page \(page.pageNumber)",
                 field: "revealed_subject",
-                label: "Revealed subject",
+                label: "Page subject",
                 allowsEmpty: true,
                 model: model,
                 onCollectionChanged: onCollectionChanged)

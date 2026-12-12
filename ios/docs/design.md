@@ -101,6 +101,9 @@ screen backgrounds. The Shelf redesign (Option B in
   the largest accessibility size. Book details jumps to the publication
   information below the grid. History opens a journal for just that book,
   with links back to each page.
+- **Page edits.** Show the whole photo, subject, status and dates in Edit
+  Page. A new finish date previews Completed. Clearing a new date restores
+  the draft status. Keep the date shortcuts on the page.
 - **Page navigation.** Previous and Next move within one book without
   adding to the Back stack. Back from a page opened in the grid returns
   to the page last viewed. From Home or Search the book name opens the

@@ -347,6 +347,19 @@ struct ColoringEditorTests {
   }
 
   @Test
+  func pageDateEditsSendOnlyChangedDaysAndLetTheFinishDateSetStatus() throws {
+    let initial = ColoringPageDraft(page: makePage(revealedSubject: " Fox "))
+    let finished = ColoringPageDraft(page: makePage(
+      status: "on_hold", revealedSubject: " Fox ", completedAt: "2026-02-03 00:00:00.000Z"))
+    let finish = try encodedObject(ColoringPageWrite.make(baseline: initial, draft: finished))
+    #expect(finish as? [String: String] == ["completed_at": "2026-02-03"])
+
+    let undated = ColoringPageDraft(page: makePage(status: "on_hold", revealedSubject: " Fox ", startedAt: nil))
+    let clear = try encodedObject(ColoringPageWrite.make(baseline: finished, draft: undated))
+    #expect(clear as? [String: String] == ["started_at": "", "completed_at": ""])
+  }
+
+  @Test
   func pageWriteIncludesOnlyChangedFields() throws {
     let baseline = ColoringPageDraft(page: makePage())
 

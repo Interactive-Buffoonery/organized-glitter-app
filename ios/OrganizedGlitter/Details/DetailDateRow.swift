@@ -97,20 +97,22 @@ struct DetailDateRow: View {
 }
 
 struct LifecycleDatesSection: View {
-  @Binding var purchased: Date?
-  @Binding var received: Date?
+  var purchased: Binding<Date?>?
+  var received: Binding<Date?>?
   @Binding var started: Date?
   @Binding var completed: Date?
   let today: Date
   var receivesAfterPurchase = false
 
   var body: some View {
-    let firstUse = min(started ?? today, receivesAfterPurchase ? received ?? today : today)
     Section("Dates") {
-      row("Purchased", selection: $purchased, maximum: min(firstUse, today))
-      row("Received", selection: $received, minimum: receivesAfterPurchase ? purchased : nil,
-        maximum: today)
-      row("Started", selection: $started, minimum: purchased, maximum: min(completed ?? today, today))
+      if let purchased, let received {
+        let firstUse = min(started ?? today, receivesAfterPurchase ? received.wrappedValue ?? today : today)
+        row("Purchased", selection: purchased, maximum: min(firstUse, today))
+        row("Received", selection: received, minimum: receivesAfterPurchase ? purchased.wrappedValue : nil,
+          maximum: today)
+      }
+      row("Started", selection: $started, minimum: purchased?.wrappedValue, maximum: min(completed ?? today, today))
       row("Completed", selection: $completed, minimum: started, maximum: today)
     }
   }

@@ -278,8 +278,8 @@ private enum DetailEditor: Identifiable {
 
   var detents: Set<PresentationDetent> {
     switch self {
-    case .diamond, .page: [.medium, .large]
-    case .book: [.large]
+    case .diamond: [.medium, .large]
+    case .book, .page: [.large]
     }
   }
 }
