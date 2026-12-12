@@ -104,6 +104,11 @@ struct ColoringBookEditor: View {
   @State private var confirmedTagIDs: Set<String>
   @State private var savedBook: ColoringBookRecord?
 
+  private var hasUnsavedChanges: Bool {
+    (savedBook == nil && draft != baseline)
+      || draft.tags != confirmedTagIDs || coverChange != .unchanged || preparingCover
+  }
+
   private var currentCoverURL: URL? {
     guard let book = savedBook ?? book, let cover = book.coverImage?.nonEmpty else { return nil }
     return protectedFiles?.url(
@@ -259,14 +264,8 @@ struct ColoringBookEditor: View {
       .themedScrollBackground()
       .navigationTitle(book == nil ? "New Coloring Book" : "Edit Coloring Book")
       .navigationBarTitleDisplayMode(.inline)
-      .interactiveDismissDisabled(isSaving)
+      .editorCancellation(hasChanges: hasUnsavedChanges, isSaving: isSaving, dismiss: dismiss)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") {
-            dismiss()
-          }
-          .disabled(isSaving)
-        }
         ToolbarItem(placement: .confirmationAction) {
           Button("Save") {
             Task { await save() }
@@ -427,12 +426,8 @@ struct ColoringBookPageCountEditor: View {
       .themedScrollBackground()
       .navigationTitle("Page count")
       .navigationBarTitleDisplayMode(.inline)
-      .interactiveDismissDisabled(isSaving)
+      .editorCancellation(hasChanges: totalPages != book.totalPages, isSaving: isSaving, dismiss: dismiss)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { dismiss() }
-            .disabled(isSaving)
-        }
         ToolbarItem(placement: .confirmationAction) {
           if isSaving {
             ProgressView()
@@ -723,14 +718,8 @@ struct ColoringPageEditor: View {
       .themedScrollBackground()
       .navigationTitle("Edit Page")
       .navigationBarTitleDisplayMode(.inline)
-      .interactiveDismissDisabled(isSaving)
+      .editorCancellation(hasChanges: draft != baseline, isSaving: isSaving, dismiss: dismiss)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") {
-            dismiss()
-          }
-          .disabled(isSaving)
-        }
         ToolbarItem(placement: .confirmationAction) {
           Button("Save") {
             Task { await save() }

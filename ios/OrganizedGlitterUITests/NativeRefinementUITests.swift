@@ -122,6 +122,27 @@ final class NativeRefinementUITests: XCTestCase {
     }
   }
 
+  func testCancelKeepsTheProjectDraftUntilDiscardIsConfirmed() {
+    let app = launchFixture()
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    button("detail.edit", in: app).tap()
+    let editor = app.navigationBars["Edit Project"]
+    let title = app.textFields["Title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    title.replaceText(with: "My unfinished kit")
+    editor.buttons["Cancel"].tap()
+    let keep = app.alerts.buttons["Keep editing"]
+    guard keep.waitForExistence(timeout: 5) else { return XCTFail("The editor dropped an unsaved title") }
+    keep.tap()
+    XCTAssertEqual(title.value as? String, "My unfinished kit")
+
+    editor.buttons["Cancel"].tap()
+    app.alerts.buttons["Discard changes"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(button("detail.title", in: app).label, "Summer Garden Blooms")
+  }
+
   func testDiamondEditCancelSaveAndDeleteRemainStateful() {
     let app = launchFixture()
     openLibrary(app)

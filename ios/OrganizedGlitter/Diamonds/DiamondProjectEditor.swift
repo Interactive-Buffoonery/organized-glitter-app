@@ -146,6 +146,12 @@ struct DiamondProjectEditor: View {
     _confirmedTagIDs = State(initialValue: initialDraft.tagIDs)
   }
 
+  private var hasUnsavedChanges: Bool {
+    var saved = savedDraft ?? baseline
+    saved.tagIDs = confirmedTagIDs
+    return draft != saved || coverChange != .unchanged || preparingCover
+  }
+
   private var currentCoverURL: URL? {
     guard let project = savedRecord ?? project, let image = project.image?.nonEmpty else {
       return nil
@@ -290,14 +296,8 @@ struct DiamondProjectEditor: View {
       .themedScrollBackground()
       .navigationTitle(project == nil ? "New Project" : "Edit Project")
       .navigationBarTitleDisplayMode(.inline)
-      .interactiveDismissDisabled(isSaving)
+      .editorCancellation(hasChanges: hasUnsavedChanges, isSaving: isSaving, dismiss: dismiss)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") {
-            dismiss()
-          }
-          .disabled(isSaving)
-        }
         ToolbarItem(placement: .confirmationAction) {
           Button("Save") {
             Task { await save() }

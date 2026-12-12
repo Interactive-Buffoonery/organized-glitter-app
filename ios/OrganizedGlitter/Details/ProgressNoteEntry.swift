@@ -470,6 +470,11 @@ struct ProgressNoteEditor: View {
     _content = State(initialValue: model.initialNoteContent)
   }
 
+  private var hasUnsavedChanges: Bool {
+    model.unresolvedWriteState == nil
+      && (content != model.initialNoteContent || processedPhoto != nil || isPreparingPhoto)
+  }
+
   var body: some View {
     let photoPickerTitle =
       processedPhoto == nil ? "Choose photo" : "Choose a different photo"
@@ -545,13 +550,9 @@ struct ProgressNoteEditor: View {
       .themedScrollBackground()
       .navigationTitle("Log progress")
       .navigationBarTitleDisplayMode(.inline)
-      .interactiveDismissDisabled(model.isMutating)
+      .editorCancellation(hasChanges: hasUnsavedChanges, isSaving: model.isMutating, dismiss: dismiss)
       .accessibilityIdentifier("detail.progress.noteEditor")
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { dismiss() }
-            .disabled(model.isMutating)
-        }
         ToolbarItem(placement: .confirmationAction) {
           switch model.unresolvedWriteState {
           case .needsRefresh:

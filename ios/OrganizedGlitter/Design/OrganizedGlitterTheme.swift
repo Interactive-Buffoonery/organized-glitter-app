@@ -162,7 +162,36 @@ final class FormDrawer {
 
 }
 
+private struct EditorCancellation: ViewModifier {
+  let hasChanges: Bool
+  let isSaving: Bool
+  let dismiss: DismissAction
+  @State private var confirmingDiscard = false
+
+  func body(content: Content) -> some View {
+    content
+      .interactiveDismissDisabled(isSaving || hasChanges)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") {
+            if hasChanges { confirmingDiscard = true }
+            else { dismiss() }
+          }
+          .disabled(isSaving)
+          .alert("Discard unsaved changes?", isPresented: $confirmingDiscard) {
+            Button("Keep editing", role: .cancel) {}
+            Button("Discard changes", role: .destructive) { dismiss() }
+          }
+        }
+      }
+  }
+}
+
 extension View {
+  func editorCancellation(hasChanges: Bool, isSaving: Bool, dismiss: DismissAction) -> some View {
+    modifier(EditorCancellation(hasChanges: hasChanges, isSaving: isSaving, dismiss: dismiss))
+  }
+
   func disabledWhileFormPresented(_ drawer: FormDrawer, or isDisabled: Bool = false) -> some View {
     disabled(isDisabled || drawer.isPresenting)
   }
