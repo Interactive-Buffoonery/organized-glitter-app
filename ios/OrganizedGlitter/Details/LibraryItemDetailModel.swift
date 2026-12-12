@@ -184,6 +184,21 @@ final class LibraryItemDetailModel {
     canLoadMoreProgressNotes = progressNotesPage < progressNotesTotalPages
   }
 
+  var canJumpToPage: Bool {
+    guard case .book(let book) = item else { return false }
+    return book.totalPages > Self.bookPagesPerPage
+  }
+
+  func showBookPage(number: Int) -> String? {
+    guard case .book(let book) = item else { return nil }
+    for case .page(let page) in library.items where page.book == book.id && page.pageNumber == number {
+      if let status = bookPageFilter.status, status != page.status { bookPageFilter = .all }
+      projectBookPages(bookID: book.id, pagesToShow: bookPagesPage, including: page.id)
+      return page.id
+    }
+    return nil
+  }
+
   func revealBookPageIfFilteredOut(_ pageID: String) -> Bool {
     guard case .book(let book) = item, let status = bookPageFilter.status else { return false }
     for case .page(let page) in library.items where page.id == pageID && page.book == book.id {

@@ -10,6 +10,7 @@ struct ColoringBookDetailView: View {
 
   @State private var editedPage: LibraryItemDetailModel?
   @State private var changedPageID: String?
+  @State private var jumpTarget: String?
 
   let book: ColoringBookRecord
   let model: LibraryItemDetailModel
@@ -160,6 +161,11 @@ struct ColoringBookDetailView: View {
       if model.revealBookPageIfFilteredOut(changedPageID) {
         proxy.scrollTo(changedPageID, anchor: .center)
       }
+    }
+    .onChange(of: jumpTarget) { _, id in
+      guard let id else { return }
+      proxy.scrollTo(id, anchor: .center)
+      jumpTarget = nil
     }
     .refreshable { await model.refresh() }
     .accessibilityIdentifier("detail.book")
@@ -329,7 +335,32 @@ struct ColoringBookDetailView: View {
 
   @ViewBuilder
   private var pagesHeader: some View {
-    if dynamicTypeSize.isAccessibilitySize {
+    if model.canJumpToPage {
+      VStack(alignment: .leading, spacing: 0) {
+        pagesTitle
+        let layout = dynamicTypeSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+          : AnyLayout(HStackLayout(spacing: 16))
+        layout {
+          Button("Go to page", systemImage: "number") {
+            formDrawer.present(detents: [.medium, .large]) {
+              BookPageJump(pageCount: book.totalPages) { number in
+                guard let id = model.showBookPage(number: number) else { return false }
+                jumpTarget = id
+                return true
+              }
+            }
+          }
+          .font(.karla(.subheadline).weight(.semibold))
+          .foregroundStyle(theme.pageAction)
+          .frame(minHeight: 44)
+          .disabledWhileFormPresented(formDrawer)
+          .accessibilityIdentifier("detail.book.jump")
+          if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
+          editPageCountButton
+        }
+      }
+    } else if dynamicTypeSize.isAccessibilitySize {
       VStack(alignment: .leading, spacing: 8) {
         pagesTitle
         editPageCountButton
@@ -436,5 +467,59 @@ private struct ColoringBookPageCard: View {
       presentation.hidesThumbnail ? "Mystery" : page.revealedSubject?.nonEmpty,
       PageStatus.label(for: page.status),
     ].compactMap { $0 }.joined(separator: ", ")
+  }
+}
+
+private struct BookPageJump: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.theme) private var theme
+  let pageCount: Int
+  let jump: (Int) -> Bool
+  @State private var number = ""
+  @State private var unavailable = false
+  @FocusState private var focused: Bool
+
+  private var target: Int? {
+    guard let value = Int(number), value > 0, value <= pageCount else { return nil }
+    return value
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          TextField("Page number", text: $number)
+            .keyboardType(.numberPad)
+            .focused($focused)
+            .onSubmit(go)
+            .onChange(of: number) { unavailable = false }
+            .accessibilityIdentifier("book.jump.number")
+        } footer: {
+          if unavailable {
+            Text("This page isn’t on this device. Refresh the book and try again.")
+          } else {
+            Text("Page 1 to \(pageCount)")
+          }
+        }
+        .listRowBackground(theme.card)
+      }
+      .themedScrollBackground()
+      .navigationTitle("Go to page")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Go", action: go)
+            .disabled(target == nil)
+            .accessibilityIdentifier("book.jump.go")
+        }
+      }
+      .onAppear { focused = true }
+    }
+  }
+
+  private func go() {
+    guard let target else { return }
+    if jump(target) { dismiss() } else { unavailable = true }
   }
 }

@@ -59,6 +59,31 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("coloring-page-status")
   }
 
+  func testLargeBookJumpsToAPageOutsideTheCurrentFilter() throws {
+    let app = launchFixture(scenario: "many-pages")
+    openLibrary(app)
+    selectCraft("Coloring", in: app)
+    openCard(named: "Smithsonian Libraries Coloring Pages, Volume 2", in: app)
+    let filters = app.segmentedControls["detail.book.filter"]
+    let inProgress = filters.buttons["In progress"]
+    guard inProgress.waitForExistence(timeout: 5) else { return XCTFail("Missing page filters") }
+    inProgress.tap()
+    let jump = button("detail.book.jump", in: app)
+    guard jump.waitForExistence(timeout: 5) else { return XCTFail("Missing Go to page") }
+    jump.tap()
+    let field = app.textFields["book.jump.number"]
+    guard field.waitForExistence(timeout: 5) else { return XCTFail("Missing page number") }
+    field.tap()
+    field.typeText("25")
+    button("book.jump.go", in: app).tap()
+    let page = element("detail.book.page.design-page-24", in: app)
+    guard page.waitForExistence(timeout: 5) else { return XCTFail("Page 25 was not loaded") }
+    XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    try capture("book-jump-result")
+    page.tap()
+    XCTAssertTrue(app.navigationBars["Page 25"].waitForExistence(timeout: 5))
+  }
+
   func testReturningToABookKeepsTheNewlyCompletedPageInView() throws {
     let app = launchFixture()
     openLibrary(app)
