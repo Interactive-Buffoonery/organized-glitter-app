@@ -99,7 +99,12 @@ struct HomeIntroduction: View {
       offeredWelcome = true
       destination = .crafts
     }
-    .sheet(item: $destination) { item in
+    .sheet(item: $destination, onDismiss: {
+      // Closing the welcome sheet also counts as seeing it. A failed write
+      // leaves the entry point on Home for the next time we’re online.
+      guard offeredWelcome, canWelcome else { return }
+      Task { _ = await preferences.finishWalkthrough(appModel: model, library: library) }
+    }) { item in
       NavigationStack {
         if item == .crafts {
           welcome
@@ -144,7 +149,6 @@ struct HomeIntroduction: View {
         Button {
           Task {
             if await preferences.finishWalkthrough(appModel: model, library: library) {
-              seenRelease = Self.release
               destination = nil
             }
           }
@@ -166,10 +170,15 @@ struct HomeIntroduction: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .cancellationAction) {
-        Button("Not now") { destination = nil }.disabled(preferences.isSaving)
+        Button("Close welcome", systemImage: "xmark") { destination = nil }
+          .labelStyle(.iconOnly)
+          .disabled(preferences.isSaving)
       }
     }
-    .onAppear { offeredWelcome = true }
+    .onAppear {
+      offeredWelcome = true
+      seenRelease = Self.release
+    }
     .interactiveDismissDisabled(preferences.isSaving)
   }
 
@@ -178,7 +187,7 @@ struct HomeIntroduction: View {
       Section {
         Label("Browse progress photos in Notes and tap one to read the full entry.", systemImage: "square.grid.2x2")
         Label("Keep previous covers in each kit’s album.", systemImage: "photo.stack")
-        Label("Log progress from Home or press and hold a project in Library.", systemImage: "square.and.pencil")
+        Label("See the kits and pages you finished each month in Stats.", systemImage: "chart.bar")
       }
       .listRowBackground(theme.card)
       NavigationLink("Send feedback") { AccountFeedbackView(appModel: model, library: library) }
