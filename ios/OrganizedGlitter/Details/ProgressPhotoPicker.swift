@@ -5,6 +5,7 @@ struct ProgressPhotoPicker: View {
   @Environment(FormDrawer.self) private var formDrawer
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.connectionAvailable) private var connectionAvailable
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.theme) private var theme
 
   let model: LibraryItemDetailModel
@@ -22,6 +23,7 @@ struct ProgressPhotoPicker: View {
 
   var body: some View {
     let notes = model.progressPhotoNotes
+    let tileSize: GridItem.Size = typeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 144)
     Group {
       if protectedFiles != nil, !notes.isEmpty {
         Button {
@@ -43,7 +45,7 @@ struct ProgressPhotoPicker: View {
     .sheet(isPresented: $isPresented) {
       NavigationStack {
         ScrollView {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 12, alignment: .topLeading)], spacing: 16) {
+          LazyVGrid(columns: [GridItem(tileSize, spacing: 12, alignment: .topLeading)], spacing: 16) {
             ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
               if let selected = selection(for: note), let thumbnail = photo(for: note) {
                 let caption = thumbnail.caption.map { FormattedNoteField.render($0.projectNoteSource) }
@@ -123,7 +125,11 @@ struct ProgressPhotoPicker: View {
         switch phase {
         case .success(let image):
           image.resizable().scaledToFit()
-            .frame(maxWidth: .infinity, maxHeight: 440)
+            .frame(maxWidth: .infinity)
+            .containerRelativeFrame(.vertical) { height, _ in
+              // Leave room for the date, a short caption and the confirmation.
+              min(440, max(180, height - 248))
+            }
             .accessibilityLabel(photo.accessibilityLabel)
           if let date = photo.date {
             Text(date).font(.karla(.headline)).foregroundStyle(theme.foreground)
