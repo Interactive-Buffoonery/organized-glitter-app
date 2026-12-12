@@ -96,6 +96,11 @@ screen backgrounds. The Shelf redesign (Option B in
   the largest accessibility size. Book details jumps to the publication
   information below the grid. History opens a journal for just that book,
   with links back to each page.
+- **Page navigation.** Previous and Next move within one book without
+  adding to the Back stack. Back from a page opened in the grid returns
+  to the page last viewed. From Home or Search the book name opens the
+  book. Disable page turns while editing the title, a note or mediums,
+  selecting a photo, or resolving an uncertain save.
 - **Covers.** `CoverArtwork` fills a 4:5 frame for gallery and book covers.
   `GeneratedCover` gives records without art a Berry Cream gradient seeded
   by record ID, the title in Caveat and a craft glyph.

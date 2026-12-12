@@ -29,6 +29,35 @@ enum BookPageFilter: String, CaseIterable, Identifiable {
   }
 }
 
+struct BookPageLocation {
+  let book: ColoringBookRecord
+  let previous: ColoringPageRecord?
+  let next: ColoringPageRecord?
+
+  init?(page: ColoringPageRecord, items: [LibraryItem], userID: String) {
+    var parent: ColoringBookRecord?
+    var before: ColoringPageRecord?
+    var after: ColoringPageRecord?
+    for item in items {
+      switch item {
+      case .book(let book) where book.id == page.book && book.user == userID:
+        parent = book
+      case .page(let other) where other.book == page.book:
+        if other.pageNumber < page.pageNumber && other.pageNumber > (before?.pageNumber ?? 0) {
+          before = other
+        } else if other.pageNumber > page.pageNumber && other.pageNumber < (after?.pageNumber ?? .max) {
+          after = other
+        }
+      default: break
+      }
+    }
+    guard let parent else { return nil }
+    book = parent
+    previous = before
+    next = after
+  }
+}
+
 extension LibraryItemDetailModel: Identifiable {}
 
 enum DetailUnresolvedWriteState: Equatable {
@@ -51,6 +80,9 @@ final class LibraryItemDetailModel {
   private(set) var statusSaveRevision = 0
   private var lastStatusOperationID: UUID?
   private(set) var bookPages: [ColoringPageRecord] = []
+  private(set) var pageLocation: BookPageLocation?
+  var isEditingTitle = false
+  var editingNoteIDs = Set<String>()
   private(set) var bookPagePhotoNotes: [String: ProgressNoteItem] = [:]
   var needsBookPageRefresh = false
   private(set) var canLoadMoreBookPages = false
@@ -124,7 +156,9 @@ final class LibraryItemDetailModel {
           mutationErrorMessage = "Photo action needs review. Refresh photos before changing this page again."
           photoMutationErrorMessage = mutationErrorMessage
         }
+        pageLocation = BookPageLocation(page: page, items: library.items, userID: userID)
         pageProgressNotes(pageID: page.id, pagesToShow: max(progressNotesPage, 1))
+        editingNoteIDs.formIntersection(progressNotes.map(\.recordID))
       }
       return true
     } catch APIError.cancelled {

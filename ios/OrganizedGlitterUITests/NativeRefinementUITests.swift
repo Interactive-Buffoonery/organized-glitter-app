@@ -418,6 +418,40 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(element("detail.page", in: app).exists)
   }
 
+  func testTurningPagesKeepsEditsOnTheSelectedPage() throws {
+    let app = launchFixture()
+    openFirstDesignPage(in: app)
+    let next = button("detail.page.next", in: app)
+    let previous = button("detail.page.previous", in: app)
+    guard next.waitForExistence(timeout: 5) else { return XCTFail("No way to turn to page 2") }
+    XCTAssertFalse(previous.isEnabled)
+    next.tap()
+    guard app.navigationBars["Garden Lady"].waitForExistence(timeout: 5) else {
+      return XCTFail("The second page did not open")
+    }
+    next.tap()
+    guard app.navigationBars["Ornament Panels"].waitForExistence(timeout: 5) else {
+      return XCTFail("The third page did not open")
+    }
+    let status = button("detail.status", in: app)
+    makeHittable(status, in: app)
+    status.tap()
+    app.tapPresentedMenuChoice("On hold")
+    guard button("detail.page.undoStatus", in: app).waitForExistence(timeout: 8) else {
+      return XCTFail("Page 3 did not save")
+    }
+    try capture("page-turn")
+    previous.tap()
+    XCTAssertTrue(app.navigationBars["Garden Lady"].waitForExistence(timeout: 5))
+    XCTAssertEqual(status.value as? String, "Completed")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+
+    let third = button("detail.book.pageStatus.3", in: app)
+    guard third.waitForExistence(timeout: 5) else { return XCTFail("Back did not return to the book") }
+    XCTAssertEqual(third.value as? String, "On hold")
+    XCTAssertEqual(button("detail.book.pageStatus.1", in: app).value as? String, "In progress")
+  }
+
   func testBookPagesPaginateAndNavigateToTheNextPage() {
     let app = launchFixture(scenario: "many-pages")
     openLibrary(app)

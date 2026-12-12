@@ -15,6 +15,7 @@ struct ProgressNoteEntry: View {
   var onSave: ((_ original: ProgressNoteItem, _ content: String, _ date: Date) async -> String?)? = nil
   var onDelete: (() async -> String?)? = nil
   var onRemovePhoto: ((ProgressNoteItem) async -> String?)? = nil
+  var onEditingChanged: ((Bool) -> Void)?
   var actionsDisabled = false
   var embeddedInJournal = false
   var maxPhotoHeight: CGFloat?
@@ -48,6 +49,7 @@ struct ProgressNoteEntry: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+    .onChange(of: isEditing) { _, editing in onEditingChanged?(editing) }
     .padding(embeddedInJournal ? 0 : 14)
     .frame(maxWidth: .infinity, alignment: .leading)
     .confirmationDialog(
@@ -306,6 +308,10 @@ struct ProgressNotesSection: View {
                   let error = await model.removeProgressNotePhoto(selected)
                   if error == nil { await onCollectionChanged() }
                   return error
+                },
+                onEditingChanged: { editing in
+                  if editing { model.editingNoteIDs.insert(note.recordID) }
+                  else { model.editingNoteIDs.remove(note.recordID) }
                 },
                 actionsDisabled: !connectionAvailable || model.isMutating || model.unresolvedWriteState != nil
               )

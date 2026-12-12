@@ -10,6 +10,7 @@ struct ColoringBookDetailView: View {
 
   @State private var editedPage: LibraryItemDetailModel?
   @State private var changedPageID: String?
+  @State private var lastPageNumber: Int?
   @State private var jumpTarget: String?
 
   let book: ColoringBookRecord
@@ -74,7 +75,8 @@ struct ColoringBookDetailView: View {
                       changedPageID = page.id
                       model.needsBookPageRefresh = true
                       await onCollectionChanged()
-                    }
+                    },
+                    onPageTurn: { lastPageNumber = $0 }
                   )
                 } label: {
                   ColoringBookPageCard(
@@ -156,6 +158,12 @@ struct ColoringBookDetailView: View {
       theme.themedBackground.ignoresSafeArea()
     }
     .onAppear {
+      if let lastPageNumber {
+        self.lastPageNumber = nil
+        changedPageID = nil
+        jumpTarget = model.showBookPage(number: lastPageNumber)
+        return
+      }
       guard let changedPageID else { return }
       self.changedPageID = nil
       if model.revealBookPageIfFilteredOut(changedPageID) {

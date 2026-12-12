@@ -496,11 +496,10 @@ struct DetailInlineTitle: View {
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
   @State private var draft = ""
-  @State private var isEditing = false
   @FocusState private var isFocused: Bool
 
   var body: some View {
-    if isEditing {
+    if model.isEditingTitle {
       TextField(label, text: $draft, prompt: Text(placeholder.nonEmpty ?? label))
         .font(.karla(.title2).bold())
         .foregroundStyle(theme.foreground)
@@ -521,7 +520,7 @@ struct DetailInlineTitle: View {
     } else {
       Button {
         draft = value
-        isEditing = true
+        model.isEditingTitle = true
       } label: {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           Text(value.nonEmpty ?? placeholder)
@@ -547,8 +546,8 @@ struct DetailInlineTitle: View {
   }
 
   private func commit() {
-    guard isEditing, !formDrawer.isPresenting else { return }
-    isEditing = false
+    guard model.isEditingTitle, !formDrawer.isPresenting else { return }
+    model.isEditingTitle = false
     guard !model.isMutating, model.unresolvedWriteState == nil else { return }
     let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed != value, allowsEmpty || !trimmed.isEmpty else { return }

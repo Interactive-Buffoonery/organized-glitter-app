@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 struct ColoringPageDetailView: View {
+  @Environment(FormDrawer.self) private var formDrawer
   @Environment(\.connectionAvailable) private var connectionAvailable
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -12,6 +13,8 @@ struct ColoringPageDetailView: View {
   let model: LibraryItemDetailModel
   @Binding var logEditor: LibraryItemDetailModel?
   @Binding var showingMediumPicker: Bool
+  let fromBook: Bool
+  let turnPage: (ColoringPageRecord) -> Void
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
   @State private var colorKeys: ColorKeysModel
@@ -22,12 +25,15 @@ struct ColoringPageDetailView: View {
   init(
     page: ColoringPageRecord, model: LibraryItemDetailModel, logEditor: Binding<LibraryItemDetailModel?>,
     showingMediumPicker: Binding<Bool>,
+    fromBook: Bool, turnPage: @escaping (ColoringPageRecord) -> Void,
     onCollectionChanged: @escaping @MainActor @Sendable () async -> Void
   ) {
     self.page = page
     self.model = model
     _logEditor = logEditor
     _showingMediumPicker = showingMediumPicker
+    self.fromBook = fromBook
+    self.turnPage = turnPage
     self.onCollectionChanged = onCollectionChanged
     _colorKeys = State(initialValue: ColorKeysModel(library: model.library, pageID: page.id))
     _colorReference = State(initialValue: ColorReferenceModel(library: model.library, pageID: page.id))
@@ -91,8 +97,7 @@ struct ColoringPageDetailView: View {
                 onCollectionChanged: onCollectionChanged)
                 .disabled(hasMediumRecovery)
             }
-            Text(subtitle)
-              .accessibilityIdentifier("detail.page.subtitle")
+            bookNavigation
             DetailShortcuts(hasArtwork: !page.photos.isEmpty) {
               DetailStatusMenu<PageStatus>(
                 current: page.status, model: model, onCollectionChanged: onCollectionChanged)
@@ -368,9 +373,91 @@ struct ColoringPageDetailView: View {
     }
   }
 
+  @ViewBuilder
+  private var bookNavigation: some View {
+    if let location = model.pageLocation {
+      let layout = dynamicTypeSize >= .xxLarge
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+        : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+      layout {
+        if fromBook {
+          bookLabel(location.book)
+        } else {
+          NavigationLink {
+            LibraryItemDetailDestination(
+              item: .book(location.book), library: model.library, logEditor: $logEditor,
+              onCollectionChanged: onCollectionChanged,
+              onEditPageCount: { book in
+                formDrawer.presentPageCountEditor(book: book, library: model.library)
+              })
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: "book")
+              bookLabel(location.book)
+            }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(theme.pageAction)
+          .accessibilityHint("Opens this coloring book")
+          .accessibilityIdentifier("detail.page.book")
+        }
+        if location.previous != nil || location.next != nil {
+          HStack(spacing: 4) {
+            turnButton(location.previous, forward: false)
+            turnButton(location.next, forward: true)
+          }
+        }
+      }
+      .disabledWhileFormPresented(formDrawer, or: revealControlsDisabled || showingMediumPicker
+        || model.isEditingTitle || !model.editingNoteIDs.isEmpty || selectedItem != nil
+        || logEditor != nil || model.errorMessage != nil)
+    } else {
+      Text(subtitle)
+        .accessibilityIdentifier("detail.page.subtitle")
+    }
+  }
+
+  private func bookLabel(_ book: ColoringBookRecord) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(subtitle)
+        .accessibilityIdentifier("detail.page.subtitle")
+      if let illustrator = book.expand?.illustrator?.name.nonEmpty {
+        Text(illustrator)
+      }
+    }
+    .multilineTextAlignment(.leading)
+    .fixedSize(horizontal: false, vertical: true)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func turnButton(_ target: ColoringPageRecord?, forward: Bool) -> some View {
+    let title = forward ? "Next page" : "Previous page"
+    return Button {
+      guard let target else { return }
+      turnPage(target)
+      AccessibilityNotification.Announcement("Page \(target.pageNumber)").post()
+    } label: {
+      Image(systemName: forward ? "chevron.forward" : "chevron.backward")
+        .font(.karla(.body).weight(.semibold))
+        .frame(width: 44, height: 44)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(theme.pageAction)
+    .disabled(target == nil)
+    .accessibilityLabel(target.map { "\(title), page \($0.pageNumber)" } ?? title)
+    .accessibilityIdentifier(forward ? "detail.page.next" : "detail.page.previous")
+  }
+
   private var subtitle: String {
-    let bookTitle = page.expand?.book?.title ?? "Coloring book"
-    return mystery.isRevealed ? "\(bookTitle) · Page \(page.pageNumber)" : bookTitle
+    let book = model.pageLocation?.book
+    let title = book?.title ?? page.expand?.book?.title ?? "Coloring book"
+    if !mystery.isMystery, let count = book?.totalPages, count >= page.pageNumber {
+      return "\(title) · \(page.pageNumber) of \(count)"
+    }
+    return mystery.isRevealed ? "\(title) · Page \(page.pageNumber)" : title
   }
 
   @ViewBuilder

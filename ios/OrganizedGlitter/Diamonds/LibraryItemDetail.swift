@@ -1,6 +1,31 @@
 import SwiftUI
 
 struct LibraryItemDetailDestination: View {
+  let item: LibraryItem
+  let library: LibrarySession
+  @Binding var logEditor: LibraryItemDetailModel?
+  let onCollectionChanged: @MainActor @Sendable () async -> Void
+  var onEditPageCount: ((ColoringBookRecord) -> Void)?
+  var onPageTurn: ((Int) -> Void)?
+  @State private var selectedPage: ColoringPageRecord?
+
+  var body: some View {
+    let selection = selectedPage.map(LibraryItem.page) ?? item
+    LibraryItemDetailScreen(
+      item: selection, library: library, logEditor: $logEditor,
+      onCollectionChanged: onCollectionChanged, onEditPageCount: onEditPageCount,
+      fromBook: onPageTurn != nil,
+      turnPage: { page in
+        selectedPage = page
+        onPageTurn?(page.pageNumber)
+      }
+    )
+    // Replace all page-scoped editors and photo selections together on each turn.
+    .id(selection.id)
+  }
+}
+
+private struct LibraryItemDetailScreen: View {
   @Environment(FormDrawer.self) private var formDrawer
   @Environment(\.dismiss) private var dismiss
   @Environment(\.theme) private var theme
@@ -14,19 +39,24 @@ struct LibraryItemDetailDestination: View {
 
   let onCollectionChanged: @MainActor @Sendable () async -> Void
   let onEditPageCount: ((ColoringBookRecord) -> Void)?
+  let fromBook: Bool
+  let turnPage: (ColoringPageRecord) -> Void
 
   init(
     item: LibraryItem,
     library: LibrarySession,
     logEditor: Binding<LibraryItemDetailModel?>,
     onCollectionChanged: @escaping @MainActor @Sendable () async -> Void,
-    onEditPageCount: ((ColoringBookRecord) -> Void)? = nil
+    onEditPageCount: ((ColoringBookRecord) -> Void)?,
+    fromBook: Bool, turnPage: @escaping (ColoringPageRecord) -> Void
   ) {
     _model = State(
       initialValue: LibraryItemDetailModel(item: item, library: library))
     _logEditor = logEditor
     self.onCollectionChanged = onCollectionChanged
     self.onEditPageCount = onEditPageCount
+    self.fromBook = fromBook
+    self.turnPage = turnPage
   }
 
   private var detailTitle: String {
@@ -63,6 +93,7 @@ struct LibraryItemDetailDestination: View {
           model: model,
           logEditor: $logEditor,
           showingMediumPicker: $showingMediumPicker,
+          fromBook: fromBook, turnPage: turnPage,
           onCollectionChanged: onCollectionChanged
         )
         .accessibilityIdentifier("detail.page")
