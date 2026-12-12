@@ -139,10 +139,15 @@ struct DiamondProjectDetailView: View {
         Text(LibraryItem.diamond(project).subtitle)
           .foregroundStyle(theme.pageSecondaryForeground)
       }
-      DetailStatusMenu<DiamondStatus>(
-        current: project.status, model: model, onCollectionChanged: onCollectionChanged)
+      let actions = dynamicTypeSize >= .xxLarge
+        ? AnyLayout(VStackLayout(spacing: 4))
+        : AnyLayout(HStackLayout(spacing: 16))
+      actions {
+        DetailStatusMenu<DiamondStatus>(
+          current: project.status, model: model, onCollectionChanged: onCollectionChanged)
+        CoverAlbumLink(projectID: project.id, library: model.library)
+      }
       .padding(.top, 4)
-      CoverAlbumLink(projectID: project.id, library: model.library)
     }
     .multilineTextAlignment(.center)
     .frame(maxWidth: .infinity)
