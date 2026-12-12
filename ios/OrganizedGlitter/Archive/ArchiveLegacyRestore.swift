@@ -629,6 +629,17 @@ final class ArchiveLegacyRestore {
       fields: "id,content,date,image")
     let zip = self.zip
     var available = Dictionary(current.map { ($0.text("id"), $0) }, uniquingKeysWith: { first, _ in first })
+
+    // Web can restore the same backup to a second kit after the first kit is renamed.
+    func copyID(_ id: String) -> String {
+      String(ArchiveRecovery.hash("\(id)\0\(parentID)").prefix(15))
+    }
+    func take(_ id: String) -> ArchiveObject? {
+      if let saved = available.removeValue(forKey: id) { return saved }
+      guard !coloring, !available.isEmpty else { return nil }
+      return available.removeValue(forKey: copyID(id))
+    }
+
     // Reserve exact IDs before any saved note can match a different entry by content.
     var pending: [(note: ArchiveObject, id: String?, key: NoteKey, keptCaption: Bool)] = []
     for note in notes {
@@ -636,7 +647,7 @@ final class ArchiveLegacyRestore {
       let path = note.text("imagePath")
       let key = NoteKey(note, hasPhoto: zip.entries[path] != nil)
       let id = identity(ref)
-      let saved = available.removeValue(forKey: id)
+      let saved = take(id)
       if path.isEmpty {
         if saved != nil { report.matched += 1 }
         else { pending.append((note, id, key, false)) }
@@ -646,8 +657,8 @@ final class ArchiveLegacyRestore {
       // Either part of a previous recovery can survive an edit or deletion of the other.
       let captionID = identity("caption:\(ref)")
       let photoID = identity("photo:\(ref)")
-      let caption = available.removeValue(forKey: captionID)
-      let photo = available.removeValue(forKey: photoID)
+      let caption = take(captionID)
+      let photo = take(photoID)
       if !key.hasPhoto {
         if saved != nil || caption != nil || photo != nil { report.matched += 1 }
         else if !key.caption.isEmpty { pending.append((note, captionID, key, false)) }
@@ -663,8 +674,12 @@ final class ArchiveLegacyRestore {
     }
     pending.removeAll { entry in
       let source = entry.note.text("oldId")
-      guard let row = available[source],
-        NoteKey(row, hasPhoto: !row.text("image").isEmpty) == entry.key else { return false }
+      guard let row = available[source] else { return false }
+      let saved = NoteKey(row, hasPhoto: !row.text("image").isEmpty)
+      // An export can omit the file while the original note still has its photo.
+      let missingFile = !entry.key.hasPhoto && !entry.note.text("imagePath").isEmpty
+      guard saved == entry.key || (missingFile && saved == NoteKey(entry.note, hasPhoto: true))
+      else { return false }
       available.removeValue(forKey: source)
       report.matched += 1
       return true
@@ -689,13 +704,28 @@ final class ArchiveLegacyRestore {
         continue
       }
       let files = try await photo(image, field: "image")
-      var row = note.subset("content date")
-      row["id"] = .string(id)
-      row[field] = .string(parentID)
-      if coloring { row["user"] = .string(transport.library.userID) }
-      let response = try await transport.mutate(ArchiveTransport.records(collection),
-        multipart: ArchiveTransport.form(row, files: files))
-      guard response.text("id") == id, response.text(field) == parentID else { throw ArchiveError.invalidResponse }
+      func save(_ noteID: String) async throws {
+        var row = note.subset("content date")
+        row["id"] = .string(noteID)
+        row[field] = .string(parentID)
+        if coloring { row["user"] = .string(transport.library.userID) }
+        let response = try await transport.mutate(ArchiveTransport.records(collection),
+          multipart: ArchiveTransport.form(row, files: files))
+        guard response.text("id") == noteID, response.text(field) == parentID
+        else { throw ArchiveError.invalidResponse }
+      }
+      do {
+        try await save(id)
+      } catch let error as APIError {
+        guard case .validation = error, !coloring else { throw error }
+        let owner = PocketBaseFilter.equals(.projectUser, transport.library.userID)
+        let existing = try await transport.rows(collection,
+          filter: "\(PocketBaseFilter.equals(.id, id)) && \(owner)", fields: "id,project", limit: 1)
+        guard let other = existing.first, other.text("id") == id,
+          ArchivePart.isID(other.text("project")), other.text("project") != parentID
+        else { throw error }
+        try await save(copyID(id))
+      }
       if key.hasPhoto && keptCaption {
         report.issue("\(location): Restored the progress photo from \(key.day) in a separate note and kept the earlier caption.")
       }

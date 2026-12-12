@@ -92,11 +92,11 @@ struct ArchivePreparationTests {
     #expect(archive.availableAlbumPaths(in: kit) == ["photos/two.jpg"])
   }
 
-  @Test(arguments: ["none", "evening", "afternoon", "partial", "recovered"])
+  @Test(arguments: ["none", "evening", "afternoon", "partial", "recovered", "original", "copy"])
   @MainActor
   func sameDayRestoreKeepsDistinctPhotosAndSkipsEmptyEntries(existing: String) async throws {
-    let recovered = existing == "recovered"
-    let partial = existing == "partial" || recovered
+    let matchedPartial = ["recovered", "original", "copy"].contains(existing)
+    let partial = existing == "partial" || matchedPartial
     let caption = partial ? "Started" : ""
     let workspace = try ArchiveWorkspace()
     defer { withExtendedLifetime(workspace) {} }
@@ -122,7 +122,9 @@ struct ArchivePreparationTests {
     configuration.protocolClasses = [ArchiveCompatibilityProtocol.self]
     let archive = try #require(review.legacy)
     let recoveredID = ArchiveRecovery.hash("owner\0\(archive.fingerprint)\0photo:project-note:a").prefix(15)
-    let host = "recovery-journal-\(existing)-\(UUID().uuidString).\(recoveredID).example.test"
+    let copyID = ArchiveRecovery.hash("\(recoveredID)\0project00000001").prefix(15)
+    let savedID = existing == "copy" ? copyID : recoveredID
+    let host = "recovery-journal-\(existing)-\(UUID().uuidString).\(savedID).example.test"
     let keychain = KeychainSessionStore(service: host)
     defer { try? keychain.clear() }
     let client = PocketBaseClient(baseURL: URL(string: "https://\(host)")!,
@@ -135,11 +137,11 @@ struct ArchivePreparationTests {
 
     let report = try await restore.run { _, _ in }
     #expect(report.issues.isEmpty)
-    let expected = recovered ? 0 : (existing == "evening" || partial ? 1 : 2)
+    let expected = matchedPartial ? 0 : (existing == "evening" || partial ? 1 : 2)
     #expect(report.warnings == (partial ? 2 : 0))
     #expect(report.notes == expected)
     #expect(report.photos == (partial ? 0 : expected))
-    #expect(report.matched == (existing == "evening" || recovered ? 2 : 1))
+    #expect(report.matched == (existing == "evening" || matchedPartial ? 2 : 1))
     try await library.close(removingData: true)
   }
 
@@ -241,7 +243,15 @@ private final class ArchiveCompatibilityProtocol: URLProtocol, @unchecked Sendab
       status = 200
       body = url.lastPathComponent == "a.jpg" ? "first" : "second"
     case "/api/collections/progress_notes/records" where request.httpMethod == "GET"
-      && url.host?.hasPrefix("recovery-journal-recovered-") == true:
+      && url.host?.hasPrefix("recovery-journal-original-") == true:
+      status = 200
+      body = """
+        {"totalItems":1,"totalPages":1,"items":[{"id":"a","date":"2026-10-01",
+         "content":" Started ","image":"original.jpg"}]}
+        """
+    case "/api/collections/progress_notes/records" where request.httpMethod == "GET"
+      && (url.host?.hasPrefix("recovery-journal-recovered-") == true
+        || url.host?.hasPrefix("recovery-journal-copy-") == true):
       let id = url.host?.split(separator: ".").dropFirst().first ?? ""
       status = 200
       body = """

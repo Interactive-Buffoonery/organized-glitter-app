@@ -101,6 +101,13 @@ partial ZIP after the user edited the recovered photo or deleted a caption.
 If both photo IDs hold text alone, check for another matching photo first,
 then report the unresolved photo instead of overwriting either note.
 
+The original note can still have its photo when the export could not
+fetch it. Match that source ID by day and trimmed caption. When a kit note
+ID is rejected, check whether it belongs to another kit in this account.
+Only then retry with the first 15 hex digits of SHA-256 over the original
+restore ID, a null byte and the destination kit ID. Recognize this ID
+on replay so editing a restored caption does not create another note.
+
 Book covers and page counts also use the online revision check. Compare
 the cover filename for a photo edit, or the original record timestamp when
 a page-count edit can change multiple fields. When a save conflicts, show
