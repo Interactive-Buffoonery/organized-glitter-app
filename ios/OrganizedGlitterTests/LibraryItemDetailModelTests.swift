@@ -483,6 +483,31 @@ struct LibraryItemDetailModelTests {
     try await library.close(removingData: false)
   }
 
+  @Test func bookGridUsesProgressOnlyForRevealedPagesWithoutArtwork() async throws {
+    let library = try localFeatureLibrary()
+    var book = featureBook("book", title: "Mystery garden")
+    book.isMystery = true
+    try await library.store.ingest(.book(book), scope: library.scope)
+    for number in 1...3 {
+      let page = ColoringPageRecord(
+        id: "page-\(number)", book: book.id, pageNumber: number, status: "in_progress",
+        photos: number == 2 ? ["main.png"] : [], revealedSubject: number == 3 ? nil : "Flower",
+        completedAt: nil, startedAt: nil, created: "2026-09-01", updated: "2026-09-01", expand: nil)
+      try await library.store.ingest(.page(page), scope: library.scope)
+      for day in 1...3 {
+        let date = "2026-09-0\(day)"
+        try await library.store.ingestNote(
+          ColoringProgressNoteRecord(
+            id: "note-\(number)-\(day)", user: library.userID, page: page.id, content: "Leaves",
+            date: date, image: day == 3 ? nil : "photo-\(day).png", created: date, updated: date, expand: nil),
+          scope: library.scope)
+      }
+    }
+    let model = LibraryItemDetailModel(item: .book(book), library: library)
+    #expect(await model.load())
+    #expect(model.bookPagePhotoNotes.mapValues(\.recordID) == ["page-1": "note-1-2"])
+  }
+
   @Test func bookPagesFilterAndPaginateFromLocalLibrary() async throws {
     let library = try localFeatureLibrary()
     let book = featureBook("book", title: "Quiet Pages")

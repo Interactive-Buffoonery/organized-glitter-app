@@ -43,6 +43,7 @@ final class LibraryItemDetailModel {
   private(set) var statusSaveRevision = 0
   private var lastStatusOperationID: UUID?
   private(set) var bookPages: [ColoringPageRecord] = []
+  private(set) var bookPagePhotoNotes: [String: ProgressNoteItem] = [:]
   var needsBookPageRefresh = false
   private(set) var canLoadMoreBookPages = false
   private(set) var canLoadMoreProgressNotes = false
@@ -191,6 +192,22 @@ final class LibraryItemDetailModel {
     bookPagesTotalPages = (matching.count + Self.bookPagesPerPage - 1) / Self.bookPagesPerPage
     bookPages = Array(matching.prefix(pagesToShow * Self.bookPagesPerPage))
     canLoadMoreBookPages = bookPagesPage < bookPagesTotalPages
+    let missingArtwork = Set(bookPages.compactMap { page -> String? in
+      guard !page.photos.contains(where: { !$0.isEmpty }),
+        !library.hidesMysteryThumbnail(for: .page(page)) else { return nil }
+      return page.id
+    })
+    var fallback: [String: ProgressNoteItem] = [:]
+    if !missingArtwork.isEmpty {
+      for note in library.coloringPageProgressNotes where missingArtwork.contains(note.page)
+        && note.user == userID && note.image?.nonEmpty != nil
+      {
+        let candidate = ProgressNoteItem.coloring(note)
+        if let current = fallback[note.page], !Self.progressNote(candidate, precedes: current) { continue }
+        fallback[note.page] = candidate
+      }
+    }
+    bookPagePhotoNotes = fallback
   }
 
   func acceptSaved(_ saved: LibraryItem) async {

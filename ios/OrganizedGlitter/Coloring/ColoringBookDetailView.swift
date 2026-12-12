@@ -69,7 +69,9 @@ struct ColoringBookDetailView: View {
                     }
                   )
                 } label: {
-                  ColoringBookPageCard(page: page, isMystery: model.library.isMysteryBook(page.book))
+                  ColoringBookPageCard(
+                    page: page, isMystery: model.library.isMysteryBook(page.book),
+                    progressPhoto: model.bookPagePhotoNotes[page.id])
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("detail.book.page.\(page.id)")
@@ -391,6 +393,7 @@ private struct ColoringBookPageCard: View {
 
   let page: ColoringPageRecord
   let isMystery: Bool
+  let progressPhoto: ProgressNoteItem?
 
   private var presentation: MysteryPagePresentation {
     MysteryPagePresentation(page: page, isMystery: isMystery)
@@ -404,6 +407,7 @@ private struct ColoringBookPageCard: View {
         CoverArtwork(
           item: .page(page),
           url: protectedFiles?.artworkURL(for: .page(page), thumb: ArtworkThumb.gallery)
+            ?? progressPhoto.flatMap { protectedFiles?.photoURL(for: $0, thumb: ArtworkThumb.gallery) }
         )
       }
 
