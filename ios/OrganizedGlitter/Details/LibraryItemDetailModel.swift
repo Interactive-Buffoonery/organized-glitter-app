@@ -82,7 +82,6 @@ final class LibraryItemDetailModel {
   private(set) var bookPages: [ColoringPageRecord] = []
   private(set) var pageLocation: BookPageLocation?
   var isEditingTitle = false
-  var editingNoteIDs = Set<String>()
   private(set) var bookPagePhotoNotes: [String: ProgressNoteItem] = [:]
   var needsBookPageRefresh = false
   private(set) var canLoadMoreBookPages = false
@@ -148,7 +147,6 @@ final class LibraryItemDetailModel {
       switch item {
       case .diamond(let project):
         projectProgressNotes(projectID: project.id, pagesToShow: max(progressNotesPage, 1))
-        editingNoteIDs.formIntersection(progressNotes.map(\.recordID))
       case .book(let book):
         let pagesToShow = preservingLoadedBookPages ? max(bookPagesPage, 1) : 1
         projectBookPages(bookID: book.id, pagesToShow: pagesToShow)
@@ -161,7 +159,6 @@ final class LibraryItemDetailModel {
         }
         pageLocation = BookPageLocation(page: page, items: library.items, userID: userID)
         pageProgressNotes(pageID: page.id, pagesToShow: max(progressNotesPage, 1))
-        editingNoteIDs.formIntersection(progressNotes.map(\.recordID))
       }
       return true
     } catch APIError.cancelled {
@@ -522,7 +519,9 @@ final class LibraryItemDetailModel {
     }
   }
 
-  func updateProgressNote(_ note: ProgressNoteItem, content: String, date: Date) async -> String? {
+  func updateProgressNote(
+    _ note: ProgressNoteItem, content: String, date: Date, photo: ProcessedDetailPhoto? = nil
+  ) async -> String? {
     guard let current = progressNotes.first(where: { $0.id == note.id }) else {
       return "This note is unavailable. Refresh and try again."
     }
@@ -531,7 +530,11 @@ final class LibraryItemDetailModel {
       guard current.content == note.content else {
         return "The caption changed. Copy your draft and reopen this note to review the latest text."
       }
-      fields["content"] = content.trimmingCharacters(in: .whitespacesAndNewlines)
+      let caption = content.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !caption.isEmpty || current.image?.nonEmpty != nil || photo != nil else {
+        return "Add a caption or a photo to keep this note."
+      }
+      fields["content"] = caption
     }
     let day = DetailDateOnly.string(from: date)
     if day != String(note.date.prefix(10)) {
@@ -539,6 +542,12 @@ final class LibraryItemDetailModel {
         return "The date changed. Reopen this note to review the latest date."
       }
       fields["date"] = day
+    }
+    if let photo {
+      return await saveProgressNote(note, action: "edit") {
+        guard current.image?.nonEmpty == note.image?.nonEmpty else { throw NotePhotoError.changed }
+        return try await library.updateNotePhoto(note, fields: fields, photo: photo)
+      }
     }
     guard !fields.isEmpty else { return nil }
     return await updateProgressNote(note, fields: fields, action: "edit")
@@ -560,26 +569,40 @@ final class LibraryItemDetailModel {
   private func updateProgressNote(
     _ note: ProgressNoteItem, fields: some Encodable & Sendable, action: String
   ) async -> String? {
+    await saveProgressNote(note, action: action) {
+      switch note {
+      case .diamond:
+        let updated: DiamondProgressNoteRecord = try await library.updateOnline(
+          collection: note.collection, id: note.recordID, body: fields)
+        return .diamond(updated)
+      case .coloring:
+        let updated: ColoringProgressNoteRecord = try await library.updateOnline(
+          collection: note.collection, id: note.recordID, body: fields)
+        return .coloring(updated)
+      }
+    }
+  }
+
+  private func saveProgressNote(
+    _ note: ProgressNoteItem, action: String, write: () async throws -> ProgressNoteItem
+  ) async -> String? {
     guard !isMutating, unresolvedWriteState == nil,
       progressNotes.contains(where: { $0.id == note.id })
     else { return "This note is unavailable. Refresh and try again." }
     isMutating = true
     defer { isMutating = false }
     do {
-      let saved: ProgressNoteItem
-      switch note {
-      case .diamond:
-        let updated: DiamondProgressNoteRecord = try await library.updateOnline(
-          collection: note.collection, id: note.recordID, body: fields)
-        saved = .diamond(updated)
-      case .coloring:
-        let updated: ColoringProgressNoteRecord = try await library.updateOnline(
-          collection: note.collection, id: note.recordID, body: fields)
-        saved = .coloring(updated)
-      }
+      let saved = try await write()
       mergeProgressNote(saved)
       mutationErrorMessage = nil
       return nil
+    } catch NotePhotoError.changed {
+      await refresh()
+      return "This note changed. Your photo wasn’t uploaded. Reopen the note to review the latest version."
+    } catch NotePhotoError.checkFailed {
+      return "The current photo couldn’t be checked. Connect and try again."
+    } catch let error as LibrarySessionError {
+      return error.errorDescription
     } catch let error as APIError where error.leavesWriteUncertain {
       unresolvedNoteAction = action
       unresolvedWriteState = .needsRefresh
@@ -637,7 +660,7 @@ final class LibraryItemDetailModel {
   }
 
   func useProgressPhoto(_ selection: ProgressPhotoSelection) async -> String? {
-    guard !isMutating, unresolvedWriteState == nil, editingNoteIDs.isEmpty,
+    guard !isMutating, unresolvedWriteState == nil,
       let entry = progressPhotoNotes.first(where: { $0.recordID == selection.payload.noteId }),
       ProgressPhotoSelection(item: item, note: entry, userID: userID) == selection else {
       return "These photos have changed. Refresh and choose a photo again."

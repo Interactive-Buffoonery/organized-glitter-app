@@ -384,7 +384,7 @@ struct ColoringPageDetailView: View {
         }
       }
       .disabledWhileFormPresented(formDrawer, or: revealControlsDisabled || showingMediumPicker
-        || model.isEditingTitle || !model.editingNoteIDs.isEmpty || selectedItem != nil
+        || model.isEditingTitle || selectedItem != nil
         || logEditor != nil || model.errorMessage != nil)
     } else {
       Text(subtitle)

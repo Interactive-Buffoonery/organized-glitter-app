@@ -977,6 +977,34 @@ actor PocketBaseClient {
     authentication?.user.id == userID
   }
 
+  func progressNote(
+    matching original: ProgressNoteItem, userID: String, uploading form: PocketBaseMultipartForm? = nil
+  ) async throws -> ProgressNoteItem {
+    guard isAuthenticated(as: userID) else { throw APIError.unauthenticated }
+    let generation = sessionGeneration
+    let path = "/api/collections/\(original.collection)/records/\(original.recordID)"
+    let body = try form.map { try PocketBaseRequestBody(multipart: $0) }
+    let note: ProgressNoteItem
+    switch original {
+    case .diamond:
+      note = .diamond(try await requestEncoded(
+        path: path, method: form == nil ? "GET" : "PATCH", body: body, canRefreshAuthentication: form == nil))
+    case .coloring:
+      note = .coloring(try await requestEncoded(
+        path: path, method: form == nil ? "GET" : "PATCH", body: body, canRefreshAuthentication: form == nil))
+    }
+    guard generation == sessionGeneration, isAuthenticated(as: userID) else { throw APIError.cancelled }
+    guard note.recordID == original.recordID else { throw APIError.decoding }
+    switch (original, note) {
+    case (.diamond(let before), .diamond(let after)) where before.project == after.project:
+      return note
+    case (.coloring(let before), .coloring(let after))
+      where before.page == after.page && before.user == userID && after.user == userID:
+      return note
+    default: throw APIError.decoding
+    }
+  }
+
   func copyProgressPhoto<Record: Decodable & Sendable>(
     _ selection: ProgressPhotoSelection, userID: String
   ) async throws -> Record {

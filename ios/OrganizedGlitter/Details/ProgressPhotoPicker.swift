@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Preview exactly the note and current artwork that the server will check.
 struct ProgressPhotoPicker: View {
+  @Environment(FormDrawer.self) private var formDrawer
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.connectionAvailable) private var connectionAvailable
   @Environment(\.theme) private var theme
@@ -16,7 +17,7 @@ struct ProgressPhotoPicker: View {
 
   private var canSave: Bool {
     enabled && connectionAvailable && !isSaving && !model.isMutating
-      && model.unresolvedWriteState == nil && model.editingNoteIDs.isEmpty
+      && model.unresolvedWriteState == nil && !formDrawer.isPresenting
   }
 
   var body: some View {
