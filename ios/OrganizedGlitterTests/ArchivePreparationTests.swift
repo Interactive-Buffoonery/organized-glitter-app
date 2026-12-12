@@ -4,6 +4,46 @@ import Testing
 @testable import OrganizedGlitter
 
 struct ArchivePreparationTests {
+  @Test(arguments: [false, true])
+  @MainActor
+  func interruptedRestoreRequiresTheSamePhotosInOrder(reversed: Bool) async throws {
+    let workspace = try ArchiveWorkspace()
+    defer { withExtendedLifetime(workspace) {} }
+    let url = workspace.url.appending(path: "library.zip")
+    let writer = try ArchiveZIPWriter(url: url)
+    try writer.add("manifest.json", Data("""
+      {"source":"organized-glitter","schemaVersion":5,"diamondProjects":[
+        {"ref":"project:kit","oldId":"kit","title":"Garden","status":"stash",
+         "tags":[],"progressNotes":[],"albumPhotoPaths":["photos/a.jpg","photos/b.jpg"]}],
+       "coloringBooks":[],"warnings":[],"files":[]}
+      """.utf8))
+    try writer.add("photos/a.jpg", Data((reversed ? "second" : "first").utf8))
+    try writer.add("photos/b.jpg", Data((reversed ? "first" : "second").utf8))
+    try writer.finish()
+    let review = try PreparedArchives(urls: [url])
+    defer { withExtendedLifetime(review) {} }
+    let archive = try #require(review.legacy)
+    let file = try #require(review.files.first)
+
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [ArchiveCompatibilityProtocol.self]
+    let host = "recovery-\(UUID().uuidString).example.test"
+    let client = PocketBaseClient(baseURL: URL(string: "https://\(host)")!,
+      sessionStore: KeychainSessionStore(service: host), urlSession: URLSession(configuration: configuration))
+    await client.prepareOfflineSession(StoredSession(token: "fixture", userID: "owner"))
+    let library = LibrarySession(client: client, userID: "owner", store: try LocalLibraryStore.inMemory())
+    let recovery = try ArchiveRecovery(scope: library.scope, fingerprint: archive.fingerprint)
+    try recovery.save("project:kit", .init(id: "project00000001", archiveCreated: true, confirmed: false))
+    let restore = ArchiveLegacyRestore(transport: ArchiveTransport(library: library), archive: archive,
+      zip: file.zip, selection: ArchiveLegacySelection(diamonds: true, coloring: false))
+    let report = try await restore.run { _, _ in }
+
+    #expect(try recovery.read("project:kit")?.confirmed == !reversed)
+    #expect(report.matched == (reversed ? 0 : 1))
+    #expect(report.issues.contains { $0.contains("Garden") } == reversed)
+    try await library.close(removingData: true)
+  }
+
   @Test func webBackupTracksMissingAlbumPhotosBeforeRestore() throws {
     let source = try ArchiveWorkspace()
     defer { withExtendedLifetime(source) {} }
@@ -102,6 +142,18 @@ private final class ArchiveCompatibilityProtocol: URLProtocol, @unchecked Sendab
     let status: Int
     let body: String
     switch url.path {
+    case "/api/collections/projects/records" where url.host?.hasPrefix("recovery-") == true:
+      status = 200
+      body = """
+        {"totalItems":1,"totalPages":1,"items":[{"id":"project00000001","user":"owner",
+         "title":"Garden","album":["a.jpg","b.jpg"]}]}
+        """
+    case "/api/files/token":
+      status = 200
+      body = #"{"token":"file-access"}"#
+    case "/api/files/projects/project00000001/a.jpg", "/api/files/projects/project00000001/b.jpg":
+      status = 200
+      body = url.lastPathComponent == "a.jpg" ? "first" : "second"
     case "/api/collections/users/auth-with-password":
       status = 200
       body = #"{"token":"fixture-token","record":{"id":"owner","verified":true}}"#
