@@ -14,8 +14,11 @@ after iOS 26 require availability checks.
 - `BackendContract.json` pins the backend source contract used for integration
   validation.
 
-The application does not own backend schema or server behavior. Those remain in
-`Interactive-Buffoonery/organized-glitter-web`.
+The web repository owns the schema, hooks and migrations. The native source
+pin for PocketBase 0.43.0 was checked with the Swift client against a
+disposable database using the schema and hooks at `6d63ba09`. The web
+upgrade check exercised the 14 migrations from `dd61349a` separately.
+Verify production deployment again before release.
 
 ## Data policy
 

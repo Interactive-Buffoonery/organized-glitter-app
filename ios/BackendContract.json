@@ -1,6 +1,6 @@
 {
   "backendRepository": "Interactive-Buffoonery/organized-glitter-web",
-  "backendCommit": "dd61349a141c0e020b7cf7c94b7531eba6973e69",
-  "pocketBaseVersion": "0.40.5",
-  "schemaSha256": "9f30a44914ef0f0aec5b3a00881a45a902c5c6e351456a47f3b0896bb59c80c3"
+  "backendCommit": "6d63ba09e5445e9e09839a87f878575089d547ef",
+  "pocketBaseVersion": "0.43.0",
+  "schemaSha256": "395286709b5a86abfb22cd1568377eaf205d5680bae074ee375d556e8eb00368"
 }
