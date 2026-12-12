@@ -50,7 +50,7 @@ struct DiamondProjectDetailView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("detail.specs")
           }
-          DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
+          DetailHeaderRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
           DetailNotes(
             heading: "Notes about this kit", source: project.generalNotes,
@@ -60,7 +60,8 @@ struct DiamondProjectDetailView: View {
           ProgressNotesSection(
             model: model, onCollectionChanged: onCollectionChanged,
             logEditor: $logEditor,
-            onReveal: { proxy.scrollTo($0, anchor: .center) })
+            onReveal: { proxy.scrollTo($0, anchor: .center) },
+            canUseProgressPhoto: !model.albumUnavailable)
             .detailSectionBreak()
 
           DetailAboutSection(item: "kit", isDisabled: model.isMutating, edit: onEdit) {
@@ -121,7 +122,7 @@ struct DiamondProjectDetailView: View {
         DetailStatusMenu<DiamondStatus>(
           current: project.status, model: model, onCollectionChanged: onCollectionChanged)
       } photos: {
-        CoverAlbumLink(projectID: project.id, library: model.library)
+        CoverAlbumLink(projectID: project.id, model: model, onCollectionChanged: onCollectionChanged)
       }
     } tools: {
       specs()

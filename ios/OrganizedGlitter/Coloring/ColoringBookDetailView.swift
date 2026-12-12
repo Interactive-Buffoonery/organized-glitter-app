@@ -35,7 +35,7 @@ struct ColoringBookDetailView: View {
       VStack(alignment: .leading, spacing: 18) {
         bookHeader(proxy, hasDetails: hasDetails)
 
-        DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
+        DetailHeaderRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
         DetailNotes(
           heading: "Notes about this book", source: book.notes,

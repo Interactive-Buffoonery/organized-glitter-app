@@ -127,7 +127,7 @@ struct ColoringPageDetailView: View {
               pageNumber: page.pageNumber, model: model, undo: undo, onCollectionChanged: onCollectionChanged)
               .disabled(hasMediumRecovery)
           }
-          DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
+          DetailHeaderRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
           if mystery.isMystery && !mystery.isRevealed {
             VStack(alignment: .leading, spacing: 12) {
@@ -157,6 +157,9 @@ struct ColoringPageDetailView: View {
             photoHeader
             if !photos.isEmpty {
               DetailPhotoGallery(photos: photos, actions: galleryPhotoActions)
+            }
+            if showsProgressPhotoChoice {
+              ProgressPhotoPicker(model: model, enabled: photoActionsEnabled, didSave: onCollectionChanged)
             }
 
             if isPreparingPhoto {
@@ -281,7 +284,8 @@ struct ColoringPageDetailView: View {
           ProgressNotesSection(
             model: model, onCollectionChanged: onCollectionChanged,
             logEditor: $logEditor,
-            onReveal: { proxy.scrollTo($0, anchor: .center) })
+            onReveal: { proxy.scrollTo($0, anchor: .center) },
+            canUseProgressPhoto: showsProgressPhotoChoice && photoActionsEnabled)
             .detailSectionBreak()
 
           DetailLoadError(model: model)
@@ -491,6 +495,10 @@ struct ColoringPageDetailView: View {
         AccessibilityNotification.Announcement("Answer hidden").post()
       }
     }
+  }
+
+  private var showsProgressPhotoChoice: Bool {
+    pendingPhoto == nil && !hasMediumRecovery && (!mystery.isMystery || mystery.isRevealed)
   }
 
   private var photoActionsEnabled: Bool {

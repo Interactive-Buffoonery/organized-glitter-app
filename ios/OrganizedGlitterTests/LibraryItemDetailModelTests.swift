@@ -507,6 +507,38 @@ struct LibraryItemDetailModelTests {
     #expect(model.progressNotes.first?.recordID == "created-coloring-note")
   }
 
+  @Test func lostProgressPhotoResponseRequiresReviewingTheNewCover() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [LostNoteURLProtocol.self]
+    let client = PocketBaseClient(
+      baseURL: URL(string: "https://lost-cover.example.test")!,
+      sessionStore: KeychainSessionStore(service: "LostCoverTests.\(UUID().uuidString)"),
+      urlSession: URLSession(configuration: configuration))
+    await client.prepareOfflineSession(.init(token: "fixture-token", userID: "feature-user"))
+    let library = LibrarySession(client: client, userID: "feature-user", store: try LocalLibraryStore.inMemory())
+    let project = featureProject("project", title: "Moon Garden")
+    try await library.store.ingest(.diamond(project), scope: library.scope)
+    try await library.store.ingestNote(
+      DiamondProgressNoteRecord(
+        id: "moon", project: "project", content: "Half finished", date: "2026-09-01",
+        image: "moon.jpg", created: "2026-09-01", updated: "2026-09-01", expand: nil),
+      scope: library.scope)
+    let model = LibraryItemDetailModel(item: .diamond(project), library: library)
+    try #require(await model.load())
+    let note = try #require(model.progressPhotoNotes.first)
+    let choice = try #require(ProgressPhotoSelection(item: model.item, note: note, userID: library.userID))
+
+    let message = await model.useProgressPhoto(choice)
+    #expect(message == "We couldn’t confirm the change. Check the refreshed cover and album before trying again.")
+    #expect(model.unresolvedWriteState == .refreshed)
+    guard case .diamond(let saved) = model.item else { Issue.record("Expected a kit"); return }
+    #expect(saved.image == "saved-cover.jpg")
+    #expect(!(await model.setStatus("progress")))
+    await model.clearUnresolvedWriteRecovery()
+    #expect(model.unresolvedWriteState == nil)
+    try await library.close(removingData: false)
+  }
+
   @Test func progressNotesKeepLoadedPagesAfterReloadsAndSaves() async throws {
     let library = try localFeatureLibrary()
     let project = featureProject("project", title: "Moon Garden")
@@ -675,6 +707,27 @@ private final class LostNoteURLProtocol: URLProtocol, @unchecked Sendable {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
+    if request.url?.host == "lost-cover.example.test" {
+      let kit = """
+        {"id":"project","user":"feature-user","title":"Moon Garden","status":"wishlist",
+         "kit_category":"full","created":"2026-09-01","updated":"2026-09-02","album":[],"revision":1,
+         "image":"saved-cover.jpg"}
+        """
+      switch request.url?.path {
+      case "/api/collections/projects/records/project":
+        respond(kit.replacingOccurrences(of: "saved-cover.jpg", with: ""))
+      case "/api/detail/kit/project/progress-photo":
+        client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+      case "/api/mobile/sync/snapshot":
+        respond("""
+          {"version":1,"projects":[\(kit)],"coloringBooks":[],"coloringPages":[],"coloringPageProgressNotes":[],
+           "progressNotes":[{"id":"moon","project":"project","content":"Half finished","date":"2026-09-01",
+           "image":"moon.jpg","created":"2026-09-01","updated":"2026-09-01"}]}
+          """)
+      default: client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+      }
+      return
+    }
     if request.httpMethod == "PATCH", request.url?.path == "/api/collections/progress_notes/records/note-edit",
       let patch = try? JSONDecoder().decode([String: String].self, from: request.bodyData) {
       // Each request races with an edit to the other field.

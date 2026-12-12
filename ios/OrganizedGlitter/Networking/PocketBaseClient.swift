@@ -977,6 +977,18 @@ actor PocketBaseClient {
     authentication?.user.id == userID
   }
 
+  func copyProgressPhoto<Record: Decodable & Sendable>(
+    _ selection: ProgressPhotoSelection, userID: String
+  ) async throws -> Record {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    let generation = sessionGeneration
+    let saved: Record = try await request(
+      path: "/api/detail/\(selection.kind.rawValue)/\(selection.parentID)/progress-photo",
+      method: "POST", body: selection.payload, canRefreshAuthentication: false)
+    guard sessionGeneration == generation, isAuthenticated(as: userID) else { throw APIError.cancelled }
+    return saved
+  }
+
   func setMainPagePhoto(pageID: String, filename: String, userID: String) async throws -> ColoringPageRecord {
     guard isAuthenticated(as: userID) else { throw APIError.cancelled }
     struct Body: Encodable { let filename: String }

@@ -890,7 +890,37 @@ final class LibrarySession {
     photoRecoveryRecords.remove(LocalRecordKey(kind: .page, id: id))
   }
 
-  func changePagePhoto(id: String, filename: String, setMain: Bool) async throws -> ColoringPageRecord {
+  func copyProgressPhotoToCover(_ selection: ProgressPhotoSelection) async throws -> DiamondProjectRecord {
+    guard selection.kind == .kit else { throw APIError.conflict }
+    let id = selection.parentID
+    do {
+      try await beginOnlineWrite()
+      defer { endOnlineWrite() }
+      let reserved = try await reserveOnlineRecord(collection: "projects", id: id)
+      defer { onlineRecords.subtract(reserved) }
+      guard localWrites == 0 else { throw LibrarySessionError.pendingChanges }
+      let current = try await client.coverAlbum(projectID: id, userID: userID)
+      guard let existing = current.album else { throw CoverAlbumError.unavailable }
+      guard current.image == selection.payload.expectedPhoto else { throw APIError.conflict }
+      guard current.image.isEmpty || existing.count < CoverAlbumCommand.albumLimit else {
+        throw CoverAlbumError.full
+      }
+      try checkWritable()
+      let saved: DiamondProjectRecord = try await client.copyProgressPhoto(selection, userID: userID)
+      try checkActive()
+      guard saved.id == id, saved.user == userID, let name = saved.image?.nonEmpty,
+        name != current.image else { throw APIError.decoding }
+      try await acceptOnline(saved)
+      return saved
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  func changePagePhoto(
+    id: String, filename: String, setMain: Bool, copy: ProgressPhotoSelection? = nil
+  ) async throws -> ColoringPageRecord {
     var markedForReview = false
     var serverAccepted = false
     do {
@@ -904,11 +934,21 @@ final class LibrarySession {
       defer { onlineRecords.subtract(reserved) }
       guard localWrites == 0 else { throw LibrarySessionError.pendingChanges }
       let current: ColoringPageRecord = try record(collection: "coloring_pages", id: id)
-      guard current.photos.contains(filename) else { throw APIError.conflict }
+      if let copy {
+        guard setMain, copy.kind == .page, copy.parentID == id, filename == copy.payload.filename,
+          copy.payload.expectedPhoto == (current.photos.first ?? "") else { throw APIError.conflict }
+      } else if !current.photos.contains(filename) {
+        throw APIError.conflict
+      }
       try await requirePhotoReview(id: id)
       markedForReview = true
       let saved: ColoringPageRecord
-      if setMain {
+      if let copy {
+        saved = try await client.copyProgressPhoto(copy, userID: userID)
+        guard let first = saved.photos.first, first != copy.payload.expectedPhoto else {
+          throw APIError.decoding
+        }
+      } else if setMain {
         saved = try await client.setMainPagePhoto(pageID: id, filename: filename, userID: userID)
       } else {
         saved = try await client.removePagePhoto(pageID: id, filename: filename, userID: userID)

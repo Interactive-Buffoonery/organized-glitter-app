@@ -95,6 +95,51 @@ struct PagePhotoActionTests {
     try await library.close(removingData: false)
   }
 
+  @Test func copyingProgressPhotoKeepsThePreviousMainAndNewAttachments() async throws {
+    let (library, model) = try await setup()
+    try await library.store.ingestNote(
+      ColoringProgressNoteRecord(
+        id: "rose", user: library.userID, page: "page", content: "Leaves",
+        date: "2026-09-01", image: "leaves.jpg", created: "2026-09-01", updated: "2026-09-01", expand: nil),
+      scope: library.scope)
+    try #require(await model.load())
+    let note = try #require(model.progressPhotoNotes.first)
+    let choice = try #require(ProgressPhotoSelection(item: model.item, note: note, userID: library.userID))
+    PhotoActionURLProtocol.files.append("other-device.jpg")
+
+    #expect(await model.useProgressPhoto(choice) == nil)
+    #expect(PhotoActionURLProtocol.mutations.map(\.httpMethod) == ["POST"])
+    #expect(PhotoActionURLProtocol.mutations.first?.url?.path == "/api/detail/page/page/progress-photo")
+    #expect(PhotoActionURLProtocol.bodies.first == [
+      "noteId": "rose", "filename": "leaves.jpg", "expectedPhoto": "first.jpg",
+    ])
+    let page: ColoringPageRecord = try library.record(collection: "coloring_pages", id: "page")
+    #expect(page.photos == ["copied.jpg", "first.jpg", "second.jpg", "other-device.jpg"])
+    #expect(!library.photoReviewRequired(id: "page"))
+    try await library.close(removingData: false)
+  }
+
+  @Test func replacingANotePhotoInvalidatesItsPreview() async throws {
+    let (library, model) = try await setup()
+    func savePhoto(_ name: String, updated: String) async throws {
+      try await library.store.ingestNote(
+        ColoringProgressNoteRecord(
+          id: "rose", user: library.userID, page: "page", content: "Leaves",
+          date: "2026-09-01", image: name, created: "2026-09-01", updated: updated, expand: nil),
+        scope: library.scope)
+      try #require(await model.load())
+    }
+
+    try await savePhoto("leaves.jpg", updated: "2026-09-01")
+    let note = try #require(model.progressPhotoNotes.first)
+    let choice = try #require(ProgressPhotoSelection(item: model.item, note: note, userID: library.userID))
+    try await savePhoto("flowers.jpg", updated: "2026-09-02")
+
+    #expect(await model.useProgressPhoto(choice) == "These photos have changed. Refresh and choose a photo again.")
+    #expect(PhotoActionURLProtocol.mutations.isEmpty)
+    try await library.close(removingData: false)
+  }
+
   @Test func mainPromotionPreservesNewServerAttachmentsAndCommitsLocally() async throws {
     let (library, model) = try await setup()
     PhotoActionURLProtocol.files.append("other-device.jpg")
@@ -307,7 +352,9 @@ private final class PhotoActionURLProtocol: URLProtocol, @unchecked Sendable {
     let data = request.bodyData
     let body = (try? JSONSerialization.jsonObject(with: data)) as? NSDictionary ?? [:]
     Self.bodies.append(body)
-    if request.httpMethod == "POST", let filename = body["filename"] as? String {
+    if request.url?.path == "/api/detail/page/page/progress-photo" {
+      Self.files.insert("copied.jpg", at: 0)
+    } else if request.httpMethod == "POST", let filename = body["filename"] as? String {
       guard Self.files.contains(filename) else { respond(["message": "Photo list changed"], status: 409); return }
       Self.files = [filename] + Self.files.filter { $0 != filename }
     } else if let removed = body["photos-"] as? [String] {

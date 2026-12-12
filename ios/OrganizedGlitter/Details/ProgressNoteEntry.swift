@@ -18,6 +18,8 @@ struct ProgressNoteEntry: View {
   var onDelete: (() async -> String?)? = nil
   var onRemovePhoto: ((ProgressNoteItem) async -> String?)? = nil
   var onEditingChanged: ((Bool) -> Void)?
+  var photoChoice: ProgressPhotoSelection?
+  var onUsePhoto: ((ProgressPhotoSelection) async -> String?)?
   var actionsDisabled = false
   var embeddedInJournal = false
   var maxPhotoHeight: CGFloat?
@@ -26,9 +28,20 @@ struct ProgressNoteEntry: View {
   @State private var draftContent = ""
   @State private var draftDay = ""
   @State private var isSaving = false
-  private enum DestructiveAction: Equatable { case removePhoto(ProgressNoteItem), deleteNote }
-  @State private var confirmation: DestructiveAction?
+  private enum NoteAction: Equatable {
+    case copy(ProgressPhotoSelection), removePhoto(ProgressNoteItem), deleteNote
+  }
+  @State private var confirmation: NoteAction?
+  @State private var photoResult: String?
   @State private var errorMessage: String?
+
+  private var confirmationTitle: String {
+    switch confirmation {
+    case .copy(let choice): return choice.title + "?"
+    case .deleteNote: return deleteTitle
+    default: return "Remove this photo?"
+    }
+  }
 
   private var isEditing: Bool { editingNote != nil }
 
@@ -74,11 +87,15 @@ struct ProgressNoteEntry: View {
     .onChange(of: isEditing) { _, editing in onEditingChanged?(editing) }
     .frame(maxWidth: .infinity, alignment: .leading)
     .confirmationDialog(
-      confirmation == .deleteNote ? deleteTitle : "Remove this photo?",
+      confirmationTitle,
       isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
       titleVisibility: .visible, presenting: confirmation
     ) { action in
       switch action {
+      case .copy(let selection):
+        Button(selection.title) { Task { await copyPhoto(selection) } }
+          .disabled(actionsDisabled || isSaving || selection != photoChoice)
+          .accessibilityIdentifier("progressNote.confirmUsePhoto")
       case .removePhoto(let selected):
         Button("Remove photo", role: .destructive) { Task { await removePhoto(selected) } }
           .disabled(actionsDisabled || isSaving || !canRemovePhoto)
@@ -89,6 +106,7 @@ struct ProgressNoteEntry: View {
       }
     } message: { action in
       switch action {
+      case .copy(let choice): Text(choice.explanation)
       case .removePhoto: Text("The progress note will stay in your journal.")
       case .deleteNote: Text("This progress note will be removed from your account.")
       }
@@ -126,7 +144,7 @@ struct ProgressNoteEntry: View {
     if photoURL != nil && !isEditing {
       VStack(alignment: .leading, spacing: 0) {
         photoButton
-        if captionSource != nil || errorMessage != nil {
+        if captionSource != nil || photoResult != nil || errorMessage != nil {
           VStack(alignment: .leading, spacing: 8) { caption }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -149,6 +167,12 @@ struct ProgressNoteEntry: View {
       Menu {
         if onSave != nil {
           Button("Edit note", systemImage: "pencil") { beginEditing() }
+        }
+        if let photoChoice, onUsePhoto != nil {
+          Button(photoChoice.title, systemImage: "photo.on.rectangle") {
+            confirmation = .copy(photoChoice)
+          }
+          .accessibilityIdentifier("progressNote.usePhoto")
         }
         if canRemovePhoto {
           Button("Remove photo", systemImage: "photo.badge.minus", role: .destructive) {
@@ -233,6 +257,17 @@ struct ProgressNoteEntry: View {
         .foregroundStyle(theme.pageSecondaryForeground)
     }
 
+    if let photoResult, errorMessage == nil {
+      Label(photoResult, systemImage: "checkmark")
+        .font(.karla(.subheadline))
+        .foregroundStyle(theme.pageAction)
+        .accessibilityIdentifier("progressNote.photoUpdated")
+        .task {
+          do { try await Task.sleep(for: .seconds(4)) } catch { return }
+          self.photoResult = nil
+        }
+    }
+
     if let errorMessage {
       AccessibleErrorLabel(message: errorMessage)
     }
@@ -308,6 +343,18 @@ struct ProgressNoteEntry: View {
     if errorMessage == nil { self.editingNote = nil }
   }
 
+  private func copyPhoto(_ selection: ProgressPhotoSelection) async {
+    guard let onUsePhoto, selection == photoChoice, !actionsDisabled, !isSaving else { return }
+    isSaving = true
+    defer { isSaving = false }
+    photoResult = nil
+    errorMessage = await onUsePhoto(selection)
+    guard errorMessage == nil else { return }
+    let result = selection.kind == .kit ? "Cover updated" : "Main photo updated"
+    photoResult = result
+    UIAccessibility.post(notification: .announcement, argument: result)
+  }
+
   private func removePhoto(_ selected: ProgressNoteItem) async {
     guard let onRemovePhoto, !actionsDisabled, !isSaving, canRemovePhoto else { return }
     isSaving = true
@@ -340,6 +387,7 @@ struct ProgressNotesSection: View {
   @Binding var logEditor: LibraryItemDetailModel?
   var onOpenPhoto: ((ProgressNoteItem) -> Void)? = nil
   var onReveal: ((String) -> Void)? = nil
+  var canUseProgressPhoto = true
 
   @State private var revealedNoteID: String?
   @State private var highlightedNoteID: String?
@@ -389,6 +437,13 @@ struct ProgressNotesSection: View {
                   if editing { model.editingNoteIDs.insert(note.recordID) }
                   else { model.editingNoteIDs.remove(note.recordID) }
                 },
+                photoChoice: canUseProgressPhoto && model.editingNoteIDs.isEmpty
+                  ? ProgressPhotoSelection(item: model.item, note: note, userID: model.userID) : nil,
+                onUsePhoto: { selection in
+                  let error = await model.useProgressPhoto(selection)
+                  if error == nil { await onCollectionChanged() }
+                  return error
+                },
                 actionsDisabled: !connectionAvailable || model.isMutating || model.unresolvedWriteState != nil
               )
               .savedEntryReveal(
@@ -408,7 +463,7 @@ struct ProgressNotesSection: View {
           .accessibilityIdentifier("detail.progress.loadMore")
         }
         if logEditor !== model, !model.unresolvedStatusWrite,
-          !model.unresolvedPhotoAction, !model.unresolvedPagePhotoUpload {
+          !model.unresolvedPhotoAction, !model.unresolvedPagePhotoUpload, !model.unresolvedCoverWrite {
           recovery
         }
       }

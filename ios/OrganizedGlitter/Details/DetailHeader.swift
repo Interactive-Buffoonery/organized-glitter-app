@@ -314,7 +314,7 @@ enum DetailStatusAppearance {
   }
 }
 
-struct DetailStatusRecovery: View {
+struct DetailHeaderRecovery: View {
   let model: LibraryItemDetailModel
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
@@ -322,14 +322,15 @@ struct DetailStatusRecovery: View {
     if let message = model.editErrorMessage {
       AccessibleErrorLabel(message: message)
     }
-    if model.unresolvedStatusWrite {
+    if model.unresolvedStatusWrite || model.unresolvedCoverWrite {
+      let cover = model.unresolvedCoverWrite
       VStack(alignment: .leading, spacing: 8) {
         if let message = model.mutationErrorMessage {
           AccessibleErrorLabel(message: message)
         }
         switch model.unresolvedWriteState {
         case .needsRefresh:
-          Button("Refresh status") {
+          Button(cover ? "Refresh cover" : "Refresh status") {
             Task {
               if await model.refreshUnresolvedWriteStatus() {
                 await onCollectionChanged()
@@ -337,12 +338,12 @@ struct DetailStatusRecovery: View {
             }
           }
           .disabled(model.isMutating)
-          .accessibilityIdentifier("detail.status.refresh")
+          .accessibilityIdentifier(cover ? "detail.cover.refresh" : "detail.status.refresh")
         case .refreshed:
-          Button("Done reviewing status") {
+          Button(cover ? "Done reviewing cover" : "Done reviewing status") {
             Task { await model.clearUnresolvedWriteRecovery() }
           }
-          .accessibilityIdentifier("detail.status.reviewed")
+          .accessibilityIdentifier(cover ? "detail.cover.reviewed" : "detail.status.reviewed")
         case nil:
           EmptyView()
         }
