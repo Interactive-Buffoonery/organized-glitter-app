@@ -182,15 +182,27 @@ final class LibraryItemDetailModel {
     canLoadMoreProgressNotes = progressNotesPage < progressNotesTotalPages
   }
 
-  private func projectBookPages(bookID: String, pagesToShow: Int) {
+  func revealBookPageIfFilteredOut(_ pageID: String) -> Bool {
+    guard case .book(let book) = item, let status = bookPageFilter.status else { return false }
+    for case .page(let page) in library.items where page.id == pageID && page.book == book.id {
+      guard page.status != status else { return false }
+      bookPageFilter = .all
+      projectBookPages(bookID: book.id, pagesToShow: bookPagesPage, including: pageID)
+      return true
+    }
+    return false
+  }
+
+  private func projectBookPages(bookID: String, pagesToShow: Int, including pageID: String? = nil) {
     let matching = library.items.compactMap { item -> ColoringPageRecord? in
       guard case .page(let page) = item, page.book == bookID,
         bookPageFilter.status == nil || page.status == bookPageFilter.status else { return nil }
       return page
     }.sorted { $0.pageNumber == $1.pageNumber ? $0.id < $1.id : $0.pageNumber < $1.pageNumber }
-    bookPagesPage = pagesToShow
+    let target = pageID.flatMap { id in matching.firstIndex { $0.id == id } } ?? 0
+    bookPagesPage = max(pagesToShow, target / Self.bookPagesPerPage + 1)
     bookPagesTotalPages = (matching.count + Self.bookPagesPerPage - 1) / Self.bookPagesPerPage
-    bookPages = Array(matching.prefix(pagesToShow * Self.bookPagesPerPage))
+    bookPages = Array(matching.prefix(bookPagesPage * Self.bookPagesPerPage))
     canLoadMoreBookPages = bookPagesPage < bookPagesTotalPages
     let missingArtwork = Set(bookPages.compactMap { page -> String? in
       guard !page.photos.contains(where: { !$0.isEmpty }),

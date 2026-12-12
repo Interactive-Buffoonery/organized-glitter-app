@@ -9,6 +9,7 @@ struct ColoringBookDetailView: View {
   @Environment(\.theme) private var theme
 
   @State private var editedPage: LibraryItemDetailModel?
+  @State private var changedPageID: String?
 
   let book: ColoringBookRecord
   let model: LibraryItemDetailModel
@@ -64,6 +65,7 @@ struct ColoringBookDetailView: View {
                     library: model.library,
                     logEditor: $logEditor,
                     onCollectionChanged: {
+                      changedPageID = page.id
                       model.needsBookPageRefresh = true
                       await onCollectionChanged()
                     }
@@ -151,6 +153,13 @@ struct ColoringBookDetailView: View {
     }
     .background {
       theme.themedBackground.ignoresSafeArea()
+    }
+    .onAppear {
+      guard let changedPageID else { return }
+      self.changedPageID = nil
+      if model.revealBookPageIfFilteredOut(changedPageID) {
+        proxy.scrollTo(changedPageID, anchor: .center)
+      }
     }
     .refreshable { await model.refresh() }
     .accessibilityIdentifier("detail.book")
