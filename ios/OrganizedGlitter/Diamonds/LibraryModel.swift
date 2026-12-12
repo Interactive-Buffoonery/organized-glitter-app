@@ -201,9 +201,17 @@ enum LibrarySort: String, CaseIterable, Identifiable {
   case activityOldest, activityNewest
   case pageAscending, pageDescending
 
-  enum Field {
+  enum Field: String {
     case updated, title, purchase, received, started, finished, company, artist, status, width
     case added, publisher, completion, activity, page
+
+    var label: String {
+      switch self {
+      case .purchase: "Purchased"
+      case .completion: "Progress"
+      default: rawValue.capitalized
+      }
+    }
 
     var missingDateLabel: String? {
       switch self {

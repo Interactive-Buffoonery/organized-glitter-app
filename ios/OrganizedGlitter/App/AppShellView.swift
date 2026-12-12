@@ -107,13 +107,17 @@ struct AppShellView: View {
             loggedItemID: homeRevealedLoggedItemID,
             refreshGeneration: homeRefreshGeneration,
             craftingStreak: craftingStreakMode.wrappedValue == .home ? streakView(for: .home) : nil,
+            introduction: HomeIntroduction(
+              model: model, preferences: accountPreferences, library: library,
+              isHomeVisible: selectedTab == .home && homePath.isEmpty && !isShowingAccount
+                && !model.hasPendingAccountEmailLink && !formDrawer.isPresenting),
             onLibraryRequest: openLibrary,
-            onNotesRequest: { selectedTab = .notes },
+            onCreated: { item in
+              libraryRefresh.bump()
+              homePath.append(item)
+            },
             onSessionExpired: { await model.expireSession() }
           )
-          .safeAreaInset(edge: .bottom) {
-            HomeIntroduction(model: model, preferences: accountPreferences, library: library)
-          }
           .navigationDestination(isPresented: isShowingAccount(in: .regular)) { accountView }
           .toolbar {
             ToolbarItem(placement: .topBarLeading) {

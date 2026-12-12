@@ -45,6 +45,7 @@ final class AccountPreferencesModel {
   private(set) var user: UserRecord
   private(set) var verticals = VerticalPreferences.defaultValue
   private(set) var settingsID: String?
+  private(set) var hasLoadedSettings = false
   private(set) var isAnalyticsLocallyPaused = false
   private(set) var isLoading = false
   private(set) var isRefreshingAnalytics = false
@@ -378,6 +379,7 @@ final class AccountPreferencesModel {
   }
 
   private func apply(_ settings: DashboardSettingsRecord?) {
+    hasLoadedSettings = true
     settingsID = settings?.id
     verticals = settings?.verticalEnabled.flatMap(VerticalPreferences.validated)
       ?? .defaultValue

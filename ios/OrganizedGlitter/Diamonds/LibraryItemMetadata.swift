@@ -9,8 +9,8 @@ struct LibraryItemMetadata: Equatable {
     Self.join([specifications, lifecycle])
   }
 
-  func accessibilityLabel(for item: LibraryItem) -> String {
-    [item.title, maker, specifications, lifecycle, item.statusLabel]
+  func accessibilityLabel(for item: LibraryItem, dateLabel: String? = nil) -> String {
+    [item.title, maker, specifications, dateLabel ?? lifecycle, item.statusLabel]
       .filter { !$0.isEmpty }.joined(separator: ", ")
   }
 
@@ -53,6 +53,30 @@ struct LibraryItemMetadata: Equatable {
     }
   }
 
+  static func coverDate(
+    for project: DiamondProjectRecord, timeZone: TimeZone, now: Date = .now, locale: Locale = .current
+  ) -> String {
+    let finished = project.status == DiamondStatus.completed.rawValue
+    let date: Date?
+    if finished {
+      date = project.dateCompleted.flatMap { DetailDateOnly.date($0, timeZone: timeZone) }
+    } else {
+      let updated = project.updated.nonEmpty ?? project.created
+      date = PocketBaseDate.date(from: updated) ?? DetailDateOnly.date(updated, timeZone: timeZone)
+    }
+    guard let date else { return "" }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let label = finished ? "Finished" : "Last updated"
+    if calendar.isDate(date, inSameDayAs: now) { return "\(label) today" }
+    var format = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
+      .month(.abbreviated).day()
+    if calendar.component(.year, from: date) < calendar.component(.year, from: now) {
+      format = format.year()
+    }
+    return "\(label) \(date.formatted(format))"
+  }
+
   private static func bookFormatLabel(_ format: String?) -> String? {
     switch format {
     case "paperback": "Softcover"
@@ -86,7 +110,14 @@ struct LibraryItemMetadata: Equatable {
     case .progress, .onhold: candidates = [started, received, purchased, added]
     case .completed, .archived: candidates = [finished, started, received, purchased, added]
     }
-    if sortField == .purchase { candidates.insert(purchased, at: 0) }
+    switch sortField {
+    case .purchase: candidates.insert(purchased, at: 0)
+    case .received: candidates.insert(received, at: 0)
+    case .started: candidates.insert(started, at: 0)
+    case .finished: candidates.insert(finished, at: 0)
+    case .added: candidates.insert(added, at: 0)
+    default: break
+    }
     let format = Date.FormatStyle(
       locale: locale, calendar: Calendar(identifier: .gregorian), timeZone: timeZone
     ).year(.twoDigits).month(.defaultDigits).day(.defaultDigits)

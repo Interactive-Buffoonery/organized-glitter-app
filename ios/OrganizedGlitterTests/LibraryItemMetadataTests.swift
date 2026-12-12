@@ -51,6 +51,19 @@ struct LibraryItemMetadataTests {
     #expect(purchaseLabel(nil) == "Finished 4/5/26")
   }
 
+  @Test func coverDatesUseTheAccountDayForEditsAndTheSavedDayForFinishes() throws {
+    let west = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let now = try #require(PocketBaseDate.date(from: "2026-04-05 03:00:00.000Z"))
+    let record = try JSONDecoder().decode(DiamondProjectRecord.self, from: Data("""
+      {"id":"kit","title":"Garden","user":"example","status":"progress","kit_category":"full",
+       "created":"2026-01-01 00:00:00.000Z","updated":"2026-04-05 00:10:00.000Z"}
+      """.utf8))
+    #expect(LibraryItemMetadata.coverDate(for: record, timeZone: west, now: now, locale: locale)
+      == "Last updated today")
+    #expect(LibraryItemMetadata.coverDate(for: project("completed", finished: "2025-04-05 00:00:00.000Z"),
+      timeZone: west, now: now, locale: locale) == "Finished Apr 5, 2025")
+  }
+
   @Test func creditsAndSpecificationsOmitMissingParts() {
     let full = project("stash").withExpand(DiamondProjectExpand(
       company: NamedRelationRecord(id: "company", name: "Example Kits"),

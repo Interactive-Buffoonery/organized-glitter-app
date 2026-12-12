@@ -49,20 +49,24 @@ final class OverviewModel {
       }
       let projectIDs = Set(projects.map(\.id))
       let pageIDs = Set(pages.map(\.id))
+      let sharedIDs = projectIDs.intersection(pageIDs)
       var latest: [String: (date: String, created: String, content: String)] = [:]
       func keep(_ id: String, date: String, created: String, content: String) {
         if let current = latest[id], (current.date, current.created) >= (date, created) { return }
         latest[id] = (date, created, content)
       }
       for note in library.progressNotes where projectIDs.contains(note.project) {
-        keep(note.project, date: note.date, created: note.created, content: note.content)
+        keep(sharedIDs.contains(note.project) ? "diamond:\(note.project)" : note.project,
+          date: note.date, created: note.created, content: note.content)
       }
       for note in library.coloringPageProgressNotes where pageIDs.contains(note.page) {
-        keep(note.page, date: note.date, created: note.created, content: note.content)
+        keep(sharedIDs.contains(note.page) ? "page:\(note.page)" : note.page,
+          date: note.date, created: note.created, content: note.content)
       }
       activeItems = projects.filter { $0.status == "progress" }.map(LibraryItem.diamond)
         + pages.filter { $0.status == "in_progress" }.map(LibraryItem.page)
-      snapshot = OverviewSnapshot(items: projects.map(LibraryItem.diamond) + pages.map(LibraryItem.page))
+      snapshot = OverviewSnapshot(items: projects.map(LibraryItem.diamond) + pages.map(LibraryItem.page),
+        timeZone: library.dateTimeZone)
       bookPageCounts = pageCounts
       bookTitles = library.ownedBookTitles()
       latestNoteTexts = latest.mapValues(\.content)
@@ -115,8 +119,9 @@ final class OverviewModel {
     sort: OverviewSort = .recentActivity, bookTitles: [String: String] = [:]
   ) -> [LibraryItem] {
     func key(_ item: LibraryItem) -> String {
-      if let note = latestNoteDates[item.recordID] {
-        return String(note.prefix(10)) + "~" + (noteCreated[item.recordID] ?? "")
+      let id = latestNoteDates[item.id] == nil ? item.recordID : item.id
+      if let note = latestNoteDates[id] {
+        return String(note.prefix(10)) + "~" + (noteCreated[id] ?? "")
       }
       let started: String? =
         switch item {
@@ -175,19 +180,20 @@ struct OverviewView: View {
   @Environment(FormDrawer.self) private var formDrawer
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.theme) private var theme
 
   @State private var model: OverviewModel
+  @State private var hasRoomForColumns = false
   @AppStorage private var craft: CraftScope
   @AppStorage private var sort: OverviewSort
   @Binding private var logEditor: LibraryItemDetailModel?
   let loggedItemID: LibraryItem.ID?
   let refreshGeneration: Int
   let craftingStreak: CraftingStreakView?
+  let introduction: HomeIntroduction
   let verticals: VerticalPreferences
   let onLibraryRequest: (LibraryRequest) -> Void
-  let onNotesRequest: () -> Void
+  let onCreated: (LibraryItem) -> Void
 
   init(
     library: LibrarySession,
@@ -196,8 +202,9 @@ struct OverviewView: View {
     loggedItemID: LibraryItem.ID?,
     refreshGeneration: Int,
     craftingStreak: CraftingStreakView?,
+    introduction: HomeIntroduction,
     onLibraryRequest: @escaping (LibraryRequest) -> Void,
-    onNotesRequest: @escaping () -> Void,
+    onCreated: @escaping (LibraryItem) -> Void,
     onSessionExpired: @escaping @MainActor @Sendable () async -> Void = {}
   ) {
     let model = OverviewModel(library: library)
@@ -209,20 +216,22 @@ struct OverviewView: View {
     self.loggedItemID = loggedItemID
     self.refreshGeneration = refreshGeneration
     self.craftingStreak = craftingStreak
+    self.introduction = introduction
     self.verticals = verticals
     self.onLibraryRequest = onLibraryRequest
-    self.onNotesRequest = onNotesRequest
+    self.onCreated = onCreated
   }
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 24) {
+      VStack(alignment: .leading, spacing: 18) {
         greeting
+        introduction
         craftingStreak
         content
       }
       .padding(.horizontal, 20)
-      .frame(maxWidth: 760, alignment: .leading)
+      .frame(maxWidth: usesColumns ? 1_080 : 720, alignment: .leading)
       .padding(.top, 8)
       .padding(.bottom, 32)
       .frame(maxWidth: .infinity)
@@ -230,6 +239,7 @@ struct OverviewView: View {
     .background {
       theme.themedBackground.ignoresSafeArea()
     }
+    .onGeometryChange(for: Bool.self) { $0.size.width >= 810 } action: { hasRoomForColumns = $0 }
     .refreshable { await model.refresh() }
     // The greeting is the visible title: iPadOS 26 hides a tab root's bar
     // title, so "Home" only names the back button.
@@ -258,18 +268,30 @@ struct OverviewView: View {
     }
   }
 
+  private var usesColumns: Bool { hasRoomForColumns && !dynamicTypeSize.isAccessibilitySize }
+  private var isNewLibrary: Bool {
+    guard model.library.hasSnapshot else { return false }
+    let enabled = LibrarySection.available(for: verticals)
+    return enabled.allSatisfy { model.library.shelfCounts(for: $0).isEmpty }
+  }
+
   private var greeting: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Text(Date.now, format: .dateTime.weekday(.wide).month(.wide).day())
-        .textCase(.uppercase)
-        .font(.karla(.caption).weight(.semibold))
-        .tracking(0.8)
-        .foregroundStyle(theme.pageSecondaryForeground)
-      Text("Welcome back")
-        .font(.caveat(size: 40))
-        .foregroundStyle(theme.foreground)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("overview.heading")
+    HStack(alignment: .center, spacing: 20) {
+      VStack(alignment: .leading, spacing: 1) {
+        Text("Welcome back")
+          .font(.caveat(size: 42))
+          .foregroundStyle(theme.foreground)
+          .accessibilityAddTraits(.isHeader)
+          .accessibilityIdentifier("overview.heading")
+        Text(Date.now, format: .dateTime.weekday(.wide).month(.wide).day())
+          .environment(\.timeZone, model.library.dateTimeZone)
+          .font(.karla(.subheadline).weight(.medium))
+          .foregroundStyle(theme.pageSecondaryForeground)
+      }
+      if usesColumns && model.hasLoaded && !isNewLibrary && visibleCraft != nil {
+        Spacer(minLength: 0)
+        controls
+      }
     }
   }
 
@@ -278,8 +300,9 @@ struct OverviewView: View {
   private var controls: some View {
     let craftOptions = CraftScope.options(for: verticals)
     return ViewThatFits(in: .horizontal) {
-      HStack {
+      HStack(spacing: 20) {
         craftPicker(craftOptions)
+        if !usesColumns { Spacer(minLength: 0) }
         sortPicker
       }
       VStack(alignment: .leading) {
@@ -288,6 +311,7 @@ struct OverviewView: View {
       }
     }
     .font(.karla(.subheadline).weight(.semibold))
+    .tint(theme.pageAction)
   }
 
   @ViewBuilder
@@ -298,7 +322,11 @@ struct OverviewView: View {
           ForEach(options) { option in Text(option.title).tag(option) }
         }
       } label: {
-        Label(visibleCraft?.title ?? CraftScope.all.title, systemImage: "line.3.horizontal.decrease")
+        HStack(spacing: 6) {
+          Text(visibleCraft?.title ?? CraftScope.all.title)
+          Image(systemName: "chevron.down").font(.karla(.caption).weight(.bold))
+        }
+        .frame(minHeight: 44)
       }
       .accessibilityLabel("Craft")
       .accessibilityValue(visibleCraft?.title ?? CraftScope.all.title)
@@ -313,6 +341,7 @@ struct OverviewView: View {
       }
     } label: {
       Label(sort.title, systemImage: "arrow.up.arrow.down")
+        .frame(minHeight: 44)
     }
     .accessibilityLabel("Sort in-progress projects")
     .accessibilityValue(sort.title)
@@ -377,23 +406,23 @@ struct OverviewView: View {
         }
       }
       if model.hasLoaded {
-        controls
+        if !usesColumns && !isNewLibrary { controls }
         let items = model.items.filter { scope.includes($0.section) }
         if let hero = items.first {
-          let others = Array(items.dropFirst())
-          heroCard(hero)
-          librarySnapshot
-          if sort == .recentActivity {
-            pickUpSection("Also in progress · Diamond art", id: "diamonds",
-              others.filter { $0.section == .diamonds })
-            pickUpSection("Also in progress · Coloring", id: "coloring",
-              others.filter { $0.section == .pages })
-          } else {
-            pickUpSection("Also in progress", id: "sorted", others)
+          let layout = usesColumns
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 28))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 22))
+          layout {
+            heroCard(hero)
+            VStack(alignment: .leading, spacing: 22) {
+              remainingWork(Array(items.dropFirst()))
+              librarySnapshot
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
           }
         } else {
-          librarySnapshot
           emptyState
+          if !isNewLibrary { librarySnapshot }
         }
       }
     } else {
@@ -403,28 +432,30 @@ struct OverviewView: View {
     }
   }
 
+  @ViewBuilder
+  private func remainingWork(_ items: [LibraryItem]) -> some View {
+    if sort == .recentActivity {
+      pickUpSection("Diamond art in progress", id: "diamonds", items.filter { $0.section == .diamonds })
+      pickUpSection("Coloring in progress", id: "coloring", items.filter { $0.section == .pages })
+    } else {
+      pickUpSection("Also in progress", id: "sorted", items)
+    }
+  }
+
   private func heroCard(_ item: LibraryItem) -> some View {
     let layout =
-      dynamicTypeSize.isAccessibilitySize
+      dynamicTypeSize.isAccessibilitySize || usesColumns
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-      : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
     return VStack(alignment: .leading, spacing: 14) {
       NavigationLink(value: item) {
         layout {
-          CoverArtwork(
-            item: item,
-            url: protectedFiles?.artworkURL(for: item, thumb: ArtworkThumb.gallery),
-            maxPixelDimension: 480
-          )
-          .frame(width: 128, height: 160)
-          VStack(alignment: .leading, spacing: 4) {
-            Text(sort == .recentActivity ? "Last worked on" : "In progress")
-              .textCase(.uppercase)
-              .font(.karla(.caption).weight(.bold))
-              .tracking(0.8)
-              .foregroundStyle(theme.accent)
+          LibraryThumbnail(item: item, library: model.library, maxPixelDimension: usesColumns ? 1_000 : 500)
+            .frame(width: usesColumns ? 228 : 128, height: usesColumns ? 285 : 160)
+            .frame(maxWidth: usesColumns ? .infinity : nil)
+          VStack(alignment: .leading, spacing: 6) {
             Text(item.title)
-              .font(.karla(.title3).weight(.semibold))
+              .font(.karla(.title3).weight(.bold))
               .foregroundStyle(theme.cardForeground)
             ForEach(heroDetails(item), id: \.self) { line in
               Text(line)
@@ -435,7 +466,12 @@ struct OverviewView: View {
               Text(note)
                 .font(.karla(.footnote).italic())
                 .foregroundStyle(theme.mutedForeground)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 2)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 6 : 3)
+            }
+            if let caption = loggedCaption(item) {
+              Text(caption)
+                .font(.karla(.caption).weight(.semibold))
+                .foregroundStyle(theme.pageAction)
             }
           }
           .multilineTextAlignment(.leading)
@@ -463,8 +499,9 @@ struct OverviewView: View {
         .accessibilityIdentifier("overview.log.\(item.recordID)")
       }
     }
-    .padding(14)
-    .background(theme.card, in: .rect(cornerRadius: 20))
+    .padding(16)
+    .frame(maxWidth: .infinity)
+    .background(theme.card, in: .rect(cornerRadius: 18))
   }
 
   /// Artist then size and drill for kits; "Book · page N of M" for pages.
@@ -489,22 +526,21 @@ struct OverviewView: View {
   }
 
   private func heroNote(_ item: LibraryItem) -> AttributedString? {
-    let caption = loggedCaption(item)
-    guard
-      let note = model.latestNoteTexts[item.recordID]?
-        .trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
-    else { return caption.map { AttributedString($0) } }
+    guard let note = (model.latestNoteTexts[item.id] ?? model.latestNoteTexts[item.recordID])?
+      .projectNoteSource.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+    else { return nil }
     var text = AttributedString("“")
     text += (try? AttributedString(
       markdown: note, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
       ?? AttributedString(note)
     text += AttributedString("”")
-    if let caption { text += AttributedString(" · \(caption)") }
     return text
   }
 
   private func loggedCaption(_ item: LibraryItem) -> String? {
-    model.latestNoteDates[item.recordID].flatMap { OverviewModel.loggedCaption(noteDate: $0) }
+    (model.latestNoteDates[item.id] ?? model.latestNoteDates[item.recordID]).flatMap {
+      OverviewModel.loggedCaption(noteDate: $0, timeZone: model.library.dateTimeZone)
+    }
   }
 
   @ViewBuilder
@@ -512,15 +548,13 @@ struct OverviewView: View {
     if !items.isEmpty {
       VStack(alignment: .leading, spacing: 10) {
         Text(title)
-          .textCase(.uppercase)
-          .font(.karla(.caption).weight(.bold))
-          .tracking(0.8)
+          .font(.karla(.title3).weight(.bold))
           .foregroundStyle(theme.pageSecondaryForeground)
           .accessibilityAddTraits(.isHeader)
         VStack(spacing: 0) {
           ForEach(items) { item in
             if item.id != items.first?.id {
-              Divider().padding(.leading, 58)
+              Divider().padding(.leading, 76)
             }
             row(item)
           }
@@ -536,15 +570,11 @@ struct OverviewView: View {
     HStack(spacing: 12) {
       NavigationLink(value: item) {
         HStack(spacing: 12) {
-          CoverArtwork(
-            item: item,
-            url: protectedFiles?.artworkURL(for: item, thumb: ArtworkThumb.gallery),
-            maxPixelDimension: 120
-          )
-          .frame(width: 34, height: 42.5)
+          LibraryThumbnail(item: item, library: model.library, maxPixelDimension: 200)
+            .frame(width: 52, height: 65)
           VStack(alignment: .leading, spacing: 2) {
             Text(item.title)
-              .font(.karla(.subheadline).weight(.semibold))
+              .font(.karla(.body).weight(.semibold))
               .foregroundStyle(theme.cardForeground)
             Text(rowDetail(item))
               .font(.karla(.caption))
@@ -562,10 +592,11 @@ struct OverviewView: View {
       if let log = logAction(for: item) {
         Button("Log progress for \(item.title)", systemImage: "pencil", action: log)
           .labelStyle(.iconOnly)
-          .font(.karla(.footnote).weight(.semibold))
+          .font(.karla(.body).weight(.semibold))
           .buttonStyle(.bordered)
+          .controlSize(.large)
           .buttonBorderShape(.circle)
-          .tint(theme.primary)
+          .tint(theme.pageAction)
           .disabledWhileFormPresented(formDrawer)
           .accessibilityIdentifier("overview.log.\(item.recordID)")
       }
@@ -592,32 +623,62 @@ struct OverviewView: View {
     return parts.compactMap { $0 }.joined(separator: " · ")
   }
 
-  /// Opens the stash shelf for the first enabled craft.
   private var stashRequest: LibraryRequest? {
-    if visibleCraft?.includes(.diamonds) == true {
-      return LibraryRequest(section: .diamonds, status: "stash")
-    }
-    if visibleCraft?.includes(.books) == true {
-      return LibraryRequest(section: .books, status: "in_stash")
-    }
-    return nil
+    let shelves = [
+      LibraryRequest(section: .diamonds, status: DiamondStatus.stash.rawValue),
+      LibraryRequest(section: .books, status: BookStatus.inStash.rawValue)
+    ].filter { visibleCraft?.includes($0.section) == true }
+    return shelves.first { shelf in
+      guard let status = shelf.status else { return false }
+      return model.library.shelfCounts(for: shelf.section)[status, default: 0] > 0
+    } ?? shelves.first
   }
 
   private var emptyState: some View {
-    ContentUnavailableView {
-      Label("Nothing in progress", systemImage: "sparkles")
-    } description: {
-      Text("Pick something from your stash to start. It will wait for you here.")
-    } actions: {
+    VStack(alignment: .center, spacing: 16) {
+      Image(systemName: isNewLibrary ? "books.vertical" : "sparkles")
+        .font(.system(size: 40, weight: .medium))
+        .foregroundStyle(theme.pageAction)
+        .accessibilityHidden(true)
+      Text("Nothing in progress")
+        .font(.karla(.title2).weight(.bold))
+        .accessibilityAddTraits(.isHeader)
+      if isNewLibrary {
+        if verticals.diamondPainting {
+          firstItemButton("Add a diamond painting", target: .diamond, icon: LibrarySection.diamonds.systemImage)
+        }
+        if verticals.coloringBooks {
+          firstItemButton("Add a coloring book", target: .book, icon: LibrarySection.books.systemImage)
+        }
+      }
       if let request = stashRequest {
         Button("Browse your stash") { onLibraryRequest(request) }
-          .buttonStyle(.borderedProminent)
-          .tint(theme.primary)
-          .foregroundStyle(theme.primaryForeground)
+          .frame(minHeight: 44)
+          .foregroundStyle(theme.pageAction)
           .accessibilityIdentifier("overview.stash")
       }
     }
+    .multilineTextAlignment(.center)
+    .foregroundStyle(theme.cardForeground)
+    .padding(24)
     .frame(maxWidth: .infinity, minHeight: 280)
+    .background(theme.card, in: .rect(cornerRadius: 18))
+  }
+
+  private func firstItemButton(_ label: String, target: CreateTarget, icon: String) -> some View {
+    Button {
+      formDrawer.present(detents: [.large]) {
+        CreateEditor(target: target, library: model.library, onRefresh: { await model.load() }, onSaved: onCreated)
+      }
+    } label: {
+      Label(label, systemImage: icon).frame(maxWidth: .infinity)
+    }
+    .buttonStyle(.borderedProminent)
+    .controlSize(.large)
+    .tint(theme.primary)
+    .foregroundStyle(theme.primaryForeground)
+    .disabledWhileFormPresented(formDrawer)
+    .accessibilityIdentifier("overview.create.\(target.rawValue)")
   }
 
   private func logAction(for item: LibraryItem) -> (() -> Void)? {
