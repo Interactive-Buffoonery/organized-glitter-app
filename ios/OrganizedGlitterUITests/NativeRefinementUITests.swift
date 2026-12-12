@@ -183,12 +183,14 @@ final class NativeRefinementUITests: XCTestCase {
   }
 
   func testIPadSidebarOpensAccountFromLibrary() throws {
+    // Compact width has a tab bar and opens Account from the Home avatar.
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad sidebar.")
     let app = launchFixture()
     openLibrary(app)
     XCTAssertTrue(element("library.heading", in: app).waitForExistence(timeout: 5))
 
-    if !app.cells["Home"].firstMatch.isHittable {
+    let home = app.cells["Home"].firstMatch
+    if !home.exists || !home.isHittable {
       app.buttons["ToggleSideBar"].tap()
     }
     let account = app.cells["Account"].firstMatch
@@ -198,7 +200,6 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("navigation-sidebar")
     account.tap()
     XCTAssertTrue(app.staticTexts["Profile name"].waitForExistence(timeout: 5))
-    try capture("navigation-account")
   }
 
   func testCapturesShellActions() throws {
