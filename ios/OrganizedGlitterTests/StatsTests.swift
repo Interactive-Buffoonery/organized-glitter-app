@@ -6,6 +6,19 @@ import Testing
 @Suite(.serialized)
 struct StatsTests {
   @Test
+  func decemberFinishesKeepDatedKitsButExcludeReopenedPagesAndNextYear() {
+    let month = StatsMonth(year: 2026, month: 12)
+    let kit = featureProject("same", title: "Garden", status: "archived", dateCompleted: "2026-12-01")
+    let finished = featurePage("same", book: "book", number: 1, status: "completed",
+      completedAt: "2026-12-31 00:00:00.000Z")
+    let reopened = featurePage("open", book: "book", number: 2, status: "in_progress", completedAt: "2026-12-17")
+    let next = featurePage("next", book: "book", number: 3, status: "completed", completedAt: "2027-01-01")
+
+    let results = month.finishes(projects: [kit], pages: [reopened, finished, next])
+    #expect(results.map(\.item) == [.page(finished), .diamond(kit)])
+  }
+
+  @Test
   func summaryTilesRetainServerTotalsAndTime() throws {
     let decoder = JSONDecoder()
     let diamond = try decoder.decode(DiamondStatsSummary.self, from: Data(Self.diamond.utf8))

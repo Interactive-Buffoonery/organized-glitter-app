@@ -126,6 +126,19 @@ final class LibrarySession {
     analytics?.capture(event, properties: properties, accountID: userID)
   }
 
+  func statsFinishes(in month: StatsMonth, craft: CraftScope) async throws -> [StatsFinish] {
+    try checkActive()
+    do {
+      let finishes = try await client.statsFinishes(in: month, craft: craft, userID: userID)
+      try checkActive()
+      return finishes
+    } catch {
+      try checkActive()
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
   func statsReports(selection: StatsSelection) async throws -> [StatsReport] {
     try checkActive()
     do {

@@ -987,6 +987,39 @@ actor PocketBaseClient {
       queryItems: [URLQueryItem(name: "year", value: String(year))])
   }
 
+  func statsFinishes(in month: StatsMonth, craft: CraftScope, userID: String) async throws -> [StatsFinish] {
+    let generation = sessionGeneration
+    func checkSession() throws {
+      guard isAuthenticated(as: userID), generation == sessionGeneration, !Task.isCancelled else {
+        throw APIError.cancelled
+      }
+    }
+    try checkSession()
+    var projects: [DiamondProjectRecord] = []
+    var pages: [ColoringPageRecord] = []
+    if craft.includes(.diamonds) {
+      projects = try await allRecords(
+        collection: "projects",
+        filter: PocketBaseFilter.all([PocketBaseFilter.equals(.user, userID), month.filter(for: .dateCompleted)]),
+        sort: "-date_completed,title,id", requiringUserID: userID)
+      try checkSession()
+      guard projects.allSatisfy({ $0.user == userID }) else { throw APIError.forbidden }
+    }
+    if craft.includes(.pages) {
+      pages = try await allRecords(
+        collection: "coloring_pages",
+        filter: PocketBaseFilter.all([
+          PocketBaseFilter.equals(.bookUser, userID), PocketBaseFilter.equals(.status, PageStatus.completed.rawValue),
+          month.filter(for: .completedAt),
+        ]),
+        sort: "-completed_at,page_number,id", expand: "book,mediums", requiringUserID: userID)
+      try checkSession()
+      guard pages.allSatisfy({ $0.expand?.book?.user == userID && $0.expand?.book?.id == $0.book })
+      else { throw APIError.forbidden }
+    }
+    return month.finishes(projects: projects, pages: pages)
+  }
+
   func statsReports(selection: StatsSelection, userID: String) async throws -> [StatsReport] {
     let generation = sessionGeneration
     var reports: [StatsReport] = []

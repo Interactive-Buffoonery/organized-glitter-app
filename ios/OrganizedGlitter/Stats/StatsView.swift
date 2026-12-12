@@ -23,11 +23,6 @@ struct StatsView: View {
     craft.available(in: verticals).map { StatsSelection(craft: $0, time: time) }
   }
 
-  private var columns: [GridItem] {
-    let count = dynamicTypeSize.isAccessibilitySize ? 1 : sizeClass == .regular ? 3 : 2
-    return Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: count)
-  }
-
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: Theme.Spacing.md) {
@@ -52,25 +47,6 @@ struct StatsView: View {
     .background { theme.themedBackground.ignoresSafeArea() }
     .navigationTitle("Stats")
     .toolbar(removing: sizeClass == .regular ? .title : nil)
-    .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        if let selection {
-          Menu {
-            Picker("Time scope", selection: $time) {
-              Text("All time").tag(StatsTimeScope.allTime)
-              ForEach(availableYears, id: \.self) { year in
-                Text(String(year)).tag(StatsTimeScope.year(year))
-              }
-            }
-          } label: {
-            Label(selection.time.title, systemImage: "calendar")
-          }
-          .disabled(model.needsConnection)
-          .accessibilityLabel("Stats year, \(selection.time.title)")
-          .accessibilityIdentifier("stats.year")
-        }
-      }
-    }
     .task(id: LoadID(library: ObjectIdentifier(library), selection: selection, refresh: refreshID)) {
       if let selection {
         await model.load(library: library, selection: selection)
@@ -86,15 +62,37 @@ struct StatsView: View {
 
   @ViewBuilder
   private func reportContent(_ selection: StatsSelection) -> some View {
-    if CraftScope.options(for: verticals).count > 1 {
-      Picker("Craft", selection: $craft) {
-        ForEach(CraftScope.options(for: verticals)) { scope in
-          Text(scope.title).tag(scope)
+    let filters = dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout(spacing: 12))
+    filters {
+      if CraftScope.options(for: verticals).count > 1 {
+        Picker("Craft", selection: $craft) {
+          ForEach(CraftScope.options(for: verticals)) { scope in
+            Text(scope.title).tag(scope)
+          }
         }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("stats.craft")
       }
-      .pickerStyle(.menu)
-      .accessibilityIdentifier("stats.craft")
+      if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
+      Menu {
+        Picker("Completion period", selection: $time) {
+          Text("All time").tag(StatsTimeScope.allTime)
+          ForEach(availableYears, id: \.self) { year in
+            Text(String(year)).tag(StatsTimeScope.year(year))
+          }
+        }
+      } label: {
+        Label(selection.time.title, systemImage: "calendar")
+          .font(.karla(.body).weight(.semibold))
+          .frame(minHeight: 44)
+      }
+      .disabled(model.needsConnection)
+      .accessibilityLabel("Stats year, \(selection.time.title)")
+      .accessibilityIdentifier("stats.year")
     }
+    .tint(theme.pageAction)
     if let reports = model.reports(for: library, selection: selection) {
       if let error = model.errorMessage {
         AccessibleErrorLabel(message: error)
@@ -104,16 +102,44 @@ struct StatsView: View {
         Label("Showing the last server result", systemImage: "clock")
           .font(.karla(.footnote))
       }
-      ForEach(reports) { report in
-        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-          Label(report.craft.title, systemImage: report.craft == .diamond ? "diamond" : "paintpalette")
-            .font(.karla(.title2).weight(.semibold))
-            .accessibilityAddTraits(.isHeader)
-          tiles(report.summary, generatedAt: report.generatedAt)
-          StatsCompletionChart(report: report)
-          timing(report.timing.rows(for: report.craft))
-          collection(report)
+      StatsCompletionChart(
+        reports: reports, selection: selection, library: library, reportRevision: model.reportRevision,
+        selectYear: { time = .year($0) })
+        .id(selection)
+      Text("Library now")
+        .font(.karla(.title2).weight(.bold))
+        .accessibilityAddTraits(.isHeader)
+      let layout = sizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+        ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+      layout {
+        ForEach(reports) { report in
+          VStack(alignment: .leading, spacing: 8) {
+            Label(report.craft.title, systemImage: report.craft == .diamond ? "diamond" : "paintpalette")
+              .font(.karla(.headline))
+              .accessibilityAddTraits(.isHeader)
+            ForEach(report.summary) { tile in
+              StatsValueRow(label: tile.title, value: tile.value.formatted())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(tile.title)
+                .accessibilityValue(tile.value.formatted())
+            }
+            Divider()
+            DisclosureGroup("All-time averages") {
+              ForEach(report.timing.rows(for: report.craft)) { row in
+                StatsValueRow(label: row.title, value: StatsValueRow.duration(row.days))
+              }
+            }
+            .frame(minHeight: 44)
+            collection(report)
+          }
+          .tint(theme.pageAction)
+          .statsPanel()
         }
+      }
+      if let date = reports.compactMap({ StatsGeneratedTime.date(from: $0.generatedAt) }).min() {
+        Text("Updated \(date.formatted(.relative(presentation: .numeric)))")
+          .font(.karla(.footnote))
       }
       Text("Stats include synced changes. Changes waiting to sync aren’t included.")
         .font(.karla(.footnote))
@@ -149,54 +175,8 @@ struct StatsView: View {
       .filter { (1900...2100).contains($0) }.sorted(by: >)
   }
 
-  private func tiles(_ tiles: [StatsTile], generatedAt: String) -> some View {
-    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-      LazyVGrid(columns: columns, alignment: .leading, spacing: Theme.Spacing.md) {
-        ForEach(tiles) { tile in
-          VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Text(tile.title)
-              .font(.karla(.subheadline))
-              .fixedSize(horizontal: false, vertical: true)
-            Text(tile.value, format: .number)
-              .font(.karla(.title).weight(.semibold))
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(Theme.Spacing.md)
-          .foregroundStyle(theme.cardForeground)
-          .background(theme.card, in: .rect(cornerRadius: Theme.Radius.medium))
-          .accessibilityElement(children: .ignore)
-          .accessibilityLabel(tile.title)
-          .accessibilityValue(tile.value.formatted())
-        }
-      }
-      if let date = StatsGeneratedTime.date(from: generatedAt) {
-        Text("Updated \(date.formatted(.relative(presentation: .numeric)))")
-          .font(.karla(.footnote))
-          .foregroundStyle(theme.pageSecondaryForeground)
-      } else {
-        Text("Update time unavailable")
-          .font(.karla(.footnote))
-      }
-    }
-  }
-
-  private func timing(_ rows: [StatsTimingRow]) -> some View {
-    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-      Text("Average timing (all time)")
-        .font(.karla(.headline))
-        .accessibilityAddTraits(.isHeader)
-      ForEach(rows) { row in
-        StatsValueRow(label: row.title, value: StatsValueRow.duration(row.days))
-      }
-    }
-    .statsPanel()
-  }
-
   private func collection(_ report: StatsReport) -> some View {
-    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-      Text("Collection breakdown (all time)")
-        .font(.karla(.headline))
-        .accessibilityAddTraits(.isHeader)
+    DisclosureGroup("Collection breakdown") {
       if report.craft == .diamond {
         StatsValueRow(label: "Most common size", value: report.mostCommonSize ?? "No data")
       }
@@ -215,6 +195,6 @@ struct StatsView: View {
       }
     }
     .font(.karla(.body))
-    .statsPanel()
+    .frame(minHeight: 44)
   }
 }

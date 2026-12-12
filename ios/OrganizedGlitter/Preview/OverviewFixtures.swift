@@ -111,9 +111,9 @@
         let coloring = url.path.contains("/coloring/")
         let currentYear = StatsTimeScope.currentYear
         let generatedAt = "2026-10-10T12:00:00.000Z"
-        let totalsByYear = coloring
+        let totalsByYear = scenario == "design" ? [2026: 1] : (coloring
           ? [currentYear - 2: 6, currentYear - 1: 6, currentYear: 7]
-          : [currentYear - 2: 4, currentYear - 1: 2, currentYear: 5]
+          : [currentYear - 2: 4, currentYear - 1: 2, currentYear: 5])
         let count = totalsByYear[year, default: 0]
         if url.path.hasSuffix("/completions/yearly") {
           var cumulative = 0
@@ -126,11 +126,12 @@
         }
         if url.path.hasSuffix("/completions") {
           let previous = totalsByYear[year - 1, default: 0]
+          let finishedIndex = scenario == "design" ? 8 : 0
           let months: [[String: Any]] = DateFormatter().shortMonthSymbols.enumerated().map { index, label in
-            ["month": index + 1, "label": label, "count": index == 0 ? count : 0,
-             "previousYearCount": index == 0 ? previous : 0,
-             "previousYearDelta": index == 0 ? count - previous : 0,
-             "averageCompletionDays": index == 0 ? 2.5 as Any : NSNull()]
+            ["month": index + 1, "label": label, "count": index == finishedIndex ? count : 0,
+             "previousYearCount": index == finishedIndex ? previous : 0,
+             "previousYearDelta": index == finishedIndex ? count - previous : 0,
+             "averageCompletionDays": index == finishedIndex ? 2.5 as Any : NSNull()]
           }
           respond(object: ["generatedAt": generatedAt, "year": year, "total": count, "months": months])
           return

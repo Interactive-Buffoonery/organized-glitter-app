@@ -5,6 +5,7 @@ import Observation
 @Observable
 final class StatsLoadModel {
   private(set) var reports: [StatsReport]?
+  private(set) var reportRevision = 0
   private(set) var isLoading = false
   private(set) var isStale = false
   private(set) var errorMessage: String?
@@ -39,6 +40,7 @@ final class StatsLoadModel {
       let result = try await fetch(library, selection)
       guard generation == requestGeneration, library.isActive, !Task.isCancelled else { return }
       reports = result
+      reportRevision &+= 1
       isStale = false
     } catch {
       guard generation == requestGeneration, !Task.isCancelled else { return }
