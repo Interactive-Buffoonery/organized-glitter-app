@@ -77,13 +77,16 @@ screen backgrounds. The Shelf redesign (Option B in
   and a Manage action. At capacity, show Album full and explain how to free
   a spot. Keep a selected replacement available while the user manages space.
   Project journals put a photo thumbnail next to its caption.
-  The book contact sheet has separate targets for opening a page and
-  changing its status. A confirmed page status change can be undone from
-  the grid or page detail. Keep the book’s lazy grid out of a lazy vertical
-  stack to avoid layout loops at the largest accessibility size. Book details
-  jumps to the saved publication details and notes below the grid. History
-  opens a journal for just that book, with links back to each page. Keep
-  unrevealed mystery photos out of journal previews and photo grids.
+  The book grid shows the main photo first. If a page has no main photo,
+  use its latest progress photo. Filter by In progress, Completed or Not
+  started. Returning from an edited page keeps it visible, even when it
+  no longer matches the filter. The page and its status have separate
+  controls. Undo a confirmed change from either the grid or the page.
+  Keep the book’s lazy grid out of a lazy vertical stack to avoid layout
+  loops at the largest accessibility size. Use Book details to jump to
+  publication details and notes below the grid. History opens a journal
+  for just that book, with links back to each page. Keep unrevealed
+  mystery photos out of journal previews and photo grids.
 - **Covers.** `CoverArtwork` draws every cover in a 4:5 frame, filled and
   clipped. Records without art get a `GeneratedCover`: a Berry Cream gradient
   seeded by record id, the title in Caveat, and a craft glyph.

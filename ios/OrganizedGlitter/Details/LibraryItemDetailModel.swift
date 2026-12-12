@@ -5,6 +5,7 @@ enum BookPageFilter: String, CaseIterable, Identifiable {
   case all
   case inProgress = "in_progress"
   case completed
+  case notStarted = "not_started"
 
   var id: Self { self }
 
@@ -13,6 +14,7 @@ enum BookPageFilter: String, CaseIterable, Identifiable {
     case .all: "All"
     case .inProgress: "In progress"
     case .completed: "Completed"
+    case .notStarted: "Not started"
     }
   }
 
