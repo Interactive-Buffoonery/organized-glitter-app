@@ -100,6 +100,10 @@ struct HomeIntroduction: View {
       destination = .crafts
     }
     .sheet(item: $destination, onDismiss: {
+      if available == .release {
+        seenRelease = Self.release
+        return
+      }
       // Closing the welcome sheet also counts as seeing it. A failed write
       // leaves the entry point on Home for the next time we’re online.
       guard offeredWelcome, canWelcome else { return }
@@ -182,12 +186,36 @@ struct HomeIntroduction: View {
     .interactiveDismissDisabled(preferences.isSaving)
   }
 
+  private func change(_ title: String, icon: String, _ detail: String) -> some View {
+    Label {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.karla(.headline))
+        Text(detail).font(.karla(.body))
+      }
+      .foregroundStyle(theme.cardForeground)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.vertical, 4)
+    } icon: {
+      Image(systemName: icon).foregroundStyle(theme.pageAction)
+    }
+    .accessibilityElement(children: .combine)
+  }
+
   private var releaseNotes: some View {
     Form {
       Section {
-        Label("Browse progress photos in Notes and tap one to read the full entry.", systemImage: "square.grid.2x2")
-        Label("Keep previous covers in each kit’s album.", systemImage: "photo.stack")
-        Label("See the kits and pages you finished each month in Stats.", systemImage: "chart.bar")
+        change("Library", icon: "books.vertical",
+          "Find kits and books in Search. In Library, filter your shelves and switch between covers, a compact grid, a list or a table.")
+        change("Notes", icon: "square.grid.2x2",
+          "Search your notes, jump to a month or browse photos by project. Tap a photo in the grid to read the whole note.")
+        change("Project pages", icon: "checkmark.circle",
+          "Choose a status beside the cover of a kit or book. Change a page’s status right from the book.")
+        change("Cover photos", icon: "photo.stack",
+          "Your kit keeps its previous covers in an album. Open a photo to make it the cover again.")
+        change("Colors", icon: "paintpalette",
+          "Match symbols to marker codes, save colors you’ve tried and add photos of color keys and swatches.")
+        change("Stats", icon: "chart.bar",
+          "Choose a month to see the kits and pages you finished.")
       }
       .listRowBackground(theme.card)
       NavigationLink("Send feedback") { AccountFeedbackView(appModel: model, library: library) }
@@ -197,10 +225,7 @@ struct HomeIntroduction: View {
     .navigationTitle("What’s new")
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
-        Button("Done") {
-          seenRelease = Self.release
-          destination = nil
-        }
+        Button("Done") { destination = nil }
       }
     }
   }
