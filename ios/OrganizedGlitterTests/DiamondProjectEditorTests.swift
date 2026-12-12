@@ -174,6 +174,13 @@ struct DiamondProjectEditorTests {
   }
 
   @Test
+  func mixedNotesReadAsMarkdownWithoutRewritingTheDraft() {
+    let source = "**Finish** the border\n\n<p>Try a <em>blue</em> palette.</p>"
+    #expect(source.projectNoteSource == "**Finish** the border\n\nTry a _blue_ palette.")
+    #expect(source.editableNoteSource == source)
+  }
+
+  @Test
   func formatsLegacyProjectNotesAndPreservesNewMarkdown() {
     #expect("<p><strong>Start</strong> with <em>blue</em>.</p>".projectNoteSource == "**Start** with _blue_.")
     let source = "**Use** A &amp; B, then 2 < 3.\n\n- [Reference](https://example.test)"
