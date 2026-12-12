@@ -365,7 +365,6 @@ struct ColoringBookDetailView: View {
   }
 }
 
-/// The page link and its status picker are separate tap targets.
 private struct BookPageHistory: View {
   let book: ColoringBookRecord
   let library: LibrarySession
@@ -385,6 +384,7 @@ private struct BookPageHistory: View {
   }
 }
 
+/// The page link and its status picker are separate tap targets.
 private struct ColoringBookPageCard: View {
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.theme) private var theme

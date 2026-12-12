@@ -221,28 +221,33 @@ struct NotesFeedView: View {
       photos = []
     }
     .task(id: NotesFeedLoadID(scope: library.scope, generation: library.generation)) {
-      do {
-        try await library.loadLocal()
-        try Task.checkCancellation()
-        loadMessage = nil
-      } catch is CancellationError {
-        return
-      } catch {
-        loadMessage = "Notes couldn’t load. Try again shortly."
-        return
-      }
-      searchIndex = nil
-      entriesRevision &+= 1
-      let entries = NotesFeed.entries(
-        items: library.items, diamondNotes: historyBook == nil ? library.progressNotes : [],
-        coloringNotes: library.coloringPageProgressNotes)
-      if let historyBook {
-        allEntries = entries.filter { $0.sourceID == .book(historyBook.id) }
-      } else {
-        allEntries = entries
-      }
-      updateVisible()
+      await loadEntries()
     }
+  }
+
+  private func loadEntries() async {
+    do {
+      try await library.loadLocal()
+      try Task.checkCancellation()
+      loadMessage = nil
+    } catch is CancellationError {
+      return
+    } catch {
+      loadMessage = "Notes couldn’t load. Try again shortly."
+      return
+    }
+    searchIndex = nil
+    entriesRevision &+= 1
+    let entries = NotesFeed.entries(
+      items: library.items, diamondNotes: historyBook == nil ? library.progressNotes : [],
+      coloringNotes: library.coloringPageProgressNotes)
+    if let historyBook {
+      allEntries = NotesFeed.filter(
+        entries, craft: .coloring, year: nil, verticals: verticals, source: .book(historyBook.id))
+    } else {
+      allEntries = entries
+    }
+    updateVisible()
   }
 
   private func journal(_ proxy: ScrollViewProxy, compact: Bool) -> some View {
