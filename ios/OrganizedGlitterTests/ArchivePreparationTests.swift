@@ -92,9 +92,11 @@ struct ArchivePreparationTests {
     #expect(archive.availableAlbumPaths(in: kit) == ["photos/two.jpg"])
   }
 
-  @Test(arguments: ["none", "evening", "afternoon"])
+  @Test(arguments: ["none", "evening", "afternoon", "partial"])
   @MainActor
-  func restoreKeepsBothPhotoOnlyNotesFromTheSameDay(existing: String) async throws {
+  func sameDayRestoreKeepsDistinctPhotosAndSkipsEmptyEntries(existing: String) async throws {
+    let partial = existing == "partial"
+    let caption = partial ? "Started" : ""
     let workspace = try ArchiveWorkspace()
     defer { withExtendedLifetime(workspace) {} }
     let url = workspace.url.appending(path: "journal.zip")
@@ -103,12 +105,14 @@ struct ArchivePreparationTests {
       {"source":"organized-glitter","schemaVersion":5,"diamondProjects":[
         {"ref":"project:kit","oldId":"kit","title":"Garden","status":"stash","tags":[],
          "progressNotes":[
-           {"ref":"project-note:a","oldId":"a","date":"2026-10-01","content":"","imagePath":"photos/a.jpg"},
+           {"ref":"project-note:a","oldId":"a","date":"2026-10-01","content":"\(caption)","imagePath":"photos/a.jpg"},
            {"ref":"project-note:b","oldId":"b","date":"2026-10-01","content":"","imagePath":"photos/b.jpg"}]}],
        "coloringBooks":[],"warnings":[],"files":[]}
       """.utf8))
-    try writer.add("photos/a.jpg", Data("morning".utf8))
-    try writer.add("photos/b.jpg", Data("evening".utf8))
+    if !partial {
+      try writer.add("photos/a.jpg", Data("morning".utf8))
+      try writer.add("photos/b.jpg", Data("evening".utf8))
+    }
     try writer.finish()
     let review = try PreparedArchives(urls: [url])
     defer { withExtendedLifetime(review) {} }
@@ -129,9 +133,10 @@ struct ArchivePreparationTests {
 
     let report = try await restore.run { _, _ in }
     #expect(report.issues.isEmpty)
-    let expected = existing == "evening" ? 1 : 2
+    let expected = existing == "evening" || partial ? 1 : 2
+    #expect(report.warnings == (partial ? 2 : 0))
     #expect(report.notes == expected)
-    #expect(report.photos == expected)
+    #expect(report.photos == (partial ? 0 : expected))
     #expect(report.matched == (existing == "evening" ? 2 : 1))
     try await library.close(removingData: true)
   }
@@ -234,7 +239,8 @@ private final class ArchiveCompatibilityProtocol: URLProtocol, @unchecked Sendab
       status = 200
       body = url.lastPathComponent == "a.jpg" ? "first" : "second"
     case "/api/collections/progress_notes/records" where request.httpMethod == "GET"
-      && url.host?.hasPrefix("recovery-journal-") == true && url.host?.hasPrefix("recovery-journal-none-") == false:
+      && (url.host?.hasPrefix("recovery-journal-evening-") == true
+        || url.host?.hasPrefix("recovery-journal-afternoon-") == true):
       status = 200
       let image = url.host?.hasPrefix("recovery-journal-evening-") == true ? "evening" : "afternoon"
       body = """
@@ -251,7 +257,10 @@ private final class ArchiveCompatibilityProtocol: URLProtocol, @unchecked Sendab
       let fields = form.components(separatedBy: "name=\"id\"\r\n\r\n")
       let id = fields.count == 2 ? String(fields[1].prefix(15)) : ""
       let mustAddMorning = url.host?.hasPrefix("recovery-journal-evening-") == true
-      status = mustAddMorning && !form.contains("\r\n\r\nmorning\r\n") ? 400 : 200
+      let mustSaveCaption = url.host?.hasPrefix("recovery-journal-partial-") == true
+      let wrongPhoto = mustAddMorning && !form.contains("\r\n\r\nmorning\r\n")
+      let missingCaption = mustSaveCaption && !form.contains("\r\n\r\nStarted\r\n")
+      status = wrongPhoto || missingCaption ? 400 : 200
       body = #"{"id":"\#(id)","project":"project00000001"}"#
     case "/api/collections/users/auth-with-password":
       status = 200

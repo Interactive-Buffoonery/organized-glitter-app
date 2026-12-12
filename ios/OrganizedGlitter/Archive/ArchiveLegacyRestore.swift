@@ -353,7 +353,8 @@ final class ArchiveLegacyRestore {
     if receipt.archiveCreated {
       try await tags(project.strings("tags"), parentID: receipt.id, coloring: false)
     }
-    try await notes(project.objects("progressNotes"), parentID: receipt.id, coloring: false)
+    try await notes(project.objects("progressNotes"), parentID: receipt.id, coloring: false,
+      location: "“\(project.text("title"))”")
   }
 
   private func restoreBook(_ plan: Parent, recovery: ArchiveRecovery) async throws {
@@ -486,7 +487,7 @@ final class ArchiveLegacyRestore {
       }
     }
     try await perform("\(prefix) progress notes", [:]) {
-      try await self.notes(page.objects("progressNotes"), parentID: id, coloring: true)
+      try await self.notes(page.objects("progressNotes"), parentID: id, coloring: true, location: prefix)
     }
   }
 
@@ -617,7 +618,9 @@ final class ArchiveLegacyRestore {
     }
   }
 
-  private func notes(_ notes: [ArchiveObject], parentID: String, coloring: Bool) async throws {
+  private func notes(
+    _ notes: [ArchiveObject], parentID: String, coloring: Bool, location: String
+  ) async throws {
     guard !notes.isEmpty else { return }
     let field = coloring ? "page" : "project"
     let collection = coloring ? "coloring_page_progress_notes" : "progress_notes"
@@ -625,24 +628,51 @@ final class ArchiveLegacyRestore {
       filter: PocketBaseFilter.equals(coloring ? .page : .project, parentID),
       fields: "id,content,date,image")
     let zip = self.zip
-    let planned = notes.map { note in
-      let path = note.text("imagePath")
-      return (note: note, id: identity(note.text("ref")), key: NoteKey(note, hasPhoto: zip.entries[path] != nil))
-    }
     var available = Dictionary(current.map { ($0.text("id"), $0) }, uniquingKeysWith: { first, _ in first })
-    // A saved note can satisfy only one entry. Reserve exact IDs before comparing other notes.
-    var pending = planned.filter { available.removeValue(forKey: $0.id) == nil }
+    // Reserve exact IDs before any saved note can match a different entry by content.
+    var pending: [(note: ArchiveObject, id: String, key: NoteKey, keptCaption: Bool)] = []
+    for note in notes {
+      let ref = note.text("ref")
+      let path = note.text("imagePath")
+      let key = NoteKey(note, hasPhoto: zip.entries[path] != nil)
+      let id = identity(ref)
+      let saved = available.removeValue(forKey: id)
+      if let saved, !key.hasPhoto || !saved.text("image").isEmpty {
+        report.matched += 1
+        continue
+      }
+      // A repaired ZIP has the same manifest. Preserve any edits to the first caption.
+      let missing = !path.isEmpty && !key.hasPhoto
+      if missing && key.caption.isEmpty { continue }
+      let captionID = identity("caption:\(ref)")
+      let caption = available.removeValue(forKey: captionID)
+      if missing && caption != nil {
+        report.matched += 1
+        continue
+      }
+      // Older restores may have used the full note ID for just the caption.
+      let photoID = identity("photo:\(ref)")
+      if key.hasPhoto, let recovered = available.removeValue(forKey: photoID) {
+        report.matched += 1
+        if recovered.text("image").isEmpty {
+          report.issue("\(location): Kept the saved note from \(key.day). Use Edit note to add its progress photo from the ZIP.")
+        }
+        continue
+      }
+      let completeID = saved == nil ? id : photoID
+      pending.append((note, missing ? captionID : completeID, key, saved != nil || caption != nil))
+    }
     pending.removeAll { entry in
       let source = entry.note.text("oldId")
       guard let row = available[source],
         NoteKey(row, hasPhoto: !row.text("image").isEmpty) == entry.key else { return false }
       available.removeValue(forKey: source)
+      report.matched += 1
       return true
     }
-    report.matched += notes.count - pending.count
     let keys = Set(pending.map(\.key))
     var matches = try await noteMatches(available.values, collection: collection, keys: keys)
-    for (note, id, key) in pending {
+    for (note, id, key, keptCaption) in pending {
       let image = note.text("imagePath")
       if matches[key] != nil {
         var digest = ""
@@ -663,6 +693,9 @@ final class ArchiveLegacyRestore {
       let response = try await transport.mutate(ArchiveTransport.records(collection),
         multipart: ArchiveTransport.form(row, files: files))
       guard response.text("id") == id, response.text(field) == parentID else { throw ArchiveError.invalidResponse }
+      if key.hasPhoto && keptCaption {
+        report.issue("\(location): Restored the progress photo from \(key.day) in a separate note and kept the earlier caption.")
+      }
       report.notes += 1
       report.photos += files.count
     }
