@@ -173,8 +173,7 @@ struct DiamondProjectEditor: View {
             placeholderSystemImage: "photo",
             accessibilityNoun: "Project photo", change: $coverChange, isProcessing: $preparingCover,
             keepsRemovedCover: project == nil ? nil : $keepsRemovedCover,
-            albumFull: (album?.count ?? 0) >= CoverAlbumCommand.albumLimit,
-            albumUnavailable: albumUnavailable)
+            albumCount: album?.count)
 
           if let album, album.count >= CoverAlbumCommand.albumLimit, currentCoverURL != nil {
             Section {
@@ -391,6 +390,7 @@ struct DiamondProjectEditor: View {
           showsFullAlert = true
           return
         } catch CoverAlbumError.unavailable {
+          album = nil
           albumUnavailable = true
           confirmsReplacement = true
           return
@@ -402,7 +402,7 @@ struct DiamondProjectEditor: View {
         } catch is CancellationError {
           return
         } catch let error as APIError where error.leavesWriteUncertain {
-          errorMessage = "Your project was saved. Check the cover and album before trying the photo again."
+          errorMessage = "Your project was saved. Reopen it to check the cover and album before trying again."
           try? await library.refresh()
           return
         } catch {
