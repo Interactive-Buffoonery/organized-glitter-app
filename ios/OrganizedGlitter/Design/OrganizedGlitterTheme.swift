@@ -172,7 +172,7 @@ private struct EditorCancellation: ViewModifier {
     content
       .interactiveDismissDisabled(isSaving || hasChanges)
       .background {
-        EditorDismissAttempt {
+        EditorDismissAttempt(onEscape: requestDismissal) {
           if hasChanges && !isSaving { confirmingDiscard = true }
         }
         .allowsHitTesting(false)
@@ -202,26 +202,55 @@ private struct EditorCancellation: ViewModifier {
 
 /// Compact inspectors are sheets. SwiftUI blocks a swipe but only UIKit reports the attempt.
 private struct EditorDismissAttempt: UIViewControllerRepresentable {
+  let onEscape: @MainActor () -> Void
   let onAttempt: @MainActor () -> Void
 
   func makeUIViewController(context: Context) -> Observer { Observer() }
 
   func updateUIViewController(_ observer: Observer, context: Context) {
+    observer.onEscape = onEscape
     observer.listener.onAttempt = onAttempt
     observer.observeSheet()
   }
 
   static func dismantleUIViewController(_ observer: Observer, coordinator: ()) {
+    observer.stopObservingEscape()
     observer.stopObserving()
   }
 
   final class Observer: UIViewController {
     let listener = Listener()
+    var onEscape: @MainActor () -> Void = {}
+    private weak var escapeHost: UIView?
     private weak var sheet: UISheetPresentationController?
 
     override func viewDidAppear(_ animated: Bool) {
       super.viewDidAppear(animated)
       observeSheet()
+      observeEscape()
+    }
+
+    // An escape from a UIKit text field can bypass the SwiftUI form's escape action.
+    private func observeEscape() {
+      guard let editor = parent?.viewIfLoaded, editor !== escapeHost,
+        editor !== editor.window?.rootViewController?.viewIfLoaded
+      else { return }
+      stopObservingEscape()
+      guard editor.responds(to: NSSelectorFromString("accessibilityPerformEscapeBlock")),
+        editor.responds(to: NSSelectorFromString("setAccessibilityPerformEscapeBlock:")),
+        editor.accessibilityPerformEscapeBlock == nil
+      else { return }
+      escapeHost = editor
+      editor.accessibilityPerformEscapeBlock = { [weak self] in
+        guard let self, viewIfLoaded?.window != nil, presentedViewController == nil else { return false }
+        onEscape()
+        return true
+      }
+    }
+
+    func stopObservingEscape() {
+      escapeHost?.accessibilityPerformEscapeBlock = nil
+      escapeHost = nil
     }
 
     func observeSheet() {
