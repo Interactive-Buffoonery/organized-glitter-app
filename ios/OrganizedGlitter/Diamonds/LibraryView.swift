@@ -288,23 +288,26 @@ struct LibraryView: View {
       if dynamicTypeSize.isAccessibilitySize {
         VStack(alignment: .leading, spacing: 4) {
           filterMenus(compact: false)
-          viewModePicker
+          viewModePicker(expanded: true)
         }
       } else {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 16) {
             filterMenus(compact: false)
             Spacer(minLength: 0)
-            viewModePicker
+            viewModePicker()
           }
-          HStack(spacing: 8) {
+          HStack(spacing: 4) {
             filterMenus(compact: true)
             Spacer(minLength: 0)
-            viewModePicker
+            viewModePicker()
           }
           VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 12) { filterMenus(compact: true) }
-            viewModePicker
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: 16) { filterMenus(compact: false) }
+              HStack(spacing: 8) { filterMenus(compact: true) }
+            }
+            viewModePicker(expanded: true)
           }
         }
       }
@@ -363,7 +366,7 @@ struct LibraryView: View {
     return saved
   }
 
-  private var viewModePicker: some View {
+  private func viewModePicker(expanded: Bool = false) -> some View {
     Picker("Library view", selection: Binding(
       get: { viewMode },
       set: { mode in
@@ -372,14 +375,18 @@ struct LibraryView: View {
       }
     )) {
       ForEach(LibraryViewMode.allCases) { mode in
-        Label(mode.title, systemImage: mode.systemImage)
-          .labelStyle(.iconOnly)
-          .accessibilityLabel(mode.title)
-          .tag(mode)
+        if expanded, contentWidth >= 300, dynamicTypeSize <= .large {
+          Text(mode.title).tag(mode)
+        } else {
+          Label(mode.title, systemImage: mode.systemImage)
+            .labelStyle(.iconOnly)
+            .accessibilityLabel(mode.title)
+            .tag(mode)
+        }
       }
     }
     .pickerStyle(.segmented)
-    .frame(width: 176)
+    .frame(minWidth: 176, maxWidth: expanded ? 420 : 176)
     .accessibilityLabel("Library view")
     .accessibilityIdentifier("library.viewMode")
   }
