@@ -18,8 +18,14 @@ enum BookPageFilter: String, CaseIterable, Identifiable {
     }
   }
 
-  var status: String? {
-    self == .all ? nil : rawValue
+  func includes(_ status: String) -> Bool {
+    switch self {
+    case .all: true
+    case .inProgress:
+      status == PageStatus.paletteChosen.rawValue || status == PageStatus.inProgress.rawValue
+        || status == PageStatus.onHold.rawValue
+    case .notStarted, .completed: status == rawValue
+    }
   }
 }
 
@@ -192,7 +198,7 @@ final class LibraryItemDetailModel {
   func showBookPage(number: Int) -> String? {
     guard case .book(let book) = item else { return nil }
     for case .page(let page) in library.items where page.book == book.id && page.pageNumber == number {
-      if let status = bookPageFilter.status, status != page.status { bookPageFilter = .all }
+      if !bookPageFilter.includes(page.status) { bookPageFilter = .all }
       projectBookPages(bookID: book.id, pagesToShow: bookPagesPage, including: page.id)
       return page.id
     }
@@ -200,9 +206,9 @@ final class LibraryItemDetailModel {
   }
 
   func revealBookPageIfFilteredOut(_ pageID: String) -> Bool {
-    guard case .book(let book) = item, let status = bookPageFilter.status else { return false }
+    guard case .book(let book) = item, bookPageFilter != .all else { return false }
     for case .page(let page) in library.items where page.id == pageID && page.book == book.id {
-      guard page.status != status else { return false }
+      guard !bookPageFilter.includes(page.status) else { return false }
       bookPageFilter = .all
       projectBookPages(bookID: book.id, pagesToShow: bookPagesPage, including: pageID)
       return true
@@ -213,7 +219,7 @@ final class LibraryItemDetailModel {
   private func projectBookPages(bookID: String, pagesToShow: Int, including pageID: String? = nil) {
     let matching = library.items.compactMap { item -> ColoringPageRecord? in
       guard case .page(let page) = item, page.book == bookID,
-        bookPageFilter.status == nil || page.status == bookPageFilter.status else { return nil }
+        bookPageFilter.includes(page.status) else { return nil }
       return page
     }.sorted { $0.pageNumber == $1.pageNumber ? $0.id < $1.id : $0.pageNumber < $1.pageNumber }
     let target = pageID.flatMap { id in matching.firstIndex { $0.id == id } } ?? 0

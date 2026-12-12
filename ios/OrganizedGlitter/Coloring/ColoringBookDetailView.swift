@@ -274,13 +274,19 @@ struct ColoringBookDetailView: View {
   }
 
   private var progress: some View {
-    ProgressView(
-      value: Double(max(0, min(book.completedPages ?? 0, book.totalPages))),
-      total: Double(max(book.totalPages, 1))
-    )
-    .tint(theme.pageAction)
+    let count = max(0, min(book.completedPages ?? 0, book.totalPages))
+    let fraction = Double(count) / Double(max(book.totalPages, 1))
+    return HStack(spacing: 10) {
+      ProgressView(value: fraction)
+        .tint(theme.pageAction)
+      Text(fraction, format: .percent.precision(.fractionLength(0)))
+        .font(.karla(.caption).weight(.semibold).monospacedDigit())
+        .foregroundStyle(theme.pageSecondaryForeground)
+        .fixedSize()
+    }
+    .accessibilityElement(children: .ignore)
     .accessibilityLabel("Book completion")
-    .accessibilityValue("\(book.completedPages ?? 0) of \(book.totalPages) pages")
+    .accessibilityValue("\(count) of \(book.totalPages) pages, \(fraction.formatted(.percent.precision(.fractionLength(0))))")
   }
 
   private var credits: String? {
@@ -428,6 +434,7 @@ private struct BookPageHistory: View {
 
 /// The page link and its status picker are separate tap targets.
 private struct ColoringBookPageCard: View {
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.theme) private var theme
 
@@ -437,6 +444,12 @@ private struct ColoringBookPageCard: View {
 
   private var presentation: MysteryPagePresentation {
     MysteryPagePresentation(page: page, isMystery: isMystery)
+  }
+
+  private var showsNumberOnCover: Bool {
+    if presentation.hidesThumbnail { return !dynamicTypeSize.isAccessibilitySize }
+    return !presentation.isRevealed && progressPhoto == nil
+      && !page.photos.contains(where: { !$0.isEmpty })
   }
 
   var body: some View {
@@ -451,9 +464,11 @@ private struct ColoringBookPageCard: View {
         )
       }
 
-      Text("Page \(page.pageNumber)")
-        .font(.karla(.caption).weight(.semibold))
-        .foregroundStyle(theme.pageSecondaryForeground)
+      if !showsNumberOnCover {
+        Text("Page \(page.pageNumber)")
+          .font(.karla(.caption).weight(.semibold))
+          .foregroundStyle(theme.pageSecondaryForeground)
+      }
     }
     .frame(maxWidth: .infinity)
     .contentShape(.rect)

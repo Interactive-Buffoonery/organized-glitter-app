@@ -86,7 +86,9 @@ screen backgrounds. The Shelf redesign (Option B in
   the regular editor with the notes field first.
 - **Books.** Keep the cover compact so the grid starts near the top. Use
   the main page photo or, if it is missing, the latest progress photo.
-  Filter by In progress, Completed or Not started. Go to page reaches
+  Show the completion percentage beside the progress bar. The In progress
+  filter includes paused pages and pages with a palette chosen. Completed
+  and Not started each have their own filter. Go to page reaches
   pages beyond the first batch. Clear a filter if it hides the requested
   page or a page just edited. Give each page and its status separate
   controls. Offer Undo beside the grid or page where the status changed.

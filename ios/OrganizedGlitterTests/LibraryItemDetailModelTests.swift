@@ -566,6 +566,23 @@ struct LibraryItemDetailModelTests {
     #expect(model.bookPagePhotoNotes.mapValues(\.recordID) == ["page-1": "note-1-2"])
   }
 
+  @Test func inProgressGridKeepsPausedPagesAndChosenPalettesInView() async throws {
+    let library = try localFeatureLibrary()
+    let book = featureBook("book", title: "Night Garden")
+    try await library.store.ingest(.book(book), scope: library.scope)
+    for (index, status) in ["not_started", "palette_chosen", "in_progress", "on_hold", "completed"].enumerated() {
+      let page = featurePage(status, book: book.id, number: index + 1, status: status)
+      try await library.store.ingest(.page(page), scope: library.scope)
+    }
+    let model = LibraryItemDetailModel(item: .book(book), library: library)
+    #expect(await model.load())
+    await model.setBookPageFilter(.inProgress)
+    #expect(model.bookPages.map(\.pageNumber) == [2, 3, 4])
+    #expect(!model.revealBookPageIfFilteredOut("on_hold"))
+    #expect(model.showBookPage(number: 2) == "palette_chosen")
+    #expect(model.bookPageFilter == .inProgress)
+  }
+
   @Test func bookPagesFilterAndPaginateFromLocalLibrary() async throws {
     let library = try localFeatureLibrary()
     let book = featureBook("book", title: "Quiet Pages")
