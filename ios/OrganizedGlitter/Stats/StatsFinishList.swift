@@ -7,6 +7,8 @@ struct StatsFinishList: View {
   let library: LibrarySession
   let month: StatsMonth
   let craft: CraftScope
+  let openFinish: (LibraryItem) -> Void
+
   @State private var finishes: [StatsFinish]?
   @State private var errorMessage: String?
   @State private var attempt = 0
@@ -26,7 +28,22 @@ struct StatsFinishList: View {
         }
         ForEach(finishes.prefix(limit)) { finish in
           if finish.id != finishes.first?.id { Divider() }
-          row(finish)
+          if let item = library.items.first(where: { $0.localRecordKey == finish.item.localRecordKey }) {
+            Button { openFinish(item) } label: {
+              HStack(spacing: 6) {
+                row(finish)
+                Image(systemName: "chevron.right")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(theme.pageAction)
+                  .accessibilityHidden(true)
+              }
+              .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("stats.finish.\(finish.id)")
+          } else {
+            row(finish)
+          }
         }
         if finishes.count > limit {
           Button("Show more finishes") { limit += 10 }
@@ -85,6 +102,5 @@ struct StatsFinishList: View {
     .fixedSize(horizontal: false, vertical: true)
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
-    .accessibilityIdentifier("stats.finish.\(finish.id)")
   }
 }

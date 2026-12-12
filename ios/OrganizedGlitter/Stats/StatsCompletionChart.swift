@@ -11,6 +11,7 @@ struct StatsCompletionChart: View {
   let library: LibrarySession
   let reportRevision: Int
   let selectYear: (Int) -> Void
+  let openFinish: (LibraryItem) -> Void
   @State private var chosenMonth: Int?
 
   private struct Column: Identifiable {
@@ -65,7 +66,7 @@ struct StatsCompletionChart: View {
           Text(counts(column))
             .font(.karla(.subheadline).weight(.medium))
           if column.total > 0 {
-            StatsFinishList(library: library, month: period, craft: selection.craft)
+            StatsFinishList(library: library, month: period, craft: selection.craft, openFinish: openFinish)
               .id(period)
               .id(reportRevision)
           } else {

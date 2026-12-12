@@ -15,8 +15,10 @@ screen backgrounds. The Shelf redesign (Option B in
   Library’s More menu opens Stats, the library Randomizer page, and the separate
   section-number tool. None of these has a tab. Completed library picks save to
   shared online spin history; section numbers are unsaved. Offline picks remain
-  usable without queuing history writes. Stats opens on the current year. Choose All time or a year,
-  filter by craft, and browse the finishes behind each month’s count.
+  usable without queuing history writes. Stats opens on the current year.
+  Choose All time or a year, filter by craft and browse the finishes behind
+  each month’s count. Tap a finish in the downloaded library to see its
+  details. Back returns to the same month.
 - **iPad.** The `.sidebarAdaptable` `TabView` gives each craft a `TabSection`:
   Diamond art and Coloring, each with an All row, then one row per non-empty
   shelf with its on-device count, plus a `+` section action to create that craft.

@@ -19,6 +19,7 @@ struct LibraryView: View {
   @State private var showsRandomizer = false
   @State private var showsNumberPicker = false
   @State private var showsStats = false
+  @State private var selectedFinish: LibraryItem?
   let presentation: LibraryPresentation
   let libraryRefresh: LibraryRefresh
   let verticals: VerticalPreferences
@@ -67,7 +68,10 @@ struct LibraryView: View {
           RandomizerView()
         }
         .navigationDestination(isPresented: $showsStats) {
-          StatsView(library: model.library, verticals: verticals)
+          StatsView(library: model.library, verticals: verticals) { selectedFinish = $0 }
+            .navigationDestination(item: $selectedFinish) { item in
+              detail(for: item)
+            }
         }
     }
     .sheet(isPresented: $showsFilters) {

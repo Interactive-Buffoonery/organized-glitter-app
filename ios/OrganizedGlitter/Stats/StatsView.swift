@@ -7,6 +7,7 @@ struct StatsView: View {
 
   let library: LibrarySession
   let verticals: VerticalPreferences
+  let openFinish: (LibraryItem) -> Void
 
   @State private var model = StatsLoadModel()
   @State private var craft = CraftScope.all
@@ -54,7 +55,6 @@ struct StatsView: View {
         model.clear()
       }
     }
-    .onDisappear { model.clear() }
     .refreshable {
       if let selection { await model.load(library: library, selection: selection) }
     }
@@ -104,7 +104,7 @@ struct StatsView: View {
       }
       StatsCompletionChart(
         reports: reports, selection: selection, library: library, reportRevision: model.reportRevision,
-        selectYear: { time = .year($0) })
+        selectYear: { time = .year($0) }, openFinish: openFinish)
         .id(selection)
       Text("Library now")
         .font(.karla(.title2).weight(.bold))
