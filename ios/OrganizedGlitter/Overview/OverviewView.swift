@@ -360,15 +360,11 @@ struct OverviewView: View {
       Text("Library snapshot")
         .font(.karla(.headline))
         .accessibilityAddTraits(.isHeader)
-      if scope.includes(.diamonds) {
-        let count = model.snapshot.activeDiamonds
-        snapshotRow(count == 1 ? "Diamond painting" : "Diamond paintings", count: count)
-      }
-      if scope.includes(.pages) {
-        let count = model.snapshot.activePages
-        snapshotRow(count == 1 ? "Coloring page" : "Coloring pages", count: count)
-      }
-      snapshotRow("Completed this month", count: model.snapshot.completed(in: scope))
+      snapshotGroup("In progress", scope: scope,
+        diamonds: model.snapshot.activeDiamonds, pages: model.snapshot.activePages)
+      Divider().padding(.vertical, 4)
+      snapshotGroup("Completed this month", scope: scope,
+        diamonds: model.snapshot.completed(in: .diamond), pages: model.snapshot.completed(in: .coloring))
     }
     .padding(Theme.Spacing.md)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -376,10 +372,32 @@ struct OverviewView: View {
     .background(theme.card, in: .rect(cornerRadius: Theme.Radius.medium))
   }
 
-  private func snapshotRow(_ label: String, count: Int) -> some View {
-    LabeledContent(label) { Text(count, format: .number).monospacedDigit() }
-      .font(.karla(.subheadline))
-      .accessibilityElement(children: .combine)
+  private func snapshotGroup(
+    _ title: String, scope: CraftScope, diamonds: Int, pages: Int
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(title)
+        .font(.karla(.subheadline).weight(.semibold))
+        .accessibilityAddTraits(.isHeader)
+      if scope.includes(.diamonds) {
+        snapshotRow(diamonds == 1 ? "Diamond painting" : "Diamond paintings", count: diamonds, group: title)
+      }
+      if scope.includes(.pages) {
+        snapshotRow(pages == 1 ? "Coloring page" : "Coloring pages", count: pages, group: title)
+      }
+    }
+  }
+
+  private func snapshotRow(_ label: String, count: Int, group: String) -> some View {
+    LabeledContent {
+      Text(count, format: .number).monospacedDigit().fontWeight(.semibold)
+    } label: {
+      Text(label).foregroundStyle(theme.mutedForeground)
+    }
+    .font(.karla(.subheadline))
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(label)
+    .accessibilityValue("\(count) \(group.lowercased())")
   }
 
   @ViewBuilder
