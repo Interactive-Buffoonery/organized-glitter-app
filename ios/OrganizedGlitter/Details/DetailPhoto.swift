@@ -18,6 +18,7 @@ struct DetailPhotoActions {
   let isEnabled: Bool
   let setMain: @MainActor (DetailPhoto.ID) -> Void
   let delete: @MainActor (DetailPhoto.ID) -> Void
+  var setMainTitle = "Set as main photo"
 }
 
 struct DetailPhotoGallery: View {
@@ -50,7 +51,7 @@ struct DetailPhotoGallery: View {
             .contextMenu {
               if let actions {
                 if actions.mainID != photo.id {
-                  Button("Set as main photo", systemImage: "star") { actions.setMain(photo.id) }
+                  Button(actions.setMainTitle, systemImage: "star") { actions.setMain(photo.id) }
                     .disabled(!actions.isEnabled)
                 }
                 Button("Delete photo", systemImage: "trash", role: .destructive) { actions.delete(photo.id) }
@@ -60,7 +61,7 @@ struct DetailPhotoGallery: View {
             .accessibilityActions {
               if let actions, actions.isEnabled {
                 if actions.mainID != photo.id {
-                  Button("Set as main photo") { actions.setMain(photo.id) }
+                  Button(actions.setMainTitle) { actions.setMain(photo.id) }
                 }
                 Button("Delete photo") { actions.delete(photo.id) }
               }
