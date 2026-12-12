@@ -593,6 +593,13 @@
         guard let record = collections[collection]?.first(where: { $0["id"] as? String == id }) else {
           return FixtureResponse(object: ["message": "Fixture record not found"], status: 404)
         }
+        if collection == "projects" {
+          var project = record
+          project["revision"] = 1
+          let full = ProcessInfo.processInfo.arguments.contains("-fixture-full-album")
+          project["album"] = full ? (1...20).map { "album-\($0).jpg" } : []
+          return FixtureResponse(object: project, status: 200)
+        }
         return FixtureResponse(object: record, status: 200)
       }
 

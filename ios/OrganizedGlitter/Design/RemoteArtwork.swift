@@ -3,8 +3,23 @@ import ImageIO
 import SwiftUI
 
 enum ArtworkThumb {
-  static let gallery = "320x420"
-  static let compact = "160x160"
+  static let gallery = "480x600f"
+  static let journal = "960x1200f"
+  static let album = "200x200"
+
+  // A thumbnail cached before the size change can still serve the same photo offline.
+  static func previous(for url: URL) -> [URL] {
+    guard var components = URLComponents(url: RemoteArtworkCacheKey.url(for: url), resolvingAgainstBaseURL: false),
+      var items = components.queryItems,
+      let index = items.firstIndex(where: { $0.name == "thumb" }),
+      items[index].value == gallery || items[index].value == journal
+    else { return [] }
+    return ["320x420", "160x160"].compactMap { size in
+      items[index].value = size
+      components.queryItems = items
+      return components.url
+    }
+  }
 }
 
 enum RemoteArtworkCacheKey {
@@ -133,6 +148,30 @@ final class RemoteArtworkLoader: @unchecked Sendable {
     maxPixelDimension: CGFloat,
     client: PocketBaseClient? = nil,
     cachesDecodedImage: Bool = true
+  ) async throws -> RemoteArtworkImage {
+    do {
+      return try await loadExact(from: url, maxPixelDimension: maxPixelDimension,
+        client: client, cachesDecodedImage: cachesDecodedImage)
+    } catch let error as APIError where error == .offline || error == .server || error == .tryLater {
+      guard let client else { throw error }
+      for previous in ArtworkThumb.previous(for: url) {
+        try Task.checkCancellation()
+        do {
+          return try await loadExact(from: previous, maxPixelDimension: maxPixelDimension,
+            client: client, cachesDecodedImage: cachesDecodedImage)
+        } catch APIError.offline, RemoteArtworkError.invalidImage, RemoteArtworkError.payloadTooLarge {
+          continue
+        }
+      }
+      throw error
+    }
+  }
+
+  private func loadExact(
+    from url: URL,
+    maxPixelDimension: CGFloat,
+    client: PocketBaseClient?,
+    cachesDecodedImage: Bool
   ) async throws -> RemoteArtworkImage {
     let cacheURL = RemoteArtworkCacheKey.url(for: url)
     let pixelSize = Int(maxPixelDimension.rounded(.up))

@@ -483,7 +483,7 @@ struct ColoringPageDetailView: View {
       guard !filename.isEmpty,
         let url = protectedFiles?.url(
           collection: "coloring_pages", recordID: page.id, filename: filename,
-          thumb: ArtworkThumb.compact),
+          thumb: ArtworkThumb.gallery),
         let fullSizeURL = protectedFiles?.url(
           collection: "coloring_pages", recordID: page.id, filename: filename)
       else { return nil }

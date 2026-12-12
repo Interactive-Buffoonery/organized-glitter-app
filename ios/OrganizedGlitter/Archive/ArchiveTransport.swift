@@ -35,12 +35,12 @@ struct ArchiveTransport {
 
   func mutate(
     _ path: String, method: String = "POST", body: ArchiveObject = [:],
-    multipart: PocketBaseMultipartForm? = nil
+    multipart: PocketBaseMultipartForm? = nil, expectedRevision: Int? = nil
   ) async throws -> ArchiveObject {
     try library.checkArchiveAccess(writing: true)
     let response: ArchiveObject = try await library.client.archiveRequest(
       scope: library.scope, path: path, method: method,
-      json: multipart == nil ? body : nil, multipart: multipart)
+      json: multipart == nil ? body : nil, multipart: multipart, expectedRevision: expectedRevision)
     try library.checkArchiveAccess(writing: true)
     return response
   }

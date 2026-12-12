@@ -151,7 +151,7 @@ struct ArchiveExport {
     do {
       keys = try await read("coloring_page_color_keys", filter: owner, limit: 100_000)
     } catch APIError.notFound {
-      // The pinned backend predates color keys and advertises archive versions 1–3.
+      // Only a server that predates color keys may omit the collection.
       let capabilities = try await transport.get(ArchiveTransport.EndPoint.capabilities)
       let versions = capabilities.list("restoreSchemaVersions")
       guard Set(versions.compactMap(\.int)) == Set([1, 2, 3]),
@@ -201,7 +201,8 @@ struct ArchiveExport {
       })
     }
 
-    let diamond = source.projects.map { row in
+    var hasAlbums = false
+    let diamond = try source.projects.map { row in
       let id = row.text("id")
       let base = "photos/projects/\(id)"
       var result = row.archiveRecord(prefix: "project", mapping: Self.projectFields)
@@ -211,6 +212,19 @@ struct ArchiveExport {
       result["tags"] = .array((projectTags[id] ?? []).compactMap { $0.relationName("tag") })
       result["coverPhotoPath"] = photo(row.text("image"), under: "\(base)/cover",
         role: .projectCover, id: id, ref: result.text("ref"))
+      if let album = row["album"] {
+        guard let names = album.array, names.count <= CoverAlbumCommand.albumLimit
+        else { throw ArchiveError.invalidResponse }
+        if !names.isEmpty {
+          hasAlbums = true
+          result["albumPhotoPaths"] = .array(try names.enumerated().map { index, value in
+            guard let name = value.string, let path = photo(name, under: "\(base)/album/\(index + 1)",
+              role: .projectAlbum, id: id, ref: result.text("ref"))
+            else { throw ArchiveError.invalidResponse }
+            return path
+          })
+        }
+      }
       result["progressNotes"] = notes(projectNotes[id] ?? [], under: base, prefix: "project-note", role: .projectNote)
       return ArchiveValue.object(result)
     }
@@ -278,7 +292,7 @@ struct ArchiveExport {
       ArchiveValue.object(row.archiveRecord(prefix: "coloring-medium", mapping: Self.mediumFields))
     }
     var manifest: ArchiveObject = [
-      "schemaVersion": .number(hasKeys ? 4 : 2), "source": .string("organized-glitter"),
+      "schemaVersion": .number(hasAlbums ? 5 : hasKeys ? 4 : 2), "source": .string("organized-glitter"),
       "exportedAt": .string(exportedAt), "diamondProjects": .array(diamond),
       "coloringBooks": .array(books), "coloringMediums": .array(mediums),
       "files": .array(photos.map { .object($0.declaration) }), "warnings": .array([]),

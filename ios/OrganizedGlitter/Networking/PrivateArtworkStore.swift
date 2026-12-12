@@ -47,7 +47,8 @@ actor PrivateArtworkStore {
   func retain(_ urls: [URL], scope: LocalAccountScope) throws {
     let directory = directory(for: scope)
     guard FileManager.default.fileExists(atPath: directory.path) else { return }
-    let allowed = Set(urls.map { fileURL(for: $0, scope: scope).lastPathComponent })
+    let candidates = Set(urls.flatMap { [$0] + ArtworkThumb.previous(for: $0) })
+    let allowed = Set(candidates.map { fileURL(for: $0, scope: scope).lastPathComponent })
     for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
       where !allowed.contains(file.lastPathComponent)
     {

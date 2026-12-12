@@ -112,6 +112,7 @@ extension ArchiveObject {
 
 enum ArchiveRole: String, CaseIterable, Sendable {
   case projectCover = "project-cover"
+  case projectAlbum = "project-album-photo"
   case projectNote = "project-progress-note"
   case bookCover = "coloring-book-cover"
   case pagePhoto = "coloring-page-photo"
@@ -120,7 +121,7 @@ enum ArchiveRole: String, CaseIterable, Sendable {
 
   var collection: String {
     switch self {
-    case .projectCover: "projects"
+    case .projectCover, .projectAlbum: "projects"
     case .projectNote: "progress_notes"
     case .bookCover: "coloring_books"
     case .pagePhoto: "coloring_pages"
@@ -131,6 +132,7 @@ enum ArchiveRole: String, CaseIterable, Sendable {
 
   var field: String {
     switch self {
+    case .projectAlbum: "album"
     case .bookCover: "cover_image"
     case .pagePhoto, .swatch: "photos"
     case .projectCover, .projectNote, .pageNote: "image"
@@ -284,7 +286,7 @@ struct LegacyArchive: Sendable {
   init(_ manifest: ArchiveObject, availablePaths: Set<String>, fingerprint: String) throws {
     version = manifest["schemaVersion"]?.int ?? 0
     self.fingerprint = fingerprint
-    guard [1, 2, 4].contains(version) else { throw ArchiveError.unsupportedVersion(version) }
+    guard [1, 2, 4, 5].contains(version) else { throw ArchiveError.unsupportedVersion(version) }
     projects = try Self.records(manifest, "diamondProjects")
     books = try Self.records(manifest, "coloringBooks")
     mediums = manifest["coloringMediums"] == nil ? [] : try Self.records(manifest, "coloringMediums")
@@ -341,6 +343,12 @@ struct LegacyArchive: Sendable {
     for project in projects {
       try record(project, kind: .project, prefix: "project")
       try addOptionalPath(project, "coverPhotoPath")
+      if project["albumPhotoPaths"] != nil {
+        guard version == 5 else { throw ArchiveError.invalidManifest }
+        for path in try array(project, "albumPhotoPaths", maximum: CoverAlbumCommand.albumLimit) {
+          try addPath(path)
+        }
+      }
       _ = try array(project, "tags")
       try notes(project, kind: .projectNote, prefix: "project-note")
     }
@@ -376,7 +384,7 @@ struct LegacyArchive: Sendable {
           for path in try array(reference, "photoPaths", maximum: 100) { try addPath(path) }
         }
         if page["colorKeys"] != nil {
-          guard version == 4 else { throw ArchiveError.invalidManifest }
+          guard version >= 4 else { throw ArchiveError.invalidManifest }
           let pageKeys = try Self.records(page, "colorKeys", maximum: 500)
           keys += pageKeys.count
           for key in pageKeys { try record(key, kind: .key, prefix: "coloring-color-key") }
@@ -390,6 +398,10 @@ struct LegacyArchive: Sendable {
     files = fileMap
     missing = referencedPaths.subtracting(availablePaths)
     warningCount = warnings.count + missing.count
+  }
+
+  func availableAlbumPaths(in project: ArchiveObject) -> [String] {
+    project.strings("albumPhotoPaths").filter { !missing.contains($0) }
   }
 
   private static func records(_ row: ArchiveObject, _ key: String, maximum: Int = 10_000) throws -> [ArchiveObject] {

@@ -8,6 +8,45 @@ import UniformTypeIdentifiers
 @testable import OrganizedGlitter
 
 struct RemoteArtworkTests {
+  @Test func changingThumbnailSizesPreservesPreviouslyViewedArtworkOffline() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = PrivateArtworkStore(root: root)
+    let backend = URL(string: "https://artwork.example.invalid")!
+    let owner = LocalAccountScope(backendURL: backend, userID: "owner")
+    let file = backend.appending(path: "api/files/coloring_pages/record/page.jpg")
+    let gallery = file.appending(queryItems: [URLQueryItem(name: "thumb", value: ArtworkThumb.gallery)])
+
+    let keychain = KeychainSessionStore(service: "PrivateArtworkTests.\(UUID().uuidString)")
+    let client = PocketBaseClient(baseURL: backend, sessionStore: keychain, artworkStore: store)
+    await client.prepareOfflineSession(StoredSession(token: "fictional", userID: "owner"))
+    let previous = try jpegData(width: 40, height: 30, orientation: .up)
+    let current = try jpegData(width: 80, height: 60, orientation: .up)
+
+    for size in ["320x420", "160x160"] {
+      let loader = RemoteArtworkLoader(session: .shared)
+      let old = file.appending(queryItems: [URLQueryItem(name: "thumb", value: size)])
+      if size == "160x160" {
+        let damaged = file.appending(queryItems: [URLQueryItem(name: "thumb", value: "320x420")])
+        try await store.save(Data("incomplete".utf8), for: damaged, scope: owner)
+      }
+      try await store.save(previous, for: old, scope: owner)
+      try await store.retain([gallery], scope: owner)
+      let offline = try await loader.load(from: gallery, maxPixelDimension: 100, client: client)
+      #expect(offline.cgImage.width == 40)
+      #expect(try await store.data(for: file, scope: owner) == nil)
+      #expect(try await store.data(for: gallery, scope: owner) == nil)
+
+      try await store.save(current, for: gallery, scope: owner)
+      let online = gallery.appending(queryItems: [URLQueryItem(name: "token", value: "renewed")])
+      let refreshed = try await loader.load(from: online, maxPixelDimension: 100, client: client)
+      #expect(refreshed.cgImage.width == 80)
+      try await store.retain([], scope: owner)
+      #expect(try await store.data(for: old, scope: owner) == nil)
+      #expect(try await store.data(for: gallery, scope: owner) == nil)
+    }
+  }
+
   #if DEBUG
   @Test
   func fixtureRunUsesFixtureTransportAndDecodesArtwork() async throws {

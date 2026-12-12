@@ -9,12 +9,18 @@ struct CoverImageSection: View {
   let placeholderSystemImage: String
   let accessibilityNoun: String
   @Binding var change: CoverChange
+  @Binding var isProcessing: Bool
+  /// When set, removing a saved cover asks whether to keep it in the album.
+  var keepsRemovedCover: Binding<Bool>?
+  var albumCount: Int?
 
+  private var albumFull: Bool { (albumCount ?? 0) >= CoverAlbumCommand.albumLimit }
+
+  @State private var isConfirmingRemoval = false
   @State private var isTakingPhoto = false
   @State private var cameraImage: UIImage?
   @State private var selectedItem: PhotosPickerItem?
   @State private var cropPhoto: CropSelection?
-  @State private var isProcessing = false
   @State private var errorMessage: String?
 
   private var hasCover: Bool {
@@ -56,6 +62,7 @@ struct CoverImageSection: View {
       }) {
         CameraPicker { image in
           cameraImage = image
+          isProcessing = image != nil
           isTakingPhoto = false
         }
       }
@@ -64,11 +71,18 @@ struct CoverImageSection: View {
           change = .replace(photo)
         }
       }
-      PhotosPicker(selection: $selectedItem, matching: .images) {
-        Label(hasCover ? "Replace Photo" : "Choose Photo", systemImage: "photo")
+      let pickerTitle = hasCover ? "Replace Photo" : "Choose Photo"
+      PhotosPicker(selection: Binding(
+        get: { selectedItem },
+        set: { item in
+          selectedItem = item
+          isProcessing = item != nil
+        }
+      ), matching: .images) {
+        Label(pickerTitle, systemImage: "photo")
           .frame(minHeight: 44)
-          .foregroundStyle(theme.primary)
       }
+      .foregroundStyle(theme.primary)
       .accessibilityLabel("\(hasCover ? "Replace" : "Choose") \(accessibilityNoun)")
       .disabled(isProcessing)
       if UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -85,14 +99,44 @@ struct CoverImageSection: View {
           .accessibilityLabel("Crop \(accessibilityNoun)")
           .disabled(isProcessing)
       }
-      if hasCover {
-        Button("Remove Photo", systemImage: "trash", role: .destructive) {
-          change = currentCoverURL == nil ? .unchanged : .remove
+      if currentCoverURL != nil, change != .unchanged, keepsRemovedCover != nil {
+        Button("Use current photo", systemImage: "arrow.uturn.backward") {
+          change = .unchanged
+          keepsRemovedCover?.wrappedValue = false
           selectedItem = nil
+          errorMessage = nil
+        }
+        .frame(minHeight: 44)
+        .foregroundStyle(theme.primary)
+        .disabled(isProcessing)
+      } else if hasCover {
+        Button("Remove Photo", systemImage: "trash", role: .destructive) {
+          if keepsRemovedCover != nil, currentCoverURL != nil {
+            isConfirmingRemoval = true
+          } else {
+            change = currentCoverURL == nil ? .unchanged : .remove
+            selectedItem = nil
+          }
         }
         .frame(minHeight: 44)
         .foregroundStyle(theme.destructive)
+        .disabled(isProcessing)
         .accessibilityLabel("Remove \(accessibilityNoun)")
+        .confirmationDialog("Remove cover photo?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
+          if albumCount != nil {
+            Button("Keep in album") { remove(keeping: true) }.disabled(albumFull)
+          }
+          Button("Delete photo", role: .destructive) { remove(keeping: false) }
+          Button("Cancel", role: .cancel) {}
+        } message: {
+          if albumCount == nil {
+            Text("The album isn’t available. Saving will permanently delete this cover.")
+          } else {
+            Text(albumFull
+              ? "The album is full. Make room first to keep this cover, or delete it permanently."
+              : "You can keep it in this kit’s album or delete it for good.")
+          }
+        }
       }
       if isProcessing { ProgressView("Preparing photo") }
       if let errorMessage { AccessibleErrorLabel(message: errorMessage) }
@@ -108,6 +152,12 @@ struct CoverImageSection: View {
         .font(.karla(.title2))
         .foregroundStyle(theme.mutedForeground)
     }
+  }
+
+  private func remove(keeping: Bool) {
+    keepsRemovedCover?.wrappedValue = keeping
+    change = .remove
+    selectedItem = nil
   }
 
   private func prepareSelection() async {
@@ -153,6 +203,7 @@ struct CoverImageSection: View {
       try Task.checkCancellation()
       cropPhoto = CropSelection(photo: photo)
     } catch {
+      guard !Task.isCancelled else { return }
       errorMessage = DetailPhotoProcessingError.message(for: error, fallback: failure)
     }
   }

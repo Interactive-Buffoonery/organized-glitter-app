@@ -907,6 +907,33 @@ actor PocketBaseClient {
     )
   }
 
+  /// Reads the cover and album online; the mobile snapshot does not carry the album.
+  func coverAlbum(projectID: String, userID: String) async throws -> CoverAlbumState {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    let generation = sessionGeneration
+    let result: CoverAlbumSave = try await get(collection: "projects", id: projectID)
+    guard sessionGeneration == generation else { throw APIError.cancelled }
+    guard result.project.id == projectID, result.project.user == userID else { throw APIError.forbidden }
+    return result.state
+  }
+
+  /// Applies a cover or album change only if nobody saved the project since 'revision'.
+  func updateCoverAlbum(
+    projectID: String, userID: String, update: CoverAlbumUpdate, revision: Int
+  ) async throws -> CoverAlbumSave {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    let generation = sessionGeneration
+    let saved: CoverAlbumSave = try await requestEncoded(
+      path: "/api/collections/projects/records/\(projectID)",
+      queryItems: [URLQueryItem(name: "expand", value: "company,artist")],
+      method: "PATCH",
+      body: try PocketBaseRequestBody(multipart: update.form()),
+      headers: ["X-OG-Expected-Revision": String(revision)])
+    guard sessionGeneration == generation else { throw APIError.cancelled }
+    guard saved.project.id == projectID, saved.project.user == userID else { throw APIError.forbidden }
+    return saved
+  }
+
   func delete(collection: String, id: String) async throws {
     _ = try await send(
       path: "/api/collections/\(collection)/records/\(id)",
@@ -1225,7 +1252,7 @@ actor PocketBaseClient {
     var urls: [URL] = []
     func include(_ collection: String, _ id: String, _ filenames: [String]) {
       for filename in filenames where !filename.isEmpty {
-        for thumb in [nil, ArtworkThumb.gallery, ArtworkThumb.compact] as [String?] {
+        for thumb in [nil, ArtworkThumb.gallery, ArtworkThumb.journal] as [String?] {
           urls.append(fileURL(collection: collection, recordID: id, filename: filename, thumb: thumb, token: ""))
         }
       }
@@ -1282,7 +1309,8 @@ actor PocketBaseClient {
     query: [URLQueryItem] = [],
     method: String = "GET",
     json: ArchiveObject? = nil,
-    multipart: PocketBaseMultipartForm? = nil
+    multipart: PocketBaseMultipartForm? = nil,
+    expectedRevision: Int? = nil
   ) async throws -> Response {
     try Task.checkCancellation()
     let account = try deletionAuthentication(scope: scope)
@@ -1292,6 +1320,7 @@ actor PocketBaseClient {
     let generation = sessionGeneration
     let response: Response = try await requestEncoded(
       path: path, queryItems: query, method: method, body: body,
+      headers: expectedRevision.map { ["X-OG-Expected-Revision": String($0)] } ?? [:],
       canRefreshAuthentication: method == "GET")
     guard sessionGeneration == generation else { throw ArchiveError.accountChanged }
     try Task.checkCancellation()
@@ -1359,6 +1388,7 @@ actor PocketBaseClient {
     queryItems: [URLQueryItem] = [],
     method: String = "GET",
     body: PocketBaseRequestBody? = nil,
+    headers: [String: String] = [:],
     includesAuthentication: Bool = true,
     canRefreshAuthentication: Bool = true
   ) async throws -> Response {
@@ -1367,6 +1397,7 @@ actor PocketBaseClient {
       queryItems: queryItems,
       method: method,
       body: body,
+      headers: headers,
       includesAuthentication: includesAuthentication,
       canRefreshAuthentication: canRefreshAuthentication
     )
@@ -1401,11 +1432,12 @@ actor PocketBaseClient {
     queryItems: [URLQueryItem] = [],
     method: String = "GET",
     body: PocketBaseRequestBody? = nil,
+    headers: [String: String] = [:],
     includesAuthentication: Bool = true,
     canRefreshAuthentication: Bool = true
   ) async throws -> Data {
     try await sendResponseEncoded(
-      path: path, queryItems: queryItems, method: method, body: body,
+      path: path, queryItems: queryItems, method: method, body: body, headers: headers,
       includesAuthentication: includesAuthentication,
       canRefreshAuthentication: canRefreshAuthentication).data
   }
@@ -1415,6 +1447,7 @@ actor PocketBaseClient {
     queryItems: [URLQueryItem] = [],
     method: String = "GET",
     body: PocketBaseRequestBody? = nil,
+    headers: [String: String] = [:],
     includesAuthentication: Bool = true,
     canRefreshAuthentication: Bool = true,
     acceptedStatusCodes: Set<Int> = [],
@@ -1439,6 +1472,7 @@ actor PocketBaseClient {
     request.httpMethod = method
     request.cachePolicy = .reloadIgnoringLocalCacheData
     request.setValue("application/json", forHTTPHeaderField: "Accept")
+    for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
 
     if let body {
       request.httpBody = body.data
@@ -1487,6 +1521,7 @@ actor PocketBaseClient {
         queryItems: queryItems,
         method: method,
         body: body,
+        headers: headers,
         includesAuthentication: true,
         canRefreshAuthentication: false,
         acceptedStatusCodes: acceptedStatusCodes, blocksRedirects: blocksRedirects,

@@ -116,6 +116,13 @@ struct DiamondProjectEditor: View {
   @Environment(\.protectedFiles) private var protectedFiles
   @State private var draft: DiamondProjectDraft
   @State private var coverChange: CoverChange = .unchanged
+  @State private var preparingCover = false
+  @State private var album: [String]?
+  @State private var showsFullAlert = false
+  @State private var albumUnavailable = false
+  @State private var confirmsReplacement = false
+  @State private var managesAlbum = false
+  @State private var keepsRemovedCover = false
   @State private var triedTagIDs: Set<String> = []
   @State private var confirmedTagIDs: Set<String>
   @State private var savedRecord: DiamondProjectRecord?
@@ -164,7 +171,18 @@ struct DiamondProjectEditor: View {
           CoverImageSection(
             currentCoverURL: currentCoverURL,
             placeholderSystemImage: "photo",
-            accessibilityNoun: "Project photo", change: $coverChange)
+            accessibilityNoun: "Project photo", change: $coverChange, isProcessing: $preparingCover,
+            keepsRemovedCover: project == nil ? nil : $keepsRemovedCover,
+            albumCount: album?.count)
+
+          if let album, album.count >= CoverAlbumCommand.albumLimit, currentCoverURL != nil {
+            Section {
+              Label("Album full. Make room to keep your current cover.", systemImage: "exclamationmark.circle")
+              Button("Manage album") { managesAlbum = true }
+                .disabled(preparingCover)
+                .accessibilityIdentifier("editor.manageAlbum")
+            }
+          }
 
           Section("Project") {
             TextField("Title", text: $draft.title)
@@ -241,6 +259,33 @@ struct DiamondProjectEditor: View {
         .listRowBackground(theme.card)
       }
       .accessibilityIdentifier("editor.project.form")
+      .task {
+        guard let project else { return }
+        if let state = try? await library.coverAlbum(projectID: project.id), !Task.isCancelled {
+          album = state.album
+          albumUnavailable = state.album == nil
+        }
+      }
+      .alert("Replace the current cover?", isPresented: $confirmsReplacement) {
+        Button("Replace cover", role: .destructive) {
+          Task { await save(confirmsUnarchivedReplacement: true) }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("Albums aren’t available yet. Replacing the cover will permanently delete the current photo.")
+      }
+      .alert("Album full", isPresented: $showsFullAlert) {
+        Button("Manage album") { managesAlbum = true }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("All \(CoverAlbumCommand.albumLimit) photos are safe. Remove one from the album to make room for the current cover, then save again.")
+      }
+      .sheet(isPresented: $managesAlbum) {
+        if let target = savedRecord ?? project {
+          CoverAlbumSheet(projectID: target.id, library: library, album: $album, managingSpace: true)
+            .presentationDetents([.medium, .large])
+        }
+      }
       .disabled(isSaving)
       .themedScrollBackground()
       .navigationTitle(project == nil ? "New Project" : "Edit Project")
@@ -257,14 +302,14 @@ struct DiamondProjectEditor: View {
           Button("Save") {
             Task { await save() }
           }
-          .disabled(!draft.isValid || isSaving)
+          .disabled(!draft.isValid || isSaving || preparingCover)
         }
       }
     }
   }
 
-  private func save() async {
-    guard draft.isValid, !isSaving else {
+  private func save(confirmsUnarchivedReplacement: Bool = false) async {
+    guard draft.isValid, !isSaving, !preparingCover else {
       return
     }
 
@@ -275,6 +320,21 @@ struct DiamondProjectEditor: View {
     let submittedDraft = draft
     let writeBaseline = savedDraft ?? baseline
     let target = savedRecord ?? project
+    if case .replace = coverChange, target?.image?.nonEmpty != nil, albumUnavailable,
+      !confirmsUnarchivedReplacement {
+      confirmsReplacement = true
+      return
+    }
+    let needsAlbumSpace = switch coverChange {
+    case .replace: true
+    case .remove: keepsRemovedCover
+    case .unchanged: false
+    }
+    if needsAlbumSpace, target?.image?.nonEmpty != nil,
+      let album, album.count >= CoverAlbumCommand.albumLimit {
+      showsFullAlert = true
+      return
+    }
     let write = DiamondProjectWrite.make(
       userID: userID, baseline: writeBaseline, draft: submittedDraft,
       isCreate: target == nil)
@@ -313,13 +373,37 @@ struct DiamondProjectEditor: View {
       }
       if coverChange != .unchanged {
         do {
-          savedRecord = try await CoverUpload.apply(
-            coverChange, collection: "projects", recordID: saved.id,
-            field: "image", library: library)
+          let command: CoverAlbumCommand? = switch coverChange {
+          case .replace(let photo): .replaceCover(photo)
+          case .remove: .removeCover(keepInAlbum: keepsRemovedCover)
+          case .unchanged: nil
+          }
+          if let command {
+            // Compare against the photo the editor opened with, including on a retry.
+            _ = try await library.updateCoverAlbum(
+              projectID: saved.id, command, expectedCover: project?.image ?? "",
+              confirmsUnarchivedReplacement: confirmsUnarchivedReplacement)
+            savedRecord = try library.record(collection: "projects", id: saved.id)
+          }
           coverChange = .unchanged
+        } catch CoverAlbumError.full {
+          showsFullAlert = true
+          return
+        } catch CoverAlbumError.unavailable {
+          album = nil
+          albumUnavailable = true
+          confirmsReplacement = true
+          return
+        } catch APIError.conflict {
+          errorMessage = "The cover changed on another device. Reopen this project to see the latest photo."
+          return
         } catch APIError.cancelled {
           return
         } catch is CancellationError {
+          return
+        } catch let error as APIError where error.leavesWriteUncertain {
+          errorMessage = "Your project was saved. Reopen it to check the cover and album before trying again."
+          try? await library.refresh()
           return
         } catch {
           errorMessage = "The project was saved, but the photo could not be uploaded. Try again."

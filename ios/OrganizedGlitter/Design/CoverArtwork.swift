@@ -1,5 +1,25 @@
 import SwiftUI
 
+/// Use in pickers and lists where opening an unrevealed page would spoil the surprise.
+struct LibraryThumbnail: View {
+  @Environment(\.protectedFiles) private var protectedFiles
+
+  let item: LibraryItem
+  let library: LibrarySession
+  let maxPixelDimension: CGFloat
+
+  var body: some View {
+    if case .page(let page) = item, library.hidesMysteryThumbnail(for: item) {
+      MysteryPagePlaceholder(pageNumber: page.pageNumber)
+    } else {
+      CoverArtwork(
+        item: item,
+        url: protectedFiles?.artworkURL(for: item, thumb: ArtworkThumb.gallery),
+        maxPixelDimension: maxPixelDimension)
+    }
+  }
+}
+
 /// Every cover in the app: a 4:5 frame, filled and clipped. Records without an
 /// upload, or whose image fails, get a generated cover seeded by record id.
 struct CoverArtwork: View {
