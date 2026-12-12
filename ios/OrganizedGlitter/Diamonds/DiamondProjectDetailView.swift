@@ -65,8 +65,9 @@ struct DiamondProjectDetailView: View {
 
           detailSection("Details") {
             DetailMetadataCard {
-              if let company = project.expand?.company?.name.nonEmpty {
-                DetailMetadataRow(label: "Company", value: company)
+              if let company = project.expand?.company, company.name.nonEmpty != nil {
+                DetailCreditRow(credit: company, kind: .company, library: model.library)
+                  .id(company)
               }
               if let artist = project.expand?.artist?.name.nonEmpty {
                 DetailMetadataRow(label: "Artist", value: artist)
@@ -93,12 +94,9 @@ struct DiamondProjectDetailView: View {
               if !project.tags.isEmpty {
                 DetailMetadataRow(label: "Tags", value: project.tags.map(\.name).formatted(.list(type: .and)))
               }
-              if let source = sourceURL {
-                DetailMetadataRow(label: "Source") {
-                  Link(source.host() ?? source.absoluteString, destination: source)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityIdentifier("detail.diamond.source")
+              if let source = project.sourceURL.flatMap(DiamondProjectDraft.websiteLink) {
+                DetailSourceRow(source: source)
+                  .accessibilityIdentifier("detail.diamond.source")
               }
             }
           }
@@ -207,13 +205,6 @@ struct DiamondProjectDetailView: View {
     saveDetailChange(write, onCollectionChanged: onCollectionChanged)
   }
 
-  private var sourceURL: URL? {
-    guard let url = project.sourceURL?.nonEmpty.flatMap(URL.init(string:)),
-      ["http", "https"].contains(url.scheme?.lowercased())
-    else { return nil }
-    return url
-  }
-
   private func sectionTitle(_ title: String) -> some View {
     Text(title)
       .font(.karla(.title3).weight(.semibold))
@@ -253,6 +244,57 @@ struct DetailMetadataCard<Content: View>: View {
     }
     .padding(.horizontal, 16)
     .background(theme.card, in: .rect(cornerRadius: Theme.Radius.medium))
+  }
+}
+
+struct DetailSourceRow: View {
+  @Environment(\.theme) private var theme
+  let source: URL
+
+  var body: some View {
+    DetailMetadataRow(label: "Source") {
+      Link(destination: source) {
+        Label(source.host() ?? source.absoluteString, systemImage: "arrow.up.right")
+          .foregroundStyle(theme.pageAction)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(minHeight: 44)
+      }
+    }
+  }
+}
+
+struct DetailCreditRow: View {
+  @Environment(\.connectionAvailable) private var connectionAvailable
+  @Environment(\.theme) private var theme
+  @State private var website: URL?
+
+  let credit: NamedRelationRecord
+  let kind: ListKind
+  let library: LibrarySession
+
+  var body: some View {
+    DetailMetadataRow(label: kind.singular, combinesChildren: website == nil) {
+      if let website, let host = website.host() {
+        Link(destination: website) {
+          VStack(alignment: .leading, spacing: 3) {
+            Text(credit.name)
+            Label(host, systemImage: "arrow.up.right")
+              .font(.karla(.footnote))
+              .foregroundStyle(theme.pageAction)
+          }
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(minHeight: 44)
+        }
+        .accessibilityIdentifier("detail.\(kind.rawValue).website")
+      } else {
+        Text(credit.name)
+      }
+    }
+    .task(id: connectionAvailable) {
+      guard connectionAvailable else { return }
+      let address = await library.website(for: credit, kind: kind)
+      if !Task.isCancelled { website = address }
+    }
   }
 }
 

@@ -11,6 +11,9 @@ after iOS 26 require availability checks.
 - Feature folders own their views and feature-local state.
 - `OrganizedGlitter/Design` owns semantic native styling. Tokens, hex values,
   and rules are documented in `docs/design.md`.
+- The mobile snapshot includes company and publisher names. The detail
+  screen reads an optional website from the matching account's list entry
+  online. It verifies the ID, owner and name before displaying a link.
 - `BackendContract.json` pins the backend source contract used for integration
   validation.
 

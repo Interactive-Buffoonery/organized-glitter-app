@@ -79,6 +79,9 @@ screen backgrounds. The Shelf redesign (Option B in
   picker and a photo grid. Keep unrevealed mystery photos out of previews.
   Show a known width or height even if the other measurement is missing.
   Keep the color count visible when the diamond count is unknown.
+  Kit and book details separate the source link from the company or
+  publisher website. Keep the credit visible offline. Show Mystery book
+  near the title when enabled.
 - **Kit albums.** Show the count and a Manage action. At capacity, show
   Album full and explain how to free a spot. Keep a selected replacement
   available while the user manages space. Leave the start or finish date

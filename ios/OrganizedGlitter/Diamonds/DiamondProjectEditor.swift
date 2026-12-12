@@ -80,6 +80,13 @@ struct DiamondProjectDraft: Equatable {
     return candidate
   }
 
+  static func websiteLink(_ address: String) -> URL? {
+    guard let address = normalizedSourceURL(address)?.nonEmpty,
+      let url = URL(string: address), url.user == nil, url.password == nil
+    else { return nil }
+    return url
+  }
+
   var sourceValidationMessage: String? {
     Self.normalizedSourceURL(sourceURL) == nil ? "Enter a valid http or https link, or leave it empty." : nil
   }

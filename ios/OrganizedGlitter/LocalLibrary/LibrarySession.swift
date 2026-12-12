@@ -650,6 +650,36 @@ final class LibrarySession {
     return entries
   }
 
+  // Mobile sync includes the credit name but leaves the website on its list entry.
+  func website(for credit: NamedRelationRecord, kind: ListKind) async -> URL? {
+    struct Entry: Decodable, Sendable {
+      let id: String
+      let user: String
+      let name: String
+      let websiteURL: String?
+
+      enum CodingKeys: String, CodingKey {
+        case id, user, name
+        case websiteURL = "website_url"
+      }
+    }
+    guard connectionAvailable != false, kind == .company || kind == .publisher else { return nil }
+    do {
+      try checkActive()
+      let result: RecordList<Entry> = try await client.list(
+        collection: kind.collection, perPage: 1,
+        filter: PocketBaseFilter.all([PocketBaseFilter.equals(.user, userID), PocketBaseFilter.equals(.id, credit.id)]),
+        fields: "id,user,name,website_url", requiringUserID: userID)
+      try checkActive()
+      guard let saved = result.items.first, saved.id == credit.id,
+        saved.user == userID, saved.name == credit.name else { return nil }
+      return saved.websiteURL.flatMap(DiamondProjectDraft.websiteLink)
+    } catch {
+      await recoverSessionIfUnauthenticated(after: error)
+      return nil
+    }
+  }
+
   func createOrReuseTag(kind: ListKind, name: String) async throws -> NamedRelationRecord {
     precondition(kind.isTag)
     let name = TagNames.trimmed(name)

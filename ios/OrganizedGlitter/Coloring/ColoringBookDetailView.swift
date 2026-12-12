@@ -28,9 +28,9 @@ struct ColoringBookDetailView: View {
 
   private func bookContent(_ proxy: ScrollViewProxy) -> some View {
     let details = bookDetails
-    let source = book.sourceURL.flatMap(DiamondProjectDraft.normalizedSourceURL)
-      .flatMap { $0.nonEmpty }.flatMap(URL.init(string:))
-    let hasDetails = !details.isEmpty || source != nil
+    let source = book.sourceURL.flatMap(DiamondProjectDraft.websiteLink)
+    let publisher = book.expand?.publisher.flatMap { $0.name.nonEmpty == nil ? nil : $0 }
+    let hasDetails = !details.isEmpty || publisher != nil || source != nil
     return ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         bookHeader(proxy, hasDetails: hasDetails)
@@ -127,14 +127,16 @@ struct ColoringBookDetailView: View {
               .foregroundStyle(theme.foreground)
               .accessibilityAddTraits(.isHeader)
             DetailMetadataCard {
+              if let publisher {
+                DetailCreditRow(credit: publisher, kind: .publisher, library: model.library)
+                  .id(publisher)
+              }
               ForEach(details, id: \.label) { row in
                 DetailMetadataRow(label: row.label, value: row.value)
               }
               if let source {
-                DetailMetadataRow(label: "Source") {
-                  Link(source.host() ?? source.absoluteString, destination: source)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
+                DetailSourceRow(source: source)
+                  .accessibilityIdentifier("detail.book.source")
               }
             }
           }
@@ -214,7 +216,6 @@ struct ColoringBookDetailView: View {
   private var bookDetails: [(label: String, value: String)] {
     let rows: [(String, String?)] = [
       ("Series", book.series),
-      ("Publisher", book.expand?.publisher?.name),
       ("Illustrator", book.expand?.illustrator?.name),
       ("Format", LibraryItemMetadata.bookFormatLabel(book.bookFormat)),
       ("ISBN", book.isbn),
@@ -222,7 +223,6 @@ struct ColoringBookDetailView: View {
       ("Published", book.publicationYear.flatMap { $0 > 0 ? String($0) : nil }),
       ("Language", book.language?.capitalized),
       ("Theme", book.theme),
-      ("Mystery", book.isMystery == true ? "Yes" : nil),
       ("Tags", book.tags.map(\.name).formatted(.list(type: .and))),
       ("Purchased", book.datePurchased.flatMap { DetailDateOnly.formatted($0) }),
       ("Received", book.dateReceived.flatMap { DetailDateOnly.formatted($0) }),
@@ -239,6 +239,11 @@ struct ColoringBookDetailView: View {
       DetailInlineTitle(
         value: book.title, field: "title", label: "Title", model: model,
         onCollectionChanged: onCollectionChanged)
+      if book.isMystery == true {
+        Label("Mystery book", systemImage: "questionmark.square.dashed")
+          .font(.karla(.subheadline).weight(.semibold))
+          .accessibilityIdentifier("detail.book.mystery")
+      }
       if let credits = credits {
         Text(credits)
           .foregroundStyle(theme.pageSecondaryForeground)
