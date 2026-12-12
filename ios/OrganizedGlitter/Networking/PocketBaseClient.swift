@@ -1309,7 +1309,8 @@ actor PocketBaseClient {
     query: [URLQueryItem] = [],
     method: String = "GET",
     json: ArchiveObject? = nil,
-    multipart: PocketBaseMultipartForm? = nil
+    multipart: PocketBaseMultipartForm? = nil,
+    expectedRevision: Int? = nil
   ) async throws -> Response {
     try Task.checkCancellation()
     let account = try deletionAuthentication(scope: scope)
@@ -1319,6 +1320,7 @@ actor PocketBaseClient {
     let generation = sessionGeneration
     let response: Response = try await requestEncoded(
       path: path, queryItems: query, method: method, body: body,
+      headers: expectedRevision.map { ["X-OG-Expected-Revision": String($0)] } ?? [:],
       canRefreshAuthentication: method == "GET")
     guard sessionGeneration == generation else { throw ArchiveError.accountChanged }
     try Task.checkCancellation()
