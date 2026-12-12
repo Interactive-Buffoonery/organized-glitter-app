@@ -73,10 +73,14 @@ order and the cover in its own field. Archives without album photos still
 use schema 4 with color keys or schema 2 otherwise. Check album support
 before creating missing projects on restore. A missing ZIP entry counts as
 a warning. Restore the kit and the available photos in order, then check
-the saved count. After an interrupted create, compare the saved originals
-in order with the ZIP before confirming recovery. Keep an existing kit's
-album intact and report when its backup photos were skipped. Record the
-submitted paths in the protected receipt. A repaired ZIP with the same
+the saved count. Some servers have the album field but their restore hook
+only saves the cover. For a pending create with recorded upload paths, an
+empty album and revision zero, send just those files with an expected
+revision of zero. A concurrent change stops the write. After an interrupted
+create, compare any saved originals in order with the ZIP before confirming
+recovery. Keep an existing kit's album intact and report when its backup
+photos were skipped. Record the submitted paths in the protected receipt.
+A repaired ZIP with the same
 manifest can supply new photos. Report those as skipped on retry so the
 user knows which album needs attention. Changing the limit requires
 coordinating the PocketBase file field, request sizes, web and native

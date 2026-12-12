@@ -103,7 +103,7 @@ final class ArchiveLegacyRestore {
         if selection.diamonds {
           let hasAlbums = archive.projects.contains { !archive.availableAlbumPaths(in: $0).isEmpty }
           let stored = try await transport.rows("projects", filter: transport.owner,
-            fields: hasAlbums ? "id,title,source_url,user,album" : "id,title,source_url,user")
+            fields: hasAlbums ? "id,title,source_url,user,album,revision" : "id,title,source_url,user")
           let plan = try parents(archive.projects, stored: stored, project: true, recovery: recovery)
           if plan.contains(where: { $0.stored == nil && !archive.availableAlbumPaths(in: $0.archive).isEmpty }) {
             // The capabilities endpoint lists multipart v3 and keys, but not the v5 album field.
@@ -256,6 +256,40 @@ final class ArchiveLegacyRestore {
     return true
   }
 
+  private func albumFiles(_ paths: [String], field: String) async throws -> [PocketBaseMultipartFile] {
+    var files = [PocketBaseMultipartFile]()
+    for path in paths {
+      let parts = try await photo(path, field: field, maximum: 10_485_760)
+      guard let part = parts.first, !part.data.isEmpty else { throw ArchiveError.missingPhoto }
+      files.append(part)
+    }
+    return files
+  }
+
+  private func verifyAlbum(
+    _ project: ArchiveObject, receipt: ArchiveRecovery.Receipt, paths: [String], recovering: Bool
+  ) async throws -> Bool {
+    guard project.text("id") == receipt.id, project.text("user") == transport.library.userID
+    else { throw ArchiveError.accountChanged }
+    // An earlier restore hook saved the cover but ignored album files. Only finish
+    // our own pending create while the kit is untouched, even if another client races us.
+    if receipt.archiveCreated, !receipt.confirmed, receipt.albumPaths == paths, !paths.isEmpty,
+      project["album"] == .array([]), project["revision"]?.int == 0 {
+      let files = try await albumFiles(paths, field: "album+")
+      let saved = try await transport.mutate(ArchiveTransport.records("projects", receipt.id),
+        method: "PATCH", multipart: PocketBaseMultipartForm(files: files), expectedRevision: 0)
+      guard saved.text("id") == receipt.id, saved.text("user") == transport.library.userID,
+        saved["revision"]?.int == 1, saved.strings("album").count == paths.count
+      else { throw ArchiveError.invalidResponse }
+      if recovering { report.photos += paths.count }
+      return true
+    }
+    if recovering || project["revision"]?.int != 0 {
+      return try await albumMatches(project, paths: paths)
+    }
+    return project.strings("album").count == paths.count
+  }
+
   private func restoreProject(_ plan: Parent, recovery: ArchiveRecovery) async throws {
     let project = plan.archive
     let ref = project.text("ref")
@@ -265,7 +299,7 @@ final class ArchiveLegacyRestore {
       if receipt.archiveCreated, !receipt.confirmed, !project.strings("albumPhotoPaths").isEmpty {
         let expected = receipt.albumPaths ?? paths
         guard !expected.contains(where: archive.missing.contains),
-          try await albumMatches(stored, paths: expected)
+          try await verifyAlbum(stored, receipt: receipt, paths: expected, recovering: true)
         else {
           report.issue("The album for “\(project.text("title"))” could not be verified. Check the project before retrying.")
           return
@@ -280,11 +314,7 @@ final class ArchiveLegacyRestore {
     try recovery.save(ref, receipt)
     if plan.stored == nil {
       var files = try await photo(project.text("coverPhotoPath"), field: "image", maximum: 10_485_760)
-      for path in paths {
-        let parts = try await photo(path, field: "album", maximum: 10_485_760)
-        guard let part = parts.first, !part.data.isEmpty else { throw ArchiveError.missingPhoto }
-        files.append(part)
-      }
+      files += try await albumFiles(paths, field: "album")
       var row = project.subset("title status kitCategory drillShape width height totalDiamonds colorCount datePurchased dateReceived dateStarted dateCompleted generalNotes sourceUrl")
       row["id"] = .string(receipt.id)
       row["company"] = try await named("companies", name: project.text("company"), fields: [:]).map(ArchiveValue.string)
@@ -293,16 +323,19 @@ final class ArchiveLegacyRestore {
         multipart: ArchiveTransport.form(row, files: files))
       guard restored.text("id") == receipt.id, restored.text("status") == project.text("status")
       else { throw ArchiveError.invalidResponse }
+      let photoCount = files.count
+      // Release up to 210 MiB before an older hook can require a separate album upload.
+      files.removeAll()
       if !paths.isEmpty {
         let saved = try await transport.get(ArchiveTransport.records("projects", receipt.id),
-          query: [URLQueryItem(name: "fields", value: "user,album")])
-        guard saved.text("user") == transport.library.userID else { throw ArchiveError.accountChanged }
-        guard saved.strings("album").count == paths.count else { throw ArchiveError.serverUpdate }
+          query: [URLQueryItem(name: "fields", value: "id,user,album,revision")])
+        guard try await verifyAlbum(saved, receipt: receipt, paths: paths, recovering: false)
+        else { throw ArchiveError.conflict }
       }
       receipt.confirmed = true
       try recovery.save(ref, receipt)
       report.projects += 1
-      report.photos += files.count
+      report.photos += photoCount
     } else {
       report.matched += 1
       if !receipt.archiveCreated, !paths.isEmpty {

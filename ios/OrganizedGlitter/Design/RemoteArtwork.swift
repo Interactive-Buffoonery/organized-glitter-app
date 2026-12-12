@@ -159,7 +159,9 @@ final class RemoteArtworkLoader: @unchecked Sendable {
         do {
           return try await loadExact(from: previous, maxPixelDimension: maxPixelDimension,
             client: client, cachesDecodedImage: cachesDecodedImage)
-        } catch APIError.offline { continue }
+        } catch APIError.offline, RemoteArtworkError.invalidImage, RemoteArtworkError.payloadTooLarge {
+          continue
+        }
       }
       throw error
     }

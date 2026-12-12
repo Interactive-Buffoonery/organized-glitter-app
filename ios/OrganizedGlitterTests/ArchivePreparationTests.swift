@@ -4,9 +4,14 @@ import Testing
 @testable import OrganizedGlitter
 
 struct ArchivePreparationTests {
-  @Test(arguments: [false, true])
+  enum AlbumRecovery: String, CaseIterable, Sendable {
+    case matching, reversed, omitted, edited, repaired
+  }
+
+  @Test(arguments: AlbumRecovery.allCases)
   @MainActor
-  func interruptedRestoreRequiresTheSamePhotosInOrder(reversed: Bool) async throws {
+  func interruptedRestoreRequiresTheSamePhotosInOrder(_ scenario: AlbumRecovery) async throws {
+    let reversed = scenario == .reversed
     let workspace = try ArchiveWorkspace()
     defer { withExtendedLifetime(workspace) {} }
     let url = workspace.url.appending(path: "library.zip")
@@ -27,20 +32,30 @@ struct ArchivePreparationTests {
 
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [ArchiveCompatibilityProtocol.self]
-    let host = "recovery-\(UUID().uuidString).example.test"
+    let host = "recovery-\(scenario.rawValue)-\(UUID().uuidString).example.test"
+    let keychain = KeychainSessionStore(service: host)
+    defer { try? keychain.clear() }
     let client = PocketBaseClient(baseURL: URL(string: "https://\(host)")!,
-      sessionStore: KeychainSessionStore(service: host), urlSession: URLSession(configuration: configuration))
-    await client.prepareOfflineSession(StoredSession(token: "fixture", userID: "owner"))
+      sessionStore: keychain, urlSession: URLSession(configuration: configuration))
+    _ = try await client.signIn(identity: "fixture", password: "fixture")
     let library = LibrarySession(client: client, userID: "owner", store: try LocalLibraryStore.inMemory())
     let recovery = try ArchiveRecovery(scope: library.scope, fingerprint: archive.fingerprint)
-    try recovery.save("project:kit", .init(id: "project00000001", archiveCreated: true, confirmed: false))
+    let submitted = scenario == .repaired ? ["photos/a.jpg"] : ["photos/a.jpg", "photos/b.jpg"]
+    try recovery.save("project:kit", .init(id: "project00000001", archiveCreated: true,
+      confirmed: scenario == .repaired, albumPaths: submitted))
     let restore = ArchiveLegacyRestore(transport: ArchiveTransport(library: library), archive: archive,
       zip: file.zip, selection: ArchiveLegacySelection(diamonds: true, coloring: false))
     let report = try await restore.run { _, _ in }
 
-    #expect(try recovery.read("project:kit")?.confirmed == !reversed)
-    #expect(report.matched == (reversed ? 0 : 1))
-    #expect(report.issues.contains { $0.contains("Garden") } == reversed)
+    let changed = reversed || scenario == .edited
+    #expect(try recovery.read("project:kit")?.confirmed == !changed)
+    #expect(report.matched == (changed ? 0 : 1))
+    #expect(report.photos == (scenario == .omitted ? 2 : 0))
+    #expect(report.issues.contains { $0.contains("Garden") } == (changed || scenario == .repaired))
+    if scenario == .repaired {
+      #expect(try recovery.read("project:kit")?.albumPaths == ["photos/a.jpg"])
+      #expect(report.issues.first?.contains("extra photos") == true)
+    }
     try await library.close(removingData: true)
   }
 
@@ -143,10 +158,19 @@ private final class ArchiveCompatibilityProtocol: URLProtocol, @unchecked Sendab
     let body: String
     switch url.path {
     case "/api/collections/projects/records" where url.host?.hasPrefix("recovery-") == true:
+      let host = url.host ?? ""
+      let edited = host.hasPrefix("recovery-edited-")
+      let photos = edited || host.hasPrefix("recovery-omitted-") ? "[]"
+        : host.hasPrefix("recovery-repaired-") ? #"["a.jpg"]"# : #"["a.jpg","b.jpg"]"#
       status = 200
       body = """
         {"totalItems":1,"totalPages":1,"items":[{"id":"project00000001","user":"owner",
-         "title":"Garden","album":["a.jpg","b.jpg"]}]}
+         "title":"Garden","revision":\(edited ? 2 : 0),"album":\(photos)}]}
+        """
+    case "/api/collections/projects/records/project00000001" where request.httpMethod == "PATCH":
+      status = request.value(forHTTPHeaderField: "X-OG-Expected-Revision") == "0" ? 200 : 409
+      body = """
+        {"id":"project00000001","user":"owner","title":"Garden","revision":1,"album":["a.jpg","b.jpg"]}
         """
     case "/api/files/token":
       status = 200
