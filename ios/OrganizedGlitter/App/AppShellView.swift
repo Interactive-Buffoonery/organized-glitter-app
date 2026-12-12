@@ -216,7 +216,10 @@ struct AppShellView: View {
     .onChange(of: isShowingAccount) { _, presented in
       if presented { model.analytics.capture(.screenViewed, properties: ["screen": "account"]) }
     }
-    .formDrawerHost(formDrawer)
+    .formDrawerHost(formDrawer, emailLinkWaiting: model.hasPendingAccountEmailLink)
+    .onChange(of: formDrawer.isPresenting && sizeClass != .regular, initial: true) { _, presented in
+      model.setEditorSheetPresented(presented)
+    }
     .onChange(of: sizeClass) { _, sizeClass in
       switch (sizeClass, selectedTab) {
       case (.regular, .library):

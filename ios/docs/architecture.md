@@ -208,6 +208,30 @@ existing site's association file would cause those builds to intercept and
 ignore them. Keep web handoff compatible with supported releases and verify it
 with a signed build before enabling automatic opening from Mail.
 
+A compact editor owns the sheet until the person saves or dismisses it.
+Opening a second sheet at the root can drop the draft. If an account link
+arrives while editing, the editor shows a notice and the app opens the link
+when the sheet closes. A regular-width iPad inspector can stay open during
+confirmation.
+
+Before checking a tap from Mail, confirm all of the following.
+
+- The live association file lists
+  `7CNK4YPCQX.com.interactivebuffoonery.organizedglitter` with
+  `/auth/verify-email/*`.
+- The PocketBase application URL is `https://organizedglitter.app`, and the
+  verification template links to `{APP_URL}/auth/verify-email/{TOKEN}`.
+- The installed build includes native email-link support and uses the
+  canonical backend. A local `POCKETBASE_BASE_URL` override makes the sheet
+  refuse the link.
+- The device has fetched the updated association. Apple's cache can trail a
+  deployment, so reinstalling the app does not always refresh it immediately.
+
+Then use a disposable unverified account. Tap the email button in Mail with the
+app closed, running while signed out, and running while signed in to another
+account. The Verify email sheet should open each time. Confirm verification
+once, then sign in with the verified account.
+
 The native account-deletion flow uses the guarded backend contract in
 [`account-deletion/contract.md`](account-deletion/contract.md). Account settings
 opens a native deletion screen. A verified existing password, Apple, Google or

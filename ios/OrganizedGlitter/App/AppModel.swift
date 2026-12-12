@@ -88,6 +88,7 @@ final class AppModel {
   private var pendingPasswordResetLink: PasswordResetLink?
   private var pendingAccountEmailLink: AccountEmailLink?
   private var isAccountSheetPresented = false
+  private var isEditorSheetPresented = false
   var hasPendingAccountEmailLink: Bool { pendingAccountEmailLink != nil }
   var accountEmailDestination: AccountEmailDestination?
   private var isConfirmingAccountEmail = false
@@ -743,14 +744,23 @@ final class AppModel {
     if !presented { routePendingAccountEmail() }
   }
 
+  func setEditorSheetPresented(_ presented: Bool) {
+    isEditorSheetPresented = presented
+    if !presented { routePendingAccountEmail() }
+  }
+
   private func routePendingAccountEmail() {
-    if library == nil { isAccountSheetPresented = false }
+    if library == nil {
+      isAccountSheetPresented = false
+      isEditorSheetPresented = false
+    }
     if cleanupBlocked || phase == .accountDeletion {
       pendingAccountEmailLink = nil
       accountEmailDestination = nil
       return
     }
-    guard phase != .restoring, !isAccountSheetPresented, let link = pendingAccountEmailLink else { return }
+    guard phase != .restoring, !isAccountSheetPresented, !isEditorSheetPresented,
+      let link = pendingAccountEmailLink else { return }
     pendingAccountEmailLink = nil
     accountEmailDestination = AccountEmailDestination(link: link)
   }
