@@ -4,6 +4,7 @@ import SwiftUI
 struct StatsCompletionChart: View {
   @Environment(\.theme) private var theme
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.horizontalSizeClass) private var sizeClass
 
   let reports: [StatsReport]
   let selection: StatsSelection
@@ -132,7 +133,9 @@ struct StatsCompletionChart: View {
   }
 
   private func chart(_ columns: [Column], highlighted: Int?) -> some View {
-    let interval = max(1, Int(ceil(Double(columns.count) / 6)))
+    let barWidth: MarkDimension = columns.count <= 4 ? .fixed(40) : .automatic
+    let labelCount = sizeClass == .regular && typeSize <= .large ? 12.0 : 6.0
+    let interval = max(1, Int(ceil(Double(columns.count) / labelCount)))
     let labels = columns.enumerated().compactMap { index, value in index.isMultiple(of: interval) ? value.label : nil }
     let selectionBinding = Binding<String?>(
       get: { columns.first { $0.id == highlighted }?.label },
@@ -143,13 +146,13 @@ struct StatsCompletionChart: View {
       })
     return Chart(columns) { column in
       if selection.craft != .coloring {
-        BarMark(x: .value("Period", column.label), y: .value("Paintings", column.paintings))
+        BarMark(x: .value("Period", column.label), y: .value("Paintings", column.paintings), width: barWidth)
           .foregroundStyle(theme.primary)
           .accessibilityLabel(column.label)
           .accessibilityValue(unit(column.paintings, craft: .diamond))
       }
       if selection.craft != .diamond {
-        BarMark(x: .value("Period", column.label), y: .value("Pages", column.pages))
+        BarMark(x: .value("Period", column.label), y: .value("Pages", column.pages), width: barWidth)
           .foregroundStyle(theme.accent)
           .accessibilityLabel(column.label)
           .accessibilityValue(unit(column.pages, craft: .coloring))
