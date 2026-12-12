@@ -748,6 +748,21 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(removeFirst.exists)
   }
 
+  func testKitProgressKeepsTheSavedMonthWestOfUTC() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-ui-testing-authenticated", "-overview-fixture", "design", "-fixture-notes-source-years",
+    ]
+    app.launchEnvironment["TZ"] = "America/New_York"
+    app.launch()
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    let actions = button("progressNote.actions.design-note-1", in: app)
+    makeHittable(actions, in: app)
+    XCTAssertEqual(actions.label, "Actions for progress note from Sep 1, 2025")
+    XCTAssertTrue(app.staticTexts["September 2025"].exists)
+  }
+
   func testDiamondProgressNotePhotoRemovalKeepsCaption() {
     let app = launchFixture()
     openLibrary(app)

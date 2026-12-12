@@ -2,6 +2,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
+// Format before creating Text so SwiftUI cannot substitute the device time zone.
 private let progressDate = Date.FormatStyle(calendar: Calendar(identifier: .gregorian), timeZone: .gmt)
 
 struct ProgressNoteEntry: View {
@@ -102,11 +103,11 @@ struct ProgressNoteEntry: View {
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
         : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
       layout {
-        Text(date, format: progressDate.day())
+        Text(date.formatted(progressDate.day()))
           .font(.karla(wide ? .title : .title2).weight(.bold))
           .monospacedDigit()
           .foregroundStyle(theme.foreground)
-        Text(date, format: progressDate.weekday(.abbreviated))
+        Text(date.formatted(progressDate.weekday(.abbreviated)))
           .font(.karla(.subheadline).weight(.semibold))
           .foregroundStyle(theme.pageSecondaryForeground)
       }
@@ -239,7 +240,7 @@ struct ProgressNoteEntry: View {
   }
 
   private var formattedDate: String {
-    DetailDateOnly.formatted(note.date) ?? note.date
+    DetailDateOnly.formatted(note.date, timeZone: .gmt) ?? "Undated"
   }
 
   private var deleteTitle: String {
@@ -427,11 +428,15 @@ struct ProgressNotesSection: View {
   private func monthHeading(_ day: String) -> some View {
     HStack(spacing: 12) {
       if let date = DetailDateOnly.date(day, timeZone: .gmt) {
-        Text(date, format: progressDate.month(.wide).year())
+        Text(date.formatted(progressDate.month(.wide).year()))
       } else {
         Text("Undated")
       }
-      Rectangle().fill(theme.border).frame(height: 1).accessibilityHidden(true)
+      Rectangle()
+        .fill(theme.border)
+        .frame(height: 1)
+        .layoutPriority(-1)
+        .accessibilityHidden(true)
     }
     .font(.karla(.subheadline).weight(.semibold))
     .foregroundStyle(theme.pageSecondaryForeground)
