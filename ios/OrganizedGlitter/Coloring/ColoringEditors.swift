@@ -99,6 +99,7 @@ struct ColoringBookEditor: View {
   @State private var errorMessage: String?
 
   @State private var coverChange: CoverChange = .unchanged
+  @State private var preparingCover = false
   @State private var triedTagIDs: Set<String> = []
   @State private var confirmedTagIDs: Set<String>
   @State private var savedBook: ColoringBookRecord?
@@ -133,7 +134,7 @@ struct ColoringBookEditor: View {
           CoverImageSection(
             currentCoverURL: currentCoverURL,
             placeholderSystemImage: "book.closed",
-            accessibilityNoun: "Book cover", change: $coverChange)
+            accessibilityNoun: "Book cover", change: $coverChange, isProcessing: $preparingCover)
             .disabled(isSaving)
 
           Section("Book") {
@@ -270,7 +271,7 @@ struct ColoringBookEditor: View {
           Button("Save") {
             Task { await save() }
           }
-          .disabled(!draft.isValid || isSaving)
+          .disabled(!draft.isValid || isSaving || preparingCover)
         }
       }
     }
@@ -285,7 +286,7 @@ struct ColoringBookEditor: View {
   }
 
   private func save() async {
-    guard draft.isValid, !isSaving else {
+    guard draft.isValid, !isSaving, !preparingCover else {
       return
     }
 

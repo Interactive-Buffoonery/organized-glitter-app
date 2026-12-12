@@ -9,6 +9,7 @@ struct CoverImageSection: View {
   let placeholderSystemImage: String
   let accessibilityNoun: String
   @Binding var change: CoverChange
+  @Binding var isProcessing: Bool
   /// When set, removing a saved cover asks whether to keep it in the album.
   var keepsRemovedCover: Binding<Bool>?
   var albumFull = false
@@ -18,7 +19,6 @@ struct CoverImageSection: View {
   @State private var cameraImage: UIImage?
   @State private var selectedItem: PhotosPickerItem?
   @State private var cropPhoto: CropSelection?
-  @State private var isProcessing = false
   @State private var errorMessage: String?
 
   private var hasCover: Bool {
@@ -60,6 +60,7 @@ struct CoverImageSection: View {
       }) {
         CameraPicker { image in
           cameraImage = image
+          isProcessing = image != nil
           isTakingPhoto = false
         }
       }
@@ -69,7 +70,13 @@ struct CoverImageSection: View {
         }
       }
       let pickerTitle = hasCover ? "Replace Photo" : "Choose Photo"
-      PhotosPicker(selection: $selectedItem, matching: .images) {
+      PhotosPicker(selection: Binding(
+        get: { selectedItem },
+        set: { item in
+          selectedItem = item
+          isProcessing = item != nil
+        }
+      ), matching: .images) {
         Label(pickerTitle, systemImage: "photo")
           .frame(minHeight: 44)
       }
@@ -188,6 +195,7 @@ struct CoverImageSection: View {
       try Task.checkCancellation()
       cropPhoto = CropSelection(photo: photo)
     } catch {
+      guard !Task.isCancelled else { return }
       errorMessage = DetailPhotoProcessingError.message(for: error, fallback: failure)
     }
   }

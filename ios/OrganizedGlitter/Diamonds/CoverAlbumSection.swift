@@ -71,6 +71,7 @@ struct CoverAlbumSheet: View {
   @State private var isSaving = false
   @State private var isPreparing = false
   @State private var loadError: String?
+  @State private var reviewMessage: String?
   @State private var isLoading = true
   @State private var editing = false
 
@@ -89,7 +90,8 @@ struct CoverAlbumSheet: View {
           } else if album != nil {
             CoverAlbumSection(
               projectID: projectID, library: library, album: $album,
-              managingSpace: managingSpace || editing, isSaving: $isSaving, isPreparing: $isPreparing)
+              managingSpace: managingSpace || editing, isSaving: $isSaving, isPreparing: $isPreparing,
+              reviewMessage: $reviewMessage, reload: { request += 1 })
           } else {
             Text("Albums aren’t available for this project yet.")
           }
@@ -146,6 +148,8 @@ private struct CoverAlbumSection: View {
   let managingSpace: Bool
   @Binding var isSaving: Bool
   @Binding var isPreparing: Bool
+  @Binding var reviewMessage: String?
+  let reload: () -> Void
 
   @State private var selectedItem: PhotosPickerItem?
   @State private var deletingPhoto: DetailPhoto.ID?
@@ -178,7 +182,7 @@ private struct CoverAlbumSection: View {
         .disabled(!isEnabled)
       }
       if isPreparing || isSaving { ProgressView() }
-      if let errorMessage { AccessibleErrorLabel(message: errorMessage) }
+      if let message = errorMessage ?? reviewMessage { AccessibleErrorLabel(message: message) }
       if managingSpace {
         ForEach(photos) { photo in
           HStack(spacing: 12) {
@@ -250,28 +254,29 @@ private struct CoverAlbumSection: View {
     Task { await apply(command, done: done) }
   }
 
-  private func reload() async {
-    if let state = try? await library.coverAlbum(projectID: projectID) { album = state.album }
-  }
-
   private func apply(_ command: CoverAlbumCommand, done: String) async {
     guard !isSaving else { return }
     isSaving = true
     errorMessage = nil
+    reviewMessage = nil
     defer { isSaving = false }
     do {
       album = try await library.updateCoverAlbum(projectID: projectID, command).album
       AccessibilityNotification.Announcement(done).post()
     } catch CoverAlbumError.full {
       showsFullAlert = true
-      await reload()
+      if let state = try? await library.coverAlbum(projectID: projectID) { album = state.album }
     } catch APIError.conflict {
-      await reload()
-      errorMessage = "The album changed. Check the photos and try again."
+      reviewMessage = "The album changed. Check the photos and try again."
+      reload()
     } catch APIError.cancelled {
       return
     } catch is CancellationError {
       return
+    } catch let error as APIError where error.leavesWriteUncertain {
+      reviewMessage = "We couldn’t confirm the change. Check the photos before trying again."
+      try? await library.refresh()
+      reload()
     } catch {
       errorMessage = error.userMessage(
         permission: "Your account does not have permission to change this album.",

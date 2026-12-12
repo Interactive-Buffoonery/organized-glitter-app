@@ -116,6 +116,7 @@ struct DiamondProjectEditor: View {
   @Environment(\.protectedFiles) private var protectedFiles
   @State private var draft: DiamondProjectDraft
   @State private var coverChange: CoverChange = .unchanged
+  @State private var preparingCover = false
   @State private var album: [String]?
   @State private var showsFullAlert = false
   @State private var managesAlbum = false
@@ -168,7 +169,7 @@ struct DiamondProjectEditor: View {
           CoverImageSection(
             currentCoverURL: currentCoverURL,
             placeholderSystemImage: "photo",
-            accessibilityNoun: "Project photo", change: $coverChange,
+            accessibilityNoun: "Project photo", change: $coverChange, isProcessing: $preparingCover,
             keepsRemovedCover: project == nil ? nil : $keepsRemovedCover,
             albumFull: (album?.count ?? 0) >= CoverAlbumCommand.albumLimit)
 
@@ -176,6 +177,7 @@ struct DiamondProjectEditor: View {
             Section {
               Label("Album full. Make room to keep your current cover.", systemImage: "exclamationmark.circle")
               Button("Manage album") { managesAlbum = true }
+                .disabled(preparingCover)
                 .accessibilityIdentifier("editor.manageAlbum")
             }
           }
@@ -287,14 +289,14 @@ struct DiamondProjectEditor: View {
           Button("Save") {
             Task { await save() }
           }
-          .disabled(!draft.isValid || isSaving)
+          .disabled(!draft.isValid || isSaving || preparingCover)
         }
       }
     }
   }
 
   private func save() async {
-    guard draft.isValid, !isSaving else {
+    guard draft.isValid, !isSaving, !preparingCover else {
       return
     }
 
@@ -377,6 +379,10 @@ struct DiamondProjectEditor: View {
         } catch APIError.cancelled {
           return
         } catch is CancellationError {
+          return
+        } catch let error as APIError where error.leavesWriteUncertain {
+          errorMessage = "Your project was saved. Check the cover and album before trying the photo again."
+          try? await library.refresh()
           return
         } catch {
           errorMessage = "The project was saved, but the photo could not be uploaded. Try again."
