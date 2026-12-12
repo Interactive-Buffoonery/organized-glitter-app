@@ -1087,10 +1087,13 @@ final class LibrarySession {
 
   /// Online-only. Reads the latest cover and album, then saves one revision-guarded update.
   func updateCoverAlbum(
-    projectID: String, _ command: CoverAlbumCommand, expectedCover: String? = nil
+    projectID: String, _ command: CoverAlbumCommand, expectedCover: String? = nil,
+    confirmsUnarchivedReplacement: Bool = false
   ) async throws -> CoverAlbumState {
     do {
-      return try await saveCoverAlbum(projectID: projectID, command, expectedCover: expectedCover)
+      return try await saveCoverAlbum(
+        projectID: projectID, command, expectedCover: expectedCover,
+        confirmsUnarchivedReplacement: confirmsUnarchivedReplacement)
     } catch {
       await recoverHistoryAuthentication(after: error)
       throw error
@@ -1099,7 +1102,8 @@ final class LibrarySession {
 
   // The batch importer handles authentication after releasing its outer write.
   func saveCoverAlbum(
-    projectID: String, _ command: CoverAlbumCommand, expectedCover: String?
+    projectID: String, _ command: CoverAlbumCommand, expectedCover: String?,
+    confirmsUnarchivedReplacement: Bool = false
   ) async throws -> CoverAlbumState {
     try await beginOnlineWrite()
     defer { endOnlineWrite() }
@@ -1110,7 +1114,9 @@ final class LibrarySession {
       let current = try await client.coverAlbum(projectID: projectID, userID: userID)
       if let expectedCover, current.image != expectedCover { throw APIError.conflict }
       if case .replaceCover = command, !current.image.isEmpty, current.album == nil {
-        throw CoverAlbumError.unavailable
+        guard confirmsUnarchivedReplacement, expectedCover == current.image else {
+          throw CoverAlbumError.unavailable
+        }
       }
       let client = client
       let update = try await command.update(current: current) { name in

@@ -58,7 +58,9 @@ cover against the one the editor opened, including on retry. A new cover
 moves the old one into the album. Making an album photo the cover frees a
 slot for the old cover, so this swap works even at capacity. If a change
 would exceed capacity or the previous cover cannot be retained, keep the
-original photos and let the user decide what to remove.
+original photos and let the user decide what to remove. On a server without
+an album field, replacing an existing cover requires explicit confirmation
+for that same photo. A bulk import cannot provide that confirmation.
 
 An export with album photos uses archive schema 5. It keeps album paths in
 order and the cover in its own field. Archives without album photos still

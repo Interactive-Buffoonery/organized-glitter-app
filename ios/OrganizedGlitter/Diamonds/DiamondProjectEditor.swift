@@ -119,6 +119,8 @@ struct DiamondProjectEditor: View {
   @State private var preparingCover = false
   @State private var album: [String]?
   @State private var showsFullAlert = false
+  @State private var albumUnavailable = false
+  @State private var confirmsReplacement = false
   @State private var managesAlbum = false
   @State private var keepsRemovedCover = false
   @State private var triedTagIDs: Set<String> = []
@@ -171,7 +173,8 @@ struct DiamondProjectEditor: View {
             placeholderSystemImage: "photo",
             accessibilityNoun: "Project photo", change: $coverChange, isProcessing: $preparingCover,
             keepsRemovedCover: project == nil ? nil : $keepsRemovedCover,
-            albumFull: (album?.count ?? 0) >= CoverAlbumCommand.albumLimit)
+            albumFull: (album?.count ?? 0) >= CoverAlbumCommand.albumLimit,
+            albumUnavailable: albumUnavailable)
 
           if let album, album.count >= CoverAlbumCommand.albumLimit, currentCoverURL != nil {
             Section {
@@ -259,7 +262,18 @@ struct DiamondProjectEditor: View {
       .accessibilityIdentifier("editor.project.form")
       .task {
         guard let project else { return }
-        album = try? await library.coverAlbum(projectID: project.id).album
+        if let state = try? await library.coverAlbum(projectID: project.id), !Task.isCancelled {
+          album = state.album
+          albumUnavailable = state.album == nil
+        }
+      }
+      .alert("Replace the current cover?", isPresented: $confirmsReplacement) {
+        Button("Replace cover", role: .destructive) {
+          Task { await save(confirmsUnarchivedReplacement: true) }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("Albums aren’t available yet. Replacing the cover will permanently delete the current photo.")
       }
       .alert("Album full", isPresented: $showsFullAlert) {
         Button("Manage album") { managesAlbum = true }
@@ -295,7 +309,7 @@ struct DiamondProjectEditor: View {
     }
   }
 
-  private func save() async {
+  private func save(confirmsUnarchivedReplacement: Bool = false) async {
     guard draft.isValid, !isSaving, !preparingCover else {
       return
     }
@@ -307,6 +321,11 @@ struct DiamondProjectEditor: View {
     let submittedDraft = draft
     let writeBaseline = savedDraft ?? baseline
     let target = savedRecord ?? project
+    if case .replace = coverChange, target?.image?.nonEmpty != nil, albumUnavailable,
+      !confirmsUnarchivedReplacement {
+      confirmsReplacement = true
+      return
+    }
     let needsAlbumSpace = switch coverChange {
     case .replace: true
     case .remove: keepsRemovedCover
@@ -363,7 +382,8 @@ struct DiamondProjectEditor: View {
           if let command {
             // Compare against the photo the editor opened with, including on a retry.
             _ = try await library.updateCoverAlbum(
-              projectID: saved.id, command, expectedCover: project?.image ?? "")
+              projectID: saved.id, command, expectedCover: project?.image ?? "",
+              confirmsUnarchivedReplacement: confirmsUnarchivedReplacement)
             savedRecord = try library.record(collection: "projects", id: saved.id)
           }
           coverChange = .unchanged
@@ -371,7 +391,8 @@ struct DiamondProjectEditor: View {
           showsFullAlert = true
           return
         } catch CoverAlbumError.unavailable {
-          errorMessage = CoverAlbumError.unavailable.message
+          albumUnavailable = true
+          confirmsReplacement = true
           return
         } catch APIError.conflict {
           errorMessage = "The cover changed on another device. Reopen this project to see the latest photo."
