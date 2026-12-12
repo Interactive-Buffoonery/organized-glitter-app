@@ -97,7 +97,8 @@ struct BulkPhotoReviewRow: Identifiable, Sendable {
   var type: BulkPhotoTargetType?
   var targetID: String?
   var included: Bool
-  var overwrite = false
+  var approvedCover: String?
+  var overwrite: Bool { approvedCover != nil }
   var reason: String
   let date: String
   let note: String

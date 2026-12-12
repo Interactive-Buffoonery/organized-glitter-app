@@ -10,7 +10,6 @@ struct BookChangeReviewSheet: View {
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.theme) private var theme
-  @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.dynamicTypeSize) private var typeSize
 
   @State private var latest: BookVersion?
@@ -74,32 +73,11 @@ struct BookChangeReviewSheet: View {
           .foregroundStyle(theme.mutedForeground)
       }
     }
-    if coverChange != .unchanged {
+    if let coverProposal {
       Section("Cover") {
-        columns {
-          VStack(alignment: .leading, spacing: 6) {
-            caption("Latest saved")
-            if let filename = book.coverImage?.nonEmpty {
-              let url = protectedFiles?.url(collection: "coloring_books", recordID: book.id, filename: filename)
-              RemoteArtwork(url: url, maxPixelDimension: 360) { phase in
-                switch phase {
-                case .success(let image):
-                  image.resizable().scaledToFit().frame(maxHeight: 148)
-                    .accessibilityLabel("Saved cover")
-                case .empty where url != nil: ProgressView()
-                default: Text("Preview unavailable")
-                }
-              }
-            } else { Text("No cover") }
-          }
-          VStack(alignment: .leading, spacing: 6) {
-            caption("Your draft")
-            if case .replace(let photo) = coverChange, let image = UIImage(data: photo.data) {
-              Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 148)
-                .accessibilityLabel("New cover")
-            } else { Text("No cover") }
-          }
-        }
+        CoverComparison(
+          collection: "coloring_books", recordID: book.id,
+          filename: book.coverImage, proposal: coverProposal)
       }
     }
     ForEach(rows, id: \.label) { row in
@@ -109,6 +87,14 @@ struct BookChangeReviewSheet: View {
           value(row.proposed, label: "Your draft")
         }
       }
+    }
+  }
+
+  private var coverProposal: CoverComparison.Proposal? {
+    switch coverChange {
+    case .unchanged: nil
+    case .remove: .remove
+    case .replace(let photo): .photo(photo)
     }
   }
 

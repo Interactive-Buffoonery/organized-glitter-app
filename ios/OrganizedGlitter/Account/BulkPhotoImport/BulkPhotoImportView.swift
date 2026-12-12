@@ -205,18 +205,23 @@ private struct BulkPhotoReviewDetail: View {
             } label: {
               Text(row.targetID.map { model.label(kind: type.kind, id: $0) } ?? "Choose a record")
             }
-            if row.targetID != nil, type.isCover {
-              Toggle("Allow cover overwrite", isOn: Binding(
-                get: { model.rows[rowID].overwrite },
-                set: { model.overwrite(rowID, $0) }
-              ))
-            }
           }
-          Toggle("Include photo", isOn: Binding(
-            get: { model.rows[rowID].included },
-            set: { model.include(rowID, $0) }
-          ))
-          .disabled(row.targetID == nil || (model.hasExistingCover(row) && !row.overwrite))
+          if let id = row.targetID, let type = row.type, let saved = model.savedCover(row),
+            let incoming = row.source.url {
+            CoverComparison(
+              collection: type == .bookCover ? "coloring_books" : "projects",
+              recordID: id, filename: saved, proposal: .file(incoming))
+            Toggle("Replace saved cover", isOn: Binding(
+              get: { model.rows[rowID].overwrite },
+              set: { model.approveCover(rowID, filename: $0 ? saved : nil) }
+            ))
+          } else {
+            Toggle("Include photo", isOn: Binding(
+              get: { model.rows[rowID].included },
+              set: { model.include(rowID, $0) }
+            ))
+            .disabled(row.targetID == nil)
+          }
         }
         if row.type?.isNote == true {
           Section("Progress note") {
