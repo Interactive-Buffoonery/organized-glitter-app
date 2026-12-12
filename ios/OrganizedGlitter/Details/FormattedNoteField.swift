@@ -58,6 +58,7 @@ struct FormattedNoteField: View {
   private var field: some View {
     TextField(title, text: $text, selection: $selection, axis: .vertical)
       .lineLimit(3...12)
+      .accessibilityLabel(title)
   }
 
   private var destination: String? {
