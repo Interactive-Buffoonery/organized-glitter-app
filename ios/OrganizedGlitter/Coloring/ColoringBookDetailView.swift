@@ -386,7 +386,7 @@ private struct BookPageHistory: View {
   var body: some View {
     NotesFeedView(
       library: library, verticals: VerticalPreferences(diamondPainting: false, coloringBooks: true),
-      historyBook: book, openItem: { selectedPage = $0 }
+      history: .book(book), openItem: { selectedPage = $0 }
     )
     .navigationDestination(item: $selectedPage) { page in
       LibraryItemDetailDestination(

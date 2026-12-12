@@ -351,6 +351,20 @@ struct ProgressNotesSection: View {
         .foregroundStyle(theme.foreground)
         .accessibilityAddTraits(.isHeader)
       if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
+      if !model.progressNotes.isEmpty {
+        NavigationLink {
+          ProgressHistory(item: model.item, library: model.library)
+        } label: {
+          Label("Browse progress", systemImage: "clock.arrow.circlepath")
+            .labelStyle(.iconOnly)
+            .frame(width: 44, height: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(theme.pageAction)
+        .accessibilityHint("Search notes and browse photos by month")
+        .accessibilityIdentifier("detail.progress.history")
+      }
       VStack(alignment: .trailing, spacing: 2) {
         Button {
           logEditor = model
@@ -420,6 +434,19 @@ struct ProgressNotesSection: View {
       revealedNoteID = id
       highlightedNoteID = id
     }
+  }
+}
+
+private struct ProgressHistory: View {
+  @Environment(\.dismiss) private var dismiss
+  let item: LibraryItem
+  let library: LibrarySession
+
+  var body: some View {
+    let diamond = item.section == .diamonds
+    NotesFeedView(
+      library: library, verticals: VerticalPreferences(diamondPainting: diamond, coloringBooks: !diamond),
+      history: item, openItem: { _ in dismiss() })
   }
 }
 

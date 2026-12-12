@@ -73,7 +73,7 @@ struct NotesFeedView: View {
   let library: LibrarySession
   let verticals: VerticalPreferences
   let craftingStreak: CraftingStreakView?
-  let historyBook: ColoringBookRecord?
+  let history: LibraryItem?
   let onAddNote: ((NotesSourceID?) -> Void)?
   let openItem: (LibraryItem) -> Void
 
@@ -99,20 +99,33 @@ struct NotesFeedView: View {
   init(
     library: LibrarySession, verticals: VerticalPreferences,
     craftingStreak: CraftingStreakView? = nil,
-    historyBook: ColoringBookRecord? = nil,
+    history: LibraryItem? = nil,
     onAddNote: ((NotesSourceID?) -> Void)? = nil,
     openItem: @escaping (LibraryItem) -> Void
   ) {
     self.library = library
     self.verticals = verticals
     self.craftingStreak = craftingStreak
-    self.historyBook = historyBook
+    self.history = history
     self.onAddNote = onAddNote
     self.openItem = openItem
     _filters = State(initialValue: NotesFilterModel(library: library))
   }
 
-  private var title: String { historyBook == nil ? "Notes" : "Page history" }
+  private var title: String {
+    switch history {
+    case .book: "Page history"
+    case .diamond, .page: "Progress history"
+    case nil: "Notes"
+    }
+  }
+
+  private var historyTitle: String? {
+    if case .page(let page) = history {
+      return NotesFeed.pageTitle(page, bookTitle: nil)
+    }
+    return history?.title
+  }
 
   var body: some View {
     let availableCrafts = NotesCraft.available(for: verticals)
@@ -128,7 +141,7 @@ struct NotesFeedView: View {
               craftingStreak
               controls(availableCrafts)
               if sections.count > 1 { monthPicker(proxy) }
-              if historyBook == nil { recentSources }
+              if history == nil { recentSources }
             }
             .padding(.vertical, 16)
           }
@@ -143,7 +156,7 @@ struct NotesFeedView: View {
       }
     }
     .onGeometryChange(for: Bool.self) { $0.size.width >= 740 } action: { hasRoomForSidebar = $0 }
-    .searchable(text: $search, prompt: historyBook == nil ? "Search notes, projects and books" : "Search page notes")
+    .searchable(text: $search, prompt: history == nil ? "Search notes, projects and books" : "Search progress notes")
     .sheet(item: $selectedNote, onDismiss: finishReading) { selection in
       if let entry = allEntries.first(where: { $0.id == selection.id }) {
         JournalNoteSheet(
@@ -238,14 +251,22 @@ struct NotesFeedView: View {
     }
     searchIndex = nil
     entriesRevision &+= 1
-    let entries = NotesFeed.entries(
-      items: library.items, diamondNotes: historyBook == nil ? library.progressNotes : [],
-      coloringNotes: library.coloringPageProgressNotes)
-    if let historyBook {
-      allEntries = NotesFeed.filter(
-        entries, craft: .coloring, year: nil, verticals: verticals, source: .book(historyBook.id))
-    } else {
-      allEntries = entries
+    switch history {
+    case .diamond(let kit):
+      allEntries = NotesFeed.entries(
+        items: library.items, diamondNotes: library.progressNotes.filter { $0.project == kit.id },
+        coloringNotes: [])
+    case .page(let page):
+      allEntries = NotesFeed.entries(
+        items: library.items, diamondNotes: [],
+        coloringNotes: library.coloringPageProgressNotes.filter { $0.page == page.id })
+    case .book(let book):
+      allEntries = NotesFeed.entries(
+        items: library.items, diamondNotes: [],
+        coloringNotes: library.coloringPageProgressNotes).filter { $0.sourceID == .book(book.id) }
+    case nil:
+      allEntries = NotesFeed.entries(
+        items: library.items, diamondNotes: library.progressNotes, coloringNotes: library.coloringPageProgressNotes)
     }
     updateVisible()
   }
@@ -294,7 +315,7 @@ struct NotesFeedView: View {
                 }
                 .id(month.id)
                 ForEach(month.entries) { entry in
-                  if historyBook != nil {
+                  if history != nil {
                     JournalNote(entry: entry, openItem: { openItem(entry.target) })
                   } else {
                     JournalNote(entry: entry)
@@ -323,15 +344,15 @@ struct NotesFeedView: View {
           craftPicker(crafts).pickerStyle(.segmented)
         }
       }
-      if let historyBook {
+      if let historyTitle {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 12) {
-            Text(historyBook.title).fixedSize()
+            Text(historyTitle).fixedSize()
             Spacer(minLength: 0)
             displayControls
           }
           VStack(alignment: .leading, spacing: 8) {
-            Text(historyBook.title)
+            Text(historyTitle)
             displayControls
           }
         }
@@ -662,8 +683,10 @@ struct NotesFeedView: View {
         Label("No matching notes", systemImage: "magnifyingglass")
       } else if grid || photosOnly {
         Label("No photos here", systemImage: "photo")
-      } else if historyBook != nil {
+      } else if case .book = history {
         Label("No page notes yet", systemImage: "note.text")
+      } else if history != nil {
+        Label("No progress notes yet", systemImage: "note.text")
       } else if let selectedSource {
         Label("No notes for \(selectedSource.title)", systemImage: "note.text")
       } else if filters.year != nil {
