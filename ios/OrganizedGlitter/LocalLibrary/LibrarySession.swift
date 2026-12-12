@@ -751,8 +751,19 @@ final class LibrarySession {
     return saved
   }
 
+  private func bookRevision(
+    collection: String, id: String, condition: BookWriteCondition?
+  ) async throws -> Int? {
+    guard let condition else { return nil }
+    guard collection == "coloring_books" else { throw APIError.conflict }
+    let revision = try await client.bookRevision(id: id, userID: userID, matching: condition)
+    try checkWritable()
+    return revision
+  }
+
   func updateOnline<Record: Decodable & Sendable>(
-    collection: String, id: String, body: some Encodable & Sendable
+    collection: String, id: String, body: some Encodable & Sendable,
+    checkingBook condition: BookWriteCondition? = nil
   ) async throws -> Record {
     var beganWrite = false
     defer { if beganWrite { endOnlineWrite() } }
@@ -767,7 +778,8 @@ final class LibrarySession {
       reserved = try await reserveOnlineRecord(collection: collection, id: id)
       previousStatus = items.first { $0.localRecordKey.kind.rawValue == collection && $0.recordID == id }?.status
       patch = (try? JSONDecoder().decode([String: LocalJSONValue].self, from: JSONEncoder().encode(body))) ?? [:]
-      saved = try await client.update(collection: collection, id: id, body: body)
+      let revision = try await bookRevision(collection: collection, id: id, condition: condition)
+      saved = try await client.update(collection: collection, id: id, body: body, expectedRevision: revision)
     } catch {
       captureOnlineFailure(error, operation: updateOperation(collection), collection: collection)
       throw error
@@ -1069,7 +1081,8 @@ final class LibrarySession {
   }
 
   func update<Record: Decodable & Sendable>(
-    collection: String, id: String, multipart: PocketBaseMultipartForm
+    collection: String, id: String, multipart: PocketBaseMultipartForm,
+    checkingBook condition: BookWriteCondition? = nil
   ) async throws -> Record {
     var beganWrite = false
     defer { if beganWrite { endOnlineWrite() } }
@@ -1080,7 +1093,8 @@ final class LibrarySession {
       try await beginOnlineWrite()
       beganWrite = true
       reserved = try await reserveOnlineRecord(collection: collection, id: id)
-      saved = try await client.update(collection: collection, id: id, multipart: multipart)
+      let revision = try await bookRevision(collection: collection, id: id, condition: condition)
+      saved = try await client.update(collection: collection, id: id, multipart: multipart, expectedRevision: revision)
     } catch {
       captureOnlineFailure(error, operation: .addPhoto, collection: collection)
       throw error

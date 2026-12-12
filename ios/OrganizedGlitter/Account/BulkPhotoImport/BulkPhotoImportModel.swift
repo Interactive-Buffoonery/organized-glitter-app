@@ -210,6 +210,8 @@ final class BulkPhotoImportModel {
       return (.imported, false)
     } catch let error as CoverAlbumError {
       return (.failed(error.message), false)
+    } catch APIError.conflict where type.isCover {
+      return (.failed("The cover changed. Review the current photo before importing again."), false)
     } catch let error as APIError {
       if error == .unauthenticated || ((type == .pagePhoto || type == .projectCover) && error == .forbidden) {
         rows[index].outcome = .failed(message(for: error))
@@ -307,7 +309,10 @@ extension LibrarySession {
     case .projectNote:
       let _: DiamondProgressNoteRecord = try await create(collection: "progress_notes", multipart: form)
     case .bookCover:
-      let _: ColoringBookRecord = try await update(collection: "coloring_books", id: id, multipart: form)
+      let book: ColoringBookRecord = try record(collection: "coloring_books", id: id)
+      let _: ColoringBookRecord = try await update(
+        collection: "coloring_books", id: id, multipart: form,
+        checkingBook: .cover(overwrite ? (book.coverImage ?? "") : ""))
     case .pagePhoto:
       _ = try await uploadPagePhoto(id: id, multipart: form)
     case .pageNote:

@@ -594,6 +594,11 @@
         guard let record = collections[collection]?.first(where: { $0["id"] as? String == id }) else {
           return FixtureResponse(object: ["message": "Fixture record not found"], status: 404)
         }
+        if collection == "coloring_books" {
+          var book = record
+          book["revision"] = 1
+          return FixtureResponse(object: book, status: 200)
+        }
         if collection == "projects" {
           var project = record
           project["revision"] = 1

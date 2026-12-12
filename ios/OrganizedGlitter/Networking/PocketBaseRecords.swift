@@ -100,6 +100,13 @@ struct ColoringBookTagRecord: Codable, Hashable, Sendable {
   let expand: Expand?
 }
 
+/// The mobile snapshot has no revision. Compare the relevant value from the
+/// editor before using the current online revision for a guarded write.
+enum BookWriteCondition: Sendable {
+  case lastUpdated(String)
+  case cover(String)
+}
+
 struct ColoringBookRecord: Codable, Hashable, Identifiable, Sendable {
   let id: String
   let user: String

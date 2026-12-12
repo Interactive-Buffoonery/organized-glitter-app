@@ -304,7 +304,8 @@ struct ColoringBookEditor: View {
       } else if let book {
         if draft.totalPages != baseline.totalPages {
           saved = try await library.updateOnline(
-            collection: "coloring_books", id: book.id, body: write)
+            collection: "coloring_books", id: book.id, body: write,
+            checkingBook: .lastUpdated(book.updated))
         } else {
           saved = try await library.update(
             collection: "coloring_books", id: book.id, body: write)
@@ -336,11 +337,19 @@ struct ColoringBookEditor: View {
         do {
           let covered: ColoringBookRecord = try await CoverUpload.apply(
             coverChange, collection: "coloring_books", recordID: saved.id,
-            field: "cover_image", library: library)
+            field: "cover_image", library: library, expectedBookCover: book?.coverImage ?? "")
           onSaved(covered)
         } catch APIError.cancelled {
           return
         } catch is CancellationError {
+          return
+        } catch APIError.conflict {
+          errorMessage = "The book changed on another device. Reopen it to check the cover before trying again."
+          try? await library.refresh()
+          return
+        } catch let error as APIError where error.leavesWriteUncertain {
+          errorMessage = "Your book was saved. Check the cover before trying the photo again."
+          try? await library.refresh()
           return
         } catch {
           errorMessage = "The book was saved, but the cover could not be uploaded. Try again."
@@ -354,6 +363,9 @@ struct ColoringBookEditor: View {
       return
     } catch is CancellationError {
       return
+    } catch APIError.conflict {
+      errorMessage = "This book changed on another device. Reopen it to check the page count before saving."
+      try? await library.refresh()
     } catch {
       errorMessage = error.userMessage(
         permission: "Your account does not have permission to save this book.",
@@ -443,13 +455,17 @@ struct ColoringBookPageCountEditor: View {
     defer { isSaving = false }
     do {
       let saved: ColoringBookRecord = try await library.updateOnline(
-        collection: "coloring_books", id: book.id, body: ["total_pages": totalPages])
+        collection: "coloring_books", id: book.id, body: ["total_pages": totalPages],
+        checkingBook: .lastUpdated(book.updated))
       onSaved(saved)
       dismiss()
     } catch APIError.cancelled {
       return
     } catch APIError.offline {
       errorMessage = APIError.offlineMessage
+    } catch APIError.conflict {
+      errorMessage = "This book changed on another device. Reopen it to check the page count before saving."
+      try? await library.refresh()
     } catch {
       errorMessage = error.userMessage(
         permission: "Your account does not have permission to change this book.",

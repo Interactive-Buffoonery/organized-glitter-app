@@ -76,6 +76,12 @@ user knows which album needs attention. Changing the limit requires
 coordinating the PocketBase file field, request sizes, web and native
 clients, and both archive readers.
 
+Book covers and page counts also use the online revision check. Compare
+the cover filename for a photo edit, or the original record timestamp when
+a page-count edit can change multiple fields. On a conflict, refresh the
+book and ask the user to review it before retrying. Ordinary metadata
+edits still use the offline queue.
+
 ## Page status and Stats
 
 Page status changes use the same queued mobile operation from the book grid

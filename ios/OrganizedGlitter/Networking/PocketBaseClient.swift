@@ -886,25 +886,60 @@ actor PocketBaseClient {
   func update<Record: Decodable & Sendable>(
     collection: String,
     id: String,
-    body: some Encodable
+    body: some Encodable,
+    expectedRevision: Int? = nil
   ) async throws -> Record {
-    try await request(
+    try await requestEncoded(
       path: "/api/collections/\(collection)/records/\(id)",
       method: "PATCH",
-      body: body
+      body: try PocketBaseRequestBody(json: body),
+      headers: revisionHeaders(expectedRevision)
     )
   }
 
   func update<Record: Decodable & Sendable>(
     collection: String,
     id: String,
-    multipart: PocketBaseMultipartForm
+    multipart: PocketBaseMultipartForm,
+    expectedRevision: Int? = nil
   ) async throws -> Record {
     try await requestEncoded(
       path: "/api/collections/\(collection)/records/\(id)",
       method: "PATCH",
-      body: try PocketBaseRequestBody(multipart: multipart)
+      body: try PocketBaseRequestBody(multipart: multipart),
+      headers: revisionHeaders(expectedRevision)
     )
+  }
+
+  private func revisionHeaders(_ revision: Int?) -> [String: String] {
+    revision.map { ["X-OG-Expected-Revision": String($0)] } ?? [:]
+  }
+
+  func bookRevision(id: String, userID: String, matching condition: BookWriteCondition) async throws -> Int {
+    struct Version: Decodable, Sendable {
+      let id: String
+      let user: String
+      let updated: String
+      let coverImage: String?
+      let revision: Int
+
+      enum CodingKeys: String, CodingKey {
+        case id, user, updated, revision
+        case coverImage = "cover_image"
+      }
+    }
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    let generation = sessionGeneration
+    let current: Version = try await get(collection: "coloring_books", id: id)
+    guard generation == sessionGeneration else { throw APIError.cancelled }
+    guard current.id == id, current.user == userID else { throw APIError.forbidden }
+    switch condition {
+    case .lastUpdated(let updated):
+      guard !updated.isEmpty, current.updated == updated else { throw APIError.conflict }
+    case .cover(let filename):
+      guard (current.coverImage ?? "") == filename else { throw APIError.conflict }
+    }
+    return current.revision
   }
 
   /// Reads the cover and album online; the mobile snapshot does not carry the album.
@@ -928,7 +963,7 @@ actor PocketBaseClient {
       queryItems: [URLQueryItem(name: "expand", value: "company,artist")],
       method: "PATCH",
       body: try PocketBaseRequestBody(multipart: update.form()),
-      headers: ["X-OG-Expected-Revision": String(revision)])
+      headers: revisionHeaders(revision))
     guard sessionGeneration == generation else { throw APIError.cancelled }
     guard saved.project.id == projectID, saved.project.user == userID else { throw APIError.forbidden }
     return saved
