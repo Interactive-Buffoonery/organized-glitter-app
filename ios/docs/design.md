@@ -71,25 +71,32 @@ screen backgrounds. The Shelf redesign (Option B in
   whole entry before zooming, and Back returns to the grid. The month picker
   jumps through long journals. Home, Create and Notes share a target picker
   that puts active work first and keeps a selected project or book in scope.
-- **Detail.** The header pairs artwork with the title, credits and a labeled
-  status menu. Kits show the editable start or finish date for the current
-  status near the specifications. Photos open the full album, with a count
-  and a Manage action. At capacity, show Album full and explain how to free
-  a spot. Keep a selected replacement available while the user manages space.
-  Project journals put a photo thumbnail next to its caption.
-  The book grid shows the main photo first. If a page has no main photo,
-  use its latest progress photo. Filter by In progress, Completed or Not
-  started. Returning from an edited page keeps it visible, even when it
-  no longer matches the filter. The page and its status have separate
-  controls. Undo a confirmed change from either the grid or the page.
-  Keep the book’s lazy grid out of a lazy vertical stack to avoid layout
-  loops at the largest accessibility size. Use Book details to jump to
-  publication details and notes below the grid. History opens a journal
-  for just that book, with links back to each page. Keep unrevealed
-  mystery photos out of journal previews and photo grids.
-- **Covers.** `CoverArtwork` draws every cover in a 4:5 frame, filled and
-  clipped. Records without art get a `GeneratedCover`: a Berry Cream gradient
-  seeded by record id, the title in Caveat, and a craft glyph.
+- **Kit and page details.** Fit the entire photo above the title on a phone
+  and beside it when there is room on iPad. Recheck the available width
+  when an editor opens. Keep the title, credits and status together.
+  The toolbar and Progress section open the same log editor. Browse
+  progress opens a searchable journal for this kit or page with a month
+  picker and a photo grid. Keep unrevealed mystery photos out of previews.
+- **Kit albums.** Show the count and a Manage action. At capacity, show
+  Album full and explain how to free a spot. Keep a selected replacement
+  available while the user manages space. Leave the start or finish date
+  for the current status near the kit specifications.
+- **Saved notes.** Put notes about a kit above its journal and notes about a
+  book above its pages. Show more expands a long note. Edit notes opens
+  the regular editor with the notes field first.
+- **Books.** Keep the cover compact so the grid starts near the top. Use
+  the main page photo or, if it is missing, the latest progress photo.
+  Filter by In progress, Completed or Not started. Go to page reaches
+  pages beyond the first batch. Clear a filter if it hides the requested
+  page or a page just edited. Give each page and its status separate
+  controls. Offer Undo beside the grid or page where the status changed.
+  Keep the lazy grid out of a lazy vertical stack to avoid layout loops at
+  the largest accessibility size. Book details jumps to the publication
+  information below the grid. History opens a journal for just that book,
+  with links back to each page.
+- **Covers.** `CoverArtwork` fills a 4:5 frame for gallery and book covers.
+  `GeneratedCover` gives records without art a Berry Cream gradient seeded
+  by record ID, the title in Caveat and a craft glyph.
 - **Titles.** One Caveat large title per screen through
   `UINavigationBarAppearance`. No in-content page headers.
 - **Statuses.** `DiamondStatus`, `BookStatus`, and `PageStatus` carry the label
