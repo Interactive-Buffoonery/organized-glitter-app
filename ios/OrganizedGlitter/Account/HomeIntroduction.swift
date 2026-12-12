@@ -211,7 +211,7 @@ struct HomeIntroduction: View {
         change("Project pages", icon: "checkmark.circle",
           "Choose a status beside the cover of a kit or book. Change a page’s status right from the book.")
         change("Cover photos", icon: "photo.stack",
-          "Your kit keeps its previous covers in an album. Open a photo to make it the cover again.")
+          "A kit album holds up to \(CoverAlbumCommand.albumLimit) photos. Open one to make it the cover, even when the album is full.")
         change("Colors", icon: "paintpalette",
           "Match symbols to marker codes, save colors you’ve tried and add photos of color keys and swatches.")
         change("Stats", icon: "chart.bar",
