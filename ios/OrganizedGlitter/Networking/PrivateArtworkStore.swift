@@ -11,8 +11,9 @@ actor PrivateArtworkStore {
   }
 
   func data(for url: URL, scope: LocalAccountScope) throws -> Data? {
-    let file = fileURL(for: url, scope: scope)
-    guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+    let candidates = [url] + previousThumbnails(for: url)
+    guard let file = candidates.lazy.map({ self.fileURL(for: $0, scope: scope) })
+      .first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return nil }
     let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
     guard size <= RemoteArtworkLoader.maximumDownloadByteCount else {
       throw RemoteArtworkError.payloadTooLarge
@@ -47,7 +48,8 @@ actor PrivateArtworkStore {
   func retain(_ urls: [URL], scope: LocalAccountScope) throws {
     let directory = directory(for: scope)
     guard FileManager.default.fileExists(atPath: directory.path) else { return }
-    let allowed = Set(urls.map { fileURL(for: $0, scope: scope).lastPathComponent })
+    let candidates = Set(urls.flatMap { [$0] + previousThumbnails(for: $0) })
+    let allowed = Set(candidates.map { fileURL(for: $0, scope: scope).lastPathComponent })
     for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
       where !allowed.contains(file.lastPathComponent)
     {
@@ -64,6 +66,20 @@ actor PrivateArtworkStore {
 
   private func directory(for scope: LocalAccountScope) -> URL {
     root.appending(path: Self.digest(scope.storageKey), directoryHint: .isDirectory)
+  }
+
+  // A thumbnail cached before the size change can still serve the same photo offline.
+  private func previousThumbnails(for url: URL) -> [URL] {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      var items = components.queryItems,
+      let index = items.firstIndex(where: { $0.name == "thumb" }),
+      items[index].value == ArtworkThumb.gallery || items[index].value == ArtworkThumb.journal
+    else { return [] }
+    return ["320x420", "160x160"].compactMap { size in
+      items[index].value = size
+      components.queryItems = items
+      return components.url
+    }
   }
 
   private func fileURL(for url: URL, scope: LocalAccountScope) -> URL {
