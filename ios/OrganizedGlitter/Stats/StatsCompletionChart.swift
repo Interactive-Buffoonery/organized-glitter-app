@@ -185,7 +185,7 @@ struct StatsCompletionChart: View {
       }
     }
     .frame(height: typeSize.isAccessibilitySize ? 220 : 170)
-    .onGeometryChange(for: Int.self) { space in
+    .onGeometryChange(for: Int.self) { [tickWidth] space in
       max(2, Int((space.size.width - 32) / tickWidth))
     } action: { availableTicks = $0 }
     .accessibilityIdentifier("stats.chart")
