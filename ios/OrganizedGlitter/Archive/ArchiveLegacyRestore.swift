@@ -11,6 +11,7 @@ struct ArchiveRecovery {
     let id: String
     let archiveCreated: Bool
     var confirmed: Bool
+    var albumPaths: [String]?
   }
 
   private let directory: URL
@@ -233,6 +234,7 @@ final class ArchiveLegacyRestore {
   private func albumMatches(_ saved: ArchiveObject, paths: [String]) async throws -> Bool {
     let names = saved.strings("album")
     guard names.count == paths.count else { return false }
+    if paths.isEmpty { return true }
     let library = transport.library
     var token = try await library.client.archiveFileToken(scope: library.scope)
     var renewal = Date.now.addingTimeInterval(ProtectedFileAccess.renewalDelay(for: token))
@@ -260,12 +262,20 @@ final class ArchiveLegacyRestore {
     var receipt = plan.receipt
     let paths = archive.availableAlbumPaths(in: project)
     if let stored = plan.stored {
-      if receipt.archiveCreated, !receipt.confirmed, !paths.isEmpty,
-        try await albumMatches(stored, paths: paths) == false {
-        report.issue("The album for “\(project.text("title"))” could not be verified. Check the project before retrying.")
-        return
+      if receipt.archiveCreated, !receipt.confirmed, !project.strings("albumPhotoPaths").isEmpty {
+        let expected = receipt.albumPaths ?? paths
+        guard !expected.contains(where: archive.missing.contains),
+          try await albumMatches(stored, paths: expected)
+        else {
+          report.issue("The album for “\(project.text("title"))” could not be verified. Check the project before retrying.")
+          return
+        }
+        receipt.albumPaths = expected
       }
       receipt.confirmed = true
+    } else if !project.strings("albumPhotoPaths").isEmpty {
+      // A repaired ZIP can supply more files without changing its manifest or fingerprint.
+      receipt.albumPaths = paths
     }
     try recovery.save(ref, receipt)
     if plan.stored == nil {
@@ -297,6 +307,8 @@ final class ArchiveLegacyRestore {
       report.matched += 1
       if !receipt.archiveCreated, !paths.isEmpty {
         report.issue("Kept the existing project “\(project.text("title"))” and skipped its backup album.")
+      } else if !Set(paths).isSubset(of: receipt.albumPaths ?? []) {
+        report.issue("Kept the album for “\(project.text("title"))” and skipped the extra photos in this backup.")
       }
     }
 

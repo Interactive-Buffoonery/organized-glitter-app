@@ -69,9 +69,12 @@ before creating missing projects on restore. A missing ZIP entry counts as
 a warning. Restore the kit and the available photos in order, then check
 the saved count. After an interrupted create, compare the saved originals
 in order with the ZIP before confirming recovery. Keep an existing kit's
-album intact and report when its backup photos were skipped. Changing the
-limit requires coordinating the PocketBase file field, request sizes, web
-and native clients, and both archive readers.
+album intact and report when its backup photos were skipped. Record the
+submitted paths in the protected receipt. A repaired ZIP with the same
+manifest can supply new photos. Report those as skipped on retry so the
+user knows which album needs attention. Changing the limit requires
+coordinating the PocketBase file field, request sizes, web and native
+clients, and both archive readers.
 
 ## Randomizer history
 
