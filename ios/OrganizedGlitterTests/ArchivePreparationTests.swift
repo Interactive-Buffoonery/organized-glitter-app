@@ -4,6 +4,17 @@ import Testing
 @testable import OrganizedGlitter
 
 struct ArchivePreparationTests {
+  @Test(arguments: [nil, "strip", "swatch", "unknown"] as [String?])
+  func multipartReferencesKeepOnlySupportedKinds(_ kind: String?) throws {
+    var metadata: ArchiveObject = ["notes": .string("Ink colors")]
+    metadata["kind"] = kind.map(ArchiveValue.string)
+    if kind == "unknown" {
+      #expect(throws: ArchiveError.self) { try ArchiveMetadata.reference.validate(metadata, strict: true) }
+    } else {
+      try ArchiveMetadata.reference.validate(metadata, strict: true)
+    }
+  }
+
   enum AlbumRecovery: String, CaseIterable, Sendable {
     case matching, reversed, omitted, edited, repaired
   }
