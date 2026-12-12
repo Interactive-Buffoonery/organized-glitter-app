@@ -1,16 +1,78 @@
 import SwiftUI
 
+struct DetailHeader<Summary: View>: View {
+  @Environment(\.horizontalSizeClass) private var width
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.theme) private var theme
+
+  let model: LibraryItemDetailModel
+  let photo: DetailPhoto?
+  let surface: AnalyticsPhotoSurface
+  let artworkLabel: String
+  @ViewBuilder let summary: () -> Summary
+
+  var body: some View {
+    let stacked = typeSize >= .xxLarge
+    let layout = stacked
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: width == .regular ? 24 : 16))
+    layout {
+      CoverArtwork(
+        item: model.item, url: photo?.url, maxPixelDimension: 900,
+        loadedAccessibilityLabel: artworkLabel)
+        .frame(width: width == .regular ? 188 : stacked ? 148 : 116)
+        .shadow(color: .black.opacity(0.14), radius: 9, y: 5)
+        .photoViewer(opening: photo, library: model.library, surface: surface)
+        .accessibilityIdentifier("detail.hero")
+      VStack(alignment: .leading, spacing: 5) {
+        summary()
+      }
+      .font(.karla(.subheadline))
+      .foregroundStyle(theme.pageSecondaryForeground)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
 /// Status as a menu button: the current value is the label, the choices check-mark it.
 struct DetailStatusMenu<Status: RecordStatus>: View {
-  @Environment(FormDrawer.self) private var formDrawer
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  @State private var pendingStatus: String?
-
   let current: String
   let model: LibraryItemDetailModel
   let onCollectionChanged: @MainActor @Sendable () async -> Void
+
+  var body: some View {
+    DetailStatusPicker<Status>(
+      current: current, kind: model.item.localRecordKey.kind,
+      hasDate: model.item.completionDate?.nonEmpty != nil,
+      isDisabled: model.isMutating || model.unresolvedWriteState != nil,
+      revision: model.statusSaveRevision, save: save)
+  }
+
+  private func save(_ status: String) {
+    Task {
+      let changed = await model.setStatus(status)
+      if changed || (model.unresolvedStatusWrite && model.unresolvedWriteState == .refreshed) {
+        await onCollectionChanged()
+      }
+    }
+  }
+}
+
+struct DetailStatusPicker<Status: RecordStatus>: View {
+  @Environment(FormDrawer.self) private var formDrawer
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var pendingStatus: String?
+
+  let current: String
+  let kind: LocalRecordKind
+  let hasDate: Bool
+  let isDisabled: Bool
+  var revision = 0
+  var pageNumber: Int?
+  let save: (String) -> Void
 
   var body: some View {
     let palette = DetailStatusAppearance.palette(for: current, colorScheme: colorScheme)
@@ -33,7 +95,7 @@ struct DetailStatusMenu<Status: RecordStatus>: View {
             Image(systemName: Status.systemImage(for: current))
           } else {
             Image(systemName: Status.systemImage(for: current))
-              .symbolEffect(.bounce, options: .nonRepeating, value: model.statusSaveRevision)
+              .symbolEffect(.bounce, options: .nonRepeating, value: revision)
           }
         }
         .labelStyle(.titleAndIcon)
@@ -41,22 +103,22 @@ struct DetailStatusMenu<Status: RecordStatus>: View {
           .font(.karla(.caption).weight(.semibold))
           .accessibilityHidden(true)
       }
-      .font(.karla(.subheadline).weight(.semibold))
+      .font(.karla(pageNumber == nil ? .subheadline : .footnote).weight(.semibold))
       .foregroundStyle(palette.foreground)
-      .padding(.horizontal, 14)
+      .padding(.horizontal, pageNumber == nil ? 14 : 10)
       .padding(.vertical, 7)
       .background(palette.background, in: .capsule)
       .fixedSize(horizontal: false, vertical: true)
       .frame(minHeight: 44)
       .contentShape(.rect)
     }
-    .sensoryFeedback(.success, trigger: model.statusSaveRevision)
+    .sensoryFeedback(.success, trigger: revision)
     .disabledWhileFormPresented(
-      formDrawer, or: model.isMutating || model.unresolvedWriteState != nil)
-    .accessibilityLabel("Status")
+      formDrawer, or: isDisabled)
+    .accessibilityLabel(pageNumber.map { "Change status for page \($0)" } ?? "Status")
     .accessibilityValue(Status.label(for: current))
-    .accessibilityIdentifier("detail.status")
-    .confirmCompletionStatus($pendingStatus, kind: model.item.localRecordKey.kind, onChange: save)
+    .accessibilityIdentifier(pageNumber.map { "detail.book.pageStatus.\($0)" } ?? "detail.status")
+    .confirmCompletionStatus($pendingStatus, kind: kind, onChange: saveIfAvailable)
     .onChange(of: formDrawer.isPresenting) { _, isPresenting in
       if isPresenting { pendingStatus = nil }
     }
@@ -65,22 +127,17 @@ struct DetailStatusMenu<Status: RecordStatus>: View {
   private func select(_ status: String) {
     guard !formDrawer.isPresenting else { return }
     if CompletionLifecycle.needsConfirmation(
-      from: current, to: status, hasDate: model.item.completionDate?.nonEmpty != nil)
+      from: current, to: status, hasDate: hasDate)
     {
       pendingStatus = status
     } else {
-      save(status)
+      saveIfAvailable(status)
     }
   }
 
-  private func save(_ status: String) {
-    guard !formDrawer.isPresenting else { return }
-    Task {
-      let changed = await model.setStatus(status)
-      if changed || (model.unresolvedStatusWrite && model.unresolvedWriteState == .refreshed) {
-        await onCollectionChanged()
-      }
-    }
+  private func saveIfAvailable(_ status: String) {
+    guard !formDrawer.isPresenting, !isDisabled else { return }
+    save(status)
   }
 }
 
@@ -254,7 +311,7 @@ struct DetailSpecStrip: View {
   var isDisabled = false
 
   var body: some View {
-    if dynamicTypeSize.isAccessibilitySize {
+    if dynamicTypeSize >= .xxLarge {
       DetailMetadataCard {
         ForEach(specs) { spec in
           let value = [spec.value, spec.caption].compactMap { $0 }.joined(separator: ", ")
@@ -294,20 +351,20 @@ struct DetailSpecStrip: View {
 
   private func cell(_ spec: DetailSpec) -> some View {
     VStack(spacing: 2) {
-      Text(spec.title.uppercased())
-        .font(.karla(.caption2).weight(.medium))
+      Text(spec.title)
+        .font(.karla(.footnote).weight(.medium))
         .foregroundStyle(theme.pageSecondaryForeground)
       valueLabel(spec.value, isEditable: !spec.choices.isEmpty)
         .font(.karla(.headline))
         .foregroundStyle(theme.foreground)
       if let caption = spec.caption {
         Text(caption)
-          .font(.karla(.caption2))
+          .font(.karla(.caption))
           .foregroundStyle(theme.pageSecondaryForeground)
       }
     }
-    .lineLimit(1)
-    .minimumScaleFactor(0.8)
+    .multilineTextAlignment(.center)
+    .fixedSize(horizontal: false, vertical: true)
     .frame(maxWidth: .infinity, minHeight: 44)
     .contentShape(.rect)
     .accessibilityElement(children: .ignore)
@@ -405,6 +462,8 @@ struct DetailInlineTitle: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           Text(value.nonEmpty ?? placeholder)
             .font(.karla(.title2).bold())
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(theme.foreground)
           Image(systemName: "pencil")
             .font(.karla(.body).weight(.semibold))

@@ -1,6 +1,40 @@
 import SwiftUI
 import UIKit
 
+struct PageToolRow: View {
+  @Environment(\.theme) private var theme
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  let title: String
+  let icon: String
+  let action: String
+  let identifier: String
+  let open: () -> Void
+
+  var body: some View {
+    let layout = typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout(spacing: 12))
+    layout {
+      Label(title, systemImage: icon)
+        .font(.karla(.headline))
+        .foregroundStyle(theme.cardForeground)
+        .accessibilityAddTraits(.isHeader)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button(action: open) {
+        Text(action)
+          .font(.karla(.subheadline).weight(.semibold))
+          .foregroundStyle(theme.pageAction)
+          .frame(minWidth: 44, minHeight: 44)
+          .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("\(action) \(title.lowercased())")
+      .accessibilityIdentifier(identifier)
+    }
+  }
+}
+
 struct ColoringPageColorsSummary: View {
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.theme) private var theme
@@ -16,9 +50,8 @@ struct ColoringPageColorsSummary: View {
     let keysFailed = keys.loadState == .failed || keys.loadState == .unavailable
     let referenceFailed = reference.loadError != nil
     VStack(alignment: .leading, spacing: 8) {
-      Text("Colors")
-        .font(.karla(.title3).weight(.semibold))
-        .accessibilityAddTraits(.isHeader)
+      PageToolRow(title: "Colors", icon: "paintpalette",
+        action: hasContent ? "Edit" : "Add", identifier: "detail.page.colors", open: open)
       if keysFailed || referenceFailed {
         AccessibleErrorLabel(message: "Couldn’t load the colors for this page.")
         Button("Try again") {
@@ -66,11 +99,6 @@ struct ColoringPageColorsSummary: View {
         }
         .frame(minHeight: 44)
       }
-      let isEmpty = !hasContent && keys.loadState == .loaded && reference.isLoaded && !referenceFailed
-      Button(isEmpty ? "Track the colors used for this page" : "Edit colors",
-        systemImage: "paintpalette", action: open)
-        .frame(minHeight: 44)
-        .accessibilityIdentifier("detail.page.colors")
     }
     .task { if keys.loadState == .idle { await keys.load() } }
     .task { if !reference.isLoaded { await reference.load() } }

@@ -6,7 +6,6 @@ struct ColoringPageDetailView: View {
   @Environment(\.connectionAvailable) private var connectionAvailable
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.theme) private var theme
 
   let page: ColoringPageRecord
@@ -70,17 +69,7 @@ struct ColoringPageDetailView: View {
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 18) {
-          CoverArtwork(
-            item: .page(page),
-            url: protectedFiles?.artworkURL(for: .page(page), thumb: ArtworkThumb.gallery),
-            maxPixelDimension: 1_200,
-            loadedAccessibilityLabel: "Page artwork"
-          )
-          .frame(maxWidth: .infinity, maxHeight: heroHeight)
-          .photoViewer(opening: coverPhoto, library: model.library, surface: .coloringPageCover)
-          .accessibilityIdentifier("detail.hero")
-
-          VStack(alignment: .leading, spacing: 6) {
+          DetailHeader(model: model, photo: coverPhoto, surface: .coloringPageCover, artworkLabel: "Page artwork") {
             if mystery.isMystery {
               mysteryTitle
                 .accessibilityAddTraits(.isHeader)
@@ -104,21 +93,21 @@ struct ColoringPageDetailView: View {
             }
             Text(subtitle)
               .accessibilityIdentifier("detail.page.subtitle")
-              .font(.karla(.body))
-              .foregroundStyle(theme.pageSecondaryForeground)
+            DetailStatusMenu<PageStatus>(
+              current: page.status, model: model, onCollectionChanged: onCollectionChanged)
+              .disabled(hasMediumRecovery)
           }
-
-          DetailStatusMenu<PageStatus>(
-            current: page.status, model: model, onCollectionChanged: onCollectionChanged)
-            .disabled(hasMediumRecovery)
+          if let undo = model.pageStatusUndo {
+            PageStatusUndoButton(
+              pageNumber: page.pageNumber, model: model, undo: undo, onCollectionChanged: onCollectionChanged)
+              .disabled(hasMediumRecovery)
+          }
           DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
           if mystery.isMystery && !mystery.isRevealed {
             VStack(alignment: .leading, spacing: 12) {
               Label("Still a mystery", systemImage: "questionmark.square.dashed")
                 .font(.karla(.headline))
-              Text("What did it turn out to be?")
-                .fixedSize(horizontal: false, vertical: true)
               Button("Reveal") {
                 editingReveal = false
                 showingRevealAlert = true
@@ -136,37 +125,19 @@ struct ColoringPageDetailView: View {
           if showingMediumPicker {
             MediumPickerInline(picker: mediumPicker) { showingMediumPicker = false }
               .id("coloring-page-mediums")
-          } else {
-            VStack(alignment: .leading, spacing: 12) {
-              Label("Coloring mediums", systemImage: "pencil.tip")
-                .font(.karla(.headline))
-              Text(MediumNames.summary(ids: page.selectedMediumIDs, options: page.expand?.mediums ?? []))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("detail.page.mediumNames")
-              Button(hasMediumRecovery ? "Review coloring medium save" : page.selectedMediumIDs.isEmpty ? "Add coloring mediums" : "Edit coloring mediums") {
-                showingMediumPicker = true
-              }
-              .buttonStyle(.bordered)
-              .disabled((!connectionAvailable && !hasMediumRecovery) || model.isMutating || model.unresolvedWriteState != nil
-                || pendingPhoto != nil || isPreparingPhoto)
-              .accessibilityIdentifier("detail.page.mediums")
-              if !hasMediumRecovery { NeedsConnectionHint() }
-            }
           }
-
-          ColoringPageColorsSummary(keys: colorKeys, reference: colorReference) { showsColors = true }
+          DetailMetadataCard {
+            if !showingMediumPicker {
+              mediumSummary
+              Divider()
+            }
+            ColoringPageColorsSummary(keys: colorKeys, reference: colorReference) { showsColors = true }
+              .padding(.vertical, 6)
+          }
 
           VStack(alignment: .leading, spacing: 12) {
             photoHeader
-
-            if photos.isEmpty {
-              ContentUnavailableView(
-                "No page photos",
-                systemImage: "photo.on.rectangle",
-                description: Text("Add the first photo of this page.")
-              )
-              .frame(maxWidth: .infinity)
-            } else {
+            if !photos.isEmpty {
               DetailPhotoGallery(photos: photos, actions: galleryPhotoActions)
             }
 
@@ -505,6 +476,27 @@ struct ColoringPageDetailView: View {
     )
   }
 
+  private var mediumSummary: some View {
+    let isEmpty = page.selectedMediumIDs.isEmpty
+    let action = hasMediumRecovery ? "Review" : isEmpty ? "Add" : "Edit"
+    return VStack(alignment: .leading, spacing: 4) {
+      PageToolRow(title: "Coloring mediums", icon: "pencil.tip", action: action, identifier: "detail.page.mediums") {
+        showingMediumPicker = true
+      }
+      .disabled((!connectionAvailable && !hasMediumRecovery) || model.isMutating
+        || model.unresolvedWriteState != nil || pendingPhoto != nil || isPreparingPhoto)
+      if !isEmpty {
+        Text(MediumNames.summary(ids: page.selectedMediumIDs, options: page.expand?.mediums ?? []))
+          .font(.karla(.subheadline))
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("detail.page.mediumNames")
+      }
+      if !hasMediumRecovery { NeedsConnectionHint() }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.vertical, 6)
+  }
+
   private var photoHeader: some View {
     let layout =
       dynamicTypeSize.isAccessibilitySize
@@ -521,17 +513,21 @@ struct ColoringPageDetailView: View {
       if pendingPhoto == nil {
         VStack(alignment: .trailing, spacing: 2) {
           PhotosPicker(selection: $selectedItem, matching: .images) {
-            Label("Add photo", systemImage: "plus")
+            Label("Add photo", systemImage: "plus.circle")
               .frame(minHeight: 44)
               .contentShape(.rect)
           }
-          .buttonStyle(.bordered)
+          .buttonStyle(.plain)
+          .font(.karla(.subheadline).weight(.semibold))
+          .foregroundStyle(theme.pageAction)
           .disabled(isPreparingPhoto || model.isMutating || model.unresolvedWriteState != nil || !connectionAvailable || hasMediumRecovery)
           .accessibilityIdentifier("detail.page.addPhoto")
           if UIImagePickerController.isSourceTypeAvailable(.camera) {
             Button("Take Photo", systemImage: "camera") { isTakingPhoto = true }
               .frame(minHeight: 44)
-              .buttonStyle(.bordered)
+              .buttonStyle(.plain)
+              .font(.karla(.subheadline).weight(.semibold))
+              .foregroundStyle(theme.pageAction)
               .accessibilityLabel("Take page photo")
               .disabled(isPreparingPhoto || model.isMutating || model.unresolvedWriteState != nil || !connectionAvailable || hasMediumRecovery)
           }
@@ -539,10 +535,6 @@ struct ColoringPageDetailView: View {
         }
       }
     }
-  }
-
-  private var heroHeight: CGFloat {
-    horizontalSizeClass == .regular ? 360 : 250
   }
 
   private var pagePhotoSubjectSuffix: String {
@@ -612,5 +604,29 @@ struct ColoringPageDetailView: View {
     } else {
       model.clearPhotoError()
     }
+  }
+}
+
+struct PageStatusUndoButton: View {
+  @Environment(\.theme) private var theme
+  let pageNumber: Int
+  let model: LibraryItemDetailModel
+  let undo: PageStatusUndo
+  let onCollectionChanged: @MainActor @Sendable () async -> Void
+
+  var body: some View {
+    Button {
+      Task {
+        if await model.undoPageStatus(undo) { await onCollectionChanged() }
+      }
+    } label: {
+      Label("Undo page \(pageNumber) status change", systemImage: "arrow.uturn.backward")
+        .font(.karla(.subheadline).weight(.semibold))
+        .frame(minHeight: 44)
+    }
+    .foregroundStyle(theme.pageAction)
+    .disabled(model.isMutating || model.unresolvedWriteState != nil)
+    .accessibilityHint("Restore \(undo.previousStatus.label)")
+    .accessibilityIdentifier("detail.page.undoStatus")
   }
 }

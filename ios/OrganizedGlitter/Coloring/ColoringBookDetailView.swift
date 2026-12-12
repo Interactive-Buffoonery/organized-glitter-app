@@ -7,6 +7,8 @@ struct ColoringBookDetailView: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.theme) private var theme
 
+  @State private var editedPage: LibraryItemDetailModel?
+
   let book: ColoringBookRecord
   let model: LibraryItemDetailModel
   @Binding var logEditor: LibraryItemDetailModel?
@@ -20,7 +22,10 @@ struct ColoringBookDetailView: View {
 
         DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
-        pagesHeader
+        VStack(alignment: .leading, spacing: 6) {
+          pagesHeader
+          progress
+        }
 
         if dynamicTypeSize.isAccessibilitySize {
           pageFilterPicker
@@ -40,21 +45,32 @@ struct ColoringBookDetailView: View {
         } else {
           LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
             ForEach(model.bookPages) { page in
-              NavigationLink {
-                LibraryItemDetailDestination(
-                  item: .page(page),
-                  library: model.library,
-                  logEditor: $logEditor,
-                  onCollectionChanged: {
-                    model.needsBookPageRefresh = true
-                    await onCollectionChanged()
-                  }
-                )
-              } label: {
-                ColoringBookPageCard(page: page, isMystery: model.library.isMysteryBook(page.book))
+              VStack(spacing: 4) {
+                NavigationLink {
+                  LibraryItemDetailDestination(
+                    item: .page(page),
+                    library: model.library,
+                    logEditor: $logEditor,
+                    onCollectionChanged: {
+                      model.needsBookPageRefresh = true
+                      await onCollectionChanged()
+                    }
+                  )
+                } label: {
+                  ColoringBookPageCard(page: page, isMystery: model.library.isMysteryBook(page.book))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("detail.book.page.\(page.id)")
+                DetailStatusPicker<PageStatus>(
+                  current: page.status, kind: .page, hasDate: page.completedAt?.nonEmpty != nil,
+                  isDisabled: editedPage?.isMutating == true || model.isMutating
+                    || model.library.mediumAttempts.contains { $0.pageID == page.id }
+                    || model.library.photoReviewRequired(id: page.id),
+                  pageNumber: page.pageNumber
+                ) { status in
+                  changeStatus(of: page, to: status)
+                }
               }
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("detail.book.page.\(page.id)")
             }
           }
           .accessibilityIdentifier("detail.book.pages")
@@ -116,22 +132,42 @@ struct ColoringBookDetailView: View {
       theme.themedBackground.ignoresSafeArea()
     }
     .refreshable { await model.refresh() }
+    .safeAreaInset(edge: .bottom) {
+      if let editedPage, case .page(let page) = editedPage.item,
+        editedPage.pageStatusUndo != nil || editedPage.editErrorMessage != nil {
+        HStack(spacing: 8) {
+          if let error = editedPage.editErrorMessage {
+            AccessibleErrorLabel(message: error)
+          } else if let undo = editedPage.pageStatusUndo {
+            PageStatusUndoButton(
+              pageNumber: page.pageNumber, model: editedPage,
+              undo: undo, onCollectionChanged: onCollectionChanged)
+          }
+          Spacer(minLength: 4)
+          Button { self.editedPage = nil } label: {
+            Image(systemName: "xmark").frame(width: 44, height: 44)
+          }
+          .accessibilityLabel("Dismiss page status message")
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 760)
+        .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        .padding(.horizontal, 16)
+      }
+    }
+  }
+
+  private func changeStatus(of page: ColoringPageRecord, to status: String) {
+    guard editedPage?.isMutating != true else { return }
+    let detail = LibraryItemDetailModel(item: .page(page), library: model.library)
+    editedPage = detail
+    Task {
+      if await detail.setStatus(status) { await onCollectionChanged() }
+    }
   }
 
   private var bookHeader: some View {
-    VStack(spacing: 8) {
-      CoverArtwork(
-        item: .book(book),
-        url: protectedFiles?.artworkURL(for: .book(book)),
-        maxPixelDimension: 900,
-        loadedAccessibilityLabel: "Book cover"
-      )
-      .frame(width: horizontalSizeClass == .regular ? 240 : 184)
-      .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
-      .padding(.bottom, 8)
-      .photoViewer(opening: coverPhoto, library: model.library, surface: .coloringBookCover)
-      .accessibilityIdentifier("detail.hero")
-
+    DetailHeader(model: model, photo: coverPhoto, surface: .coloringBookCover, artworkLabel: "Book cover") {
       DetailInlineTitle(
         value: book.title, field: "title", label: "Title", model: model,
         onCollectionChanged: onCollectionChanged)
@@ -141,21 +177,17 @@ struct ColoringBookDetailView: View {
       }
       DetailStatusMenu<BookStatus>(
         current: book.status, model: model, onCollectionChanged: onCollectionChanged)
-      .padding(.top, 4)
-      Text("\(book.completedPages ?? 0) of \(book.totalPages) pages")
-        .font(.karla(.subheadline))
-        .foregroundStyle(theme.pageSecondaryForeground)
-        .padding(.top, 8)
-      ProgressView(
-        value: Double(min(max(book.completedPages ?? 0, 0), book.totalPages)),
-        total: Double(max(book.totalPages, 1))
-      )
-      .frame(maxWidth: 240)
-      .accessibilityLabel("Book completion")
-      .accessibilityValue("\(book.completedPages ?? 0) of \(book.totalPages) pages")
     }
-    .multilineTextAlignment(.center)
-    .frame(maxWidth: .infinity)
+  }
+
+  private var progress: some View {
+    ProgressView(
+      value: Double(max(0, min(book.completedPages ?? 0, book.totalPages))),
+      total: Double(max(book.totalPages, 1))
+    )
+    .tint(theme.pageAction)
+    .accessibilityLabel("Book completion")
+    .accessibilityValue("\(book.completedPages ?? 0) of \(book.totalPages) pages")
   }
 
   private var credits: String? {
@@ -225,10 +257,20 @@ struct ColoringBookDetailView: View {
   }
 
   private var pagesTitle: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) { pageCounts }
+      VStack(alignment: .leading, spacing: 3) { pageCounts }
+    }
+  }
+
+  @ViewBuilder private var pageCounts: some View {
     Text("Pages")
       .font(.karla(.title3).weight(.semibold))
       .foregroundStyle(theme.foreground)
       .accessibilityAddTraits(.isHeader)
+    Text("\(book.completedPages ?? 0) of \(book.totalPages) colored")
+      .font(.karla(.subheadline).monospacedDigit())
+      .foregroundStyle(theme.pageSecondaryForeground)
   }
 
   private var editPageCountButton: some View {
@@ -247,11 +289,10 @@ struct ColoringBookDetailView: View {
   }
 }
 
-/// A contact-sheet cell: the page, its number, and a status glyph.
+/// The page link and its status picker are separate tap targets.
 private struct ColoringBookPageCard: View {
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.theme) private var theme
-  @Environment(\.colorScheme) private var colorScheme
 
   let page: ColoringPageRecord
   let isMystery: Bool
@@ -274,11 +315,6 @@ private struct ColoringBookPageCard: View {
       Text("Page \(page.pageNumber)")
         .font(.karla(.caption).weight(.semibold))
         .foregroundStyle(theme.pageSecondaryForeground)
-      Label(PageStatus.label(for: page.status), systemImage: PageStatus.systemImage(for: page.status))
-        .labelStyle(.titleAndIcon)
-        .font(.karla(.caption))
-        .foregroundStyle(DetailStatusAppearance.palette(for: page.status, colorScheme: colorScheme).foreground)
-        .fixedSize(horizontal: false, vertical: true)
     }
     .frame(maxWidth: .infinity)
     .contentShape(.rect)

@@ -4,8 +4,6 @@ import UIKit
 
 struct DiamondProjectDetailView: View {
   @Environment(\.protectedFiles) private var protectedFiles
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.theme) private var theme
 
   let project: DiamondProjectRecord
@@ -20,7 +18,7 @@ struct DiamondProjectDetailView: View {
     let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
     ScrollViewReader { proxy in
       ScrollView {
-        VStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: 20) {
           header
           DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
@@ -114,24 +112,13 @@ struct DiamondProjectDetailView: View {
       .background {
         theme.themedBackground.ignoresSafeArea()
       }
+      .defaultScrollAnchor(.top, for: .initialOffset)
       .refreshable { await model.refresh() }
     }
   }
 
   private var header: some View {
-    VStack(spacing: 8) {
-      CoverArtwork(
-        item: .diamond(project),
-        url: protectedFiles?.artworkURL(for: .diamond(project)),
-        maxPixelDimension: 1_200,
-        loadedAccessibilityLabel: "Project artwork"
-      )
-      .frame(width: horizontalSizeClass == .regular ? 300 : 204)
-      .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
-      .padding(.bottom, 8)
-      .photoViewer(opening: coverPhoto, library: model.library, surface: .projectCover)
-      .accessibilityIdentifier("detail.hero")
-
+    DetailHeader(model: model, photo: coverPhoto, surface: .projectCover, artworkLabel: "Project artwork") {
       DetailInlineTitle(
         value: project.title, field: "title", label: "Title", model: model,
         onCollectionChanged: onCollectionChanged)
@@ -141,11 +128,8 @@ struct DiamondProjectDetailView: View {
       }
       DetailStatusMenu<DiamondStatus>(
         current: project.status, model: model, onCollectionChanged: onCollectionChanged)
-      .padding(.top, 4)
       CoverAlbumLink(projectID: project.id, library: model.library)
     }
-    .multilineTextAlignment(.center)
-    .frame(maxWidth: .infinity)
   }
 
   private var specs: [DetailSpec] {
