@@ -529,6 +529,18 @@ struct LibraryView: View {
           .frame(minHeight: 280)
       } else if viewMode == .table {
         libraryTable
+      } else if pairsShortShelves {
+        let column = GridItem(.flexible(), spacing: 28, alignment: .topLeading)
+        LazyVGrid(columns: [column, column], alignment: .leading, spacing: 24) {
+          ForEach(model.shelves) { shelf in
+            VStack(alignment: .leading, spacing: 12) {
+              shelfHeader(shelf)
+              LazyVGrid(columns: galleryColumns, alignment: .leading) {
+                ForEach(shelf.items, content: galleryItem)
+              }
+            }
+          }
+        }
       } else {
         LazyVGrid(columns: galleryColumns, alignment: .leading, spacing: viewMode == .list ? 8 : 14) {
           listingRows(content: galleryItem)
@@ -790,6 +802,17 @@ struct LibraryView: View {
         .font(.karla(.subheadline).weight(.semibold))
         .fixedSize(horizontal: false, vertical: true)
     }
+  }
+
+  private var pairsShortShelves: Bool {
+    guard horizontalSizeClass == .regular, contentWidth >= 720, dynamicTypeSize <= .large,
+      viewMode == .covers || viewMode == .compact,
+      model.isShelved, model.shelfCounts.count > 1 else { return false }
+    // Use the full counts so loading another page never rearranges the shelves.
+    let halfWidth = (contentWidth - 28) / 2
+    let minimum: CGFloat = viewMode == .covers ? 160 : 100
+    let capacity = Int((halfWidth + 14) / (minimum + 14))
+    return model.shelfCounts.values.allSatisfy { $0 <= capacity }
   }
 
   private var galleryColumns: [GridItem] {

@@ -278,7 +278,7 @@ struct OverviewView: View {
   private var greeting: some View {
     HStack(alignment: .center, spacing: 20) {
       VStack(alignment: .leading, spacing: 1) {
-        Text("Welcome back")
+        Text(isNewLibrary ? "Welcome" : "Welcome back")
           .font(.caveat(size: 42))
           .foregroundStyle(theme.foreground)
           .accessibilityAddTraits(.isHeader)
@@ -644,12 +644,18 @@ struct OverviewView: View {
         .font(.karla(.title2).weight(.bold))
         .accessibilityAddTraits(.isHeader)
       if isNewLibrary {
-        if verticals.diamondPainting {
-          firstItemButton("Add a diamond painting", target: .diamond, icon: LibrarySection.diamonds.systemImage)
+        let layout = usesColumns
+          ? AnyLayout(HStackLayout(spacing: 14))
+          : AnyLayout(VStackLayout(spacing: 12))
+        layout {
+          if verticals.diamondPainting {
+            firstItemButton("Add a diamond painting", target: .diamond, icon: LibrarySection.diamonds.systemImage)
+          }
+          if verticals.coloringBooks {
+            firstItemButton("Add a coloring book", target: .book, icon: LibrarySection.books.systemImage)
+          }
         }
-        if verticals.coloringBooks {
-          firstItemButton("Add a coloring book", target: .book, icon: LibrarySection.books.systemImage)
-        }
+        .frame(maxWidth: 600)
       }
       if let request = stashRequest {
         Button("Browse your stash") { onLibraryRequest(request) }
