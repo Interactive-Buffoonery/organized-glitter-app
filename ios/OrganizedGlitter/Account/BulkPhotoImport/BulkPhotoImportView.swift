@@ -85,13 +85,18 @@ struct BulkPhotoImportView: View {
             }
           }
         } header: {
-          Text("\(model.rows.count) photos ready for review")
+          let count = model.rows.count
+          if model.hasResult {
+            Text(count == 1 ? "Photo details" : "Photo details (\(count))")
+          } else {
+            Text(count == 1 ? "Review 1 photo" : "Review \(count) photos")
+          }
         }
       }
     }
     .navigationTitle("Import photos")
     .safeAreaInset(edge: .bottom) {
-      if !model.rows.isEmpty {
+      if model.rows.contains(where: { $0.source.inputIssue == nil && isEditable($0) }) {
         let count = model.selectedCount
         Button {
           work = Work(action: .importPhotos)
