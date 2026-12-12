@@ -159,7 +159,7 @@ struct ColoringBookDetailView: View {
       guard let changedPageID else { return }
       self.changedPageID = nil
       if model.revealBookPageIfFilteredOut(changedPageID) {
-        proxy.scrollTo(changedPageID, anchor: .center)
+        jumpTarget = changedPageID
       }
     }
     .onChange(of: jumpTarget) { _, id in

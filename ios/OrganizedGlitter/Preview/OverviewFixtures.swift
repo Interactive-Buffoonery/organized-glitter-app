@@ -515,7 +515,7 @@
           for index in pages.count..<30 {
             pages.append([
               "id": "design-page-\(index)", "book": "design-book-0",
-              "page_number": index + 1, "status": "not_started", "photos": [],
+              "page_number": index + 1, "status": index == 25 ? "in_progress" : "not_started", "photos": [],
               "mediums": [] as [String],
               "created": "2026-09-01", "updated": "2026-09-19 12:08:00",
               "expand": ["book": firstBook],

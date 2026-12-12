@@ -85,7 +85,7 @@ final class NativeRefinementUITests: XCTestCase {
   }
 
   func testReturningToABookKeepsTheNewlyCompletedPageInView() throws {
-    let app = launchFixture()
+    let app = launchFixture(scenario: "many-pages")
     openLibrary(app)
     selectCraft("Coloring", in: app)
     openCard(named: "Smithsonian Libraries Coloring Pages, Volume 2", in: app)
@@ -93,7 +93,7 @@ final class NativeRefinementUITests: XCTestCase {
     let inProgress = filters.buttons["In progress"]
     guard inProgress.waitForExistence(timeout: 5) else { return XCTFail("Missing page filters") }
     inProgress.tap()
-    let page = element("detail.book.page.design-page-0", in: app)
+    let page = element("detail.book.page.design-page-25", in: app)
     XCTAssertTrue(element("detail.book.page.design-page-1", in: app).waitForNonExistence(timeout: 5))
     makeHittable(page, in: app)
     page.tap()
@@ -107,10 +107,11 @@ final class NativeRefinementUITests: XCTestCase {
     app.navigationBars.buttons.element(boundBy: 0).tap()
 
     XCTAssertTrue(filters.waitForExistence(timeout: 5))
+    guard page.waitForExistence(timeout: 5) else { return XCTFail("Page 26 was not loaded on return") }
+    XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 5))
     try capture("book-return")
-    XCTAssertTrue(page.waitForExistence(timeout: 5))
     XCTAssertTrue(filters.buttons["All"].isSelected)
-    XCTAssertEqual(button("detail.book.pageStatus.1", in: app).value as? String, "Completed")
+    XCTAssertEqual(button("detail.book.pageStatus.26", in: app).value as? String, "Completed")
   }
 
   func testBookHistoryOpensItsPageAndReturnsToTheSameGrid() throws {
