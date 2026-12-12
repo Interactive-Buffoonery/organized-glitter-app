@@ -80,6 +80,8 @@ screen backgrounds. The Shelf redesign (Option B in
   Group progress entries by month. Put the day and weekday above each note
   on compact screens and beside it on wide screens. Put captions directly
   under their photos and text-only notes on the page, separated by thin rules.
+  Offer Show more after six lines for text-only entries over 280 characters.
+  Keep photo captions visible in full.
   Show a known width or height even if the other measurement is missing.
   Keep the color count visible when the diamond count is unknown.
   Kit and book details separate the source link from the company or

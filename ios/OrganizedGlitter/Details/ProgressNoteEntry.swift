@@ -33,6 +33,7 @@ struct ProgressNoteEntry: View {
   private var isEditing: Bool { editingNote != nil }
 
   @State private var rowHeight: CGFloat = 0
+  @State private var expanded = false
 
   private var wide: Bool { width == .regular && typeSize < .xxLarge }
 
@@ -116,12 +117,16 @@ struct ProgressNoteEntry: View {
     }
   }
 
+  private var captionSource: String? {
+    note.content.projectNoteSource.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+  }
+
   @ViewBuilder
   private var content: some View {
     if photoURL != nil && !isEditing {
       VStack(alignment: .leading, spacing: 0) {
         photoButton
-        if note.content.nonEmpty != nil || errorMessage != nil {
+        if captionSource != nil || errorMessage != nil {
           VStack(alignment: .leading, spacing: 8) { caption }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,12 +209,28 @@ struct ProgressNoteEntry: View {
         .disabled(isSaving || actionsDisabled || !canSave)
         .accessibilityIdentifier("progressNote.save")
       }
-    } else if let content = note.content.nonEmpty {
-      Text(FormattedNoteField.render(content.projectNoteSource))
-        .font(.karla(!embeddedInJournal && photoURL == nil ? .title3 : .body))
+    } else if let source = captionSource {
+      let text = FormattedNoteField.render(source)
+      let textOnly = !embeddedInJournal && photoURL == nil
+      let canExpand = textOnly && text.characters.count > 280
+      Text(text)
+        .font(.karla(textOnly ? .title3 : .body))
         .foregroundStyle(theme.foreground)
+        .lineLimit(canExpand && !expanded ? 6 : nil)
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("progressNote.caption")
+      if canExpand {
+        Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
+          .font(.karla(.subheadline).weight(.semibold))
+          .foregroundStyle(theme.pageAction)
+          .frame(minHeight: 44)
+          .accessibilityIdentifier("progressNote.expand.\(note.recordID)")
+      }
+    } else if photoURL == nil && !embeddedInJournal {
+      Text("Logged progress")
+        .font(.karla(.subheadline))
+        .foregroundStyle(theme.pageSecondaryForeground)
     }
 
     if let errorMessage {
@@ -254,7 +275,7 @@ struct ProgressNoteEntry: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: embeddedInJournal ? maxPhotoHeight : (wide ? 620 : 510))
-    .background(theme.muted.opacity(0.45))
+    .background(!embeddedInJournal && captionSource != nil ? theme.card : theme.muted.opacity(0.45))
     .clipShape(.rect(cornerRadius: embeddedInJournal || isEditing ? Theme.Radius.medium : 0))
     .contentShape(.rect)
   }
