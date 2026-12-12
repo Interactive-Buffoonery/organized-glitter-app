@@ -583,6 +583,7 @@ struct ProgressNoteEditor: View {
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
   @State private var date: String?
+  @State private var openedDay: String?
   @State private var content: String
   @State private var isTakingPhoto = false
   @State private var cameraImage: UIImage?
@@ -603,8 +604,8 @@ struct ProgressNoteEditor: View {
   }
 
   private var hasUnsavedChanges: Bool {
-    model.unresolvedWriteState == nil
-      && (content != model.initialNoteContent || processedPhoto != nil || isPreparingPhoto)
+    content != model.initialNoteContent || (openedDay != nil && selectedDay != openedDay)
+      || processedPhoto != nil || isPreparingPhoto
   }
 
   var body: some View {
@@ -617,7 +618,12 @@ struct ProgressNoteEditor: View {
           Section("Progress") {
             DatePicker("Date", selection: pickerDate, displayedComponents: .date)
               .environment(\.calendar, Calendar(identifier: .gregorian))
-              .onAppear { if date == nil { date = selectedDay } }
+              .onAppear {
+                if openedDay == nil {
+                  openedDay = selectedDay
+                  date = openedDay
+                }
+              }
             FormattedNoteField(title: "Caption (optional)", text: $content)
             Text("Add a photo, a caption, or both.")
               .font(.karla(.footnote))

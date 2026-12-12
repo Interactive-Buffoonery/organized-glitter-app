@@ -242,6 +242,31 @@ final class NativeRefinementUITests: XCTestCase {
     }
   }
 
+  func testSwipingDownOnANoteAsksBeforeDroppingTheDraft() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPad uses a side inspector.")
+    let app = launchFixture()
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    let add = button("detail.progress.addNote", in: app)
+    makeHittable(add, in: app)
+    add.tap()
+    let editor = app.navigationBars["Log progress"]
+    let caption = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "placeholderValue == %@", "Caption (optional)")).firstMatch
+    guard caption.waitForExistence(timeout: 5) else { return XCTFail("Missing note editor") }
+    caption.tap()
+    caption.typeText("Working on the petals")
+    let start = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 330)))
+    let keep = app.alerts.buttons["Keep editing"]
+    guard keep.waitForExistence(timeout: 5) else { return XCTFail("Missing discard confirmation after swipe") }
+    keep.tap()
+    XCTAssertEqual(caption.value as? String, "Working on the petals")
+    editor.buttons["Cancel"].tap()
+    app.alerts.buttons["Discard changes"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+  }
+
   func testCancelKeepsTheProjectDraftUntilDiscardIsConfirmed() {
     let app = launchFixture()
     openLibrary(app)

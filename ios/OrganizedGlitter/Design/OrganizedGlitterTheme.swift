@@ -171,19 +171,98 @@ private struct EditorCancellation: ViewModifier {
   func body(content: Content) -> some View {
     content
       .interactiveDismissDisabled(isSaving || hasChanges)
+      .background {
+        EditorDismissAttempt {
+          if hasChanges && !isSaving { confirmingDiscard = true }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+      }
+      .accessibilityAction(.escape, requestDismissal)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") {
-            if hasChanges { confirmingDiscard = true }
-            else { dismiss() }
-          }
-          .disabled(isSaving)
-          .alert("Discard unsaved changes?", isPresented: $confirmingDiscard) {
-            Button("Keep editing", role: .cancel) {}
-            Button("Discard changes", role: .destructive) { dismiss() }
-          }
+          Button("Cancel", action: requestDismissal)
+            .disabled(isSaving)
         }
       }
+      .alert("Discard unsaved changes?", isPresented: $confirmingDiscard) {
+        Button("Keep editing", role: .cancel) {}
+        Button("Discard changes", role: .destructive) {
+          if !isSaving { dismiss() }
+        }
+      }
+  }
+
+  private func requestDismissal() {
+    guard !isSaving else { return }
+    if hasChanges { confirmingDiscard = true }
+    else { dismiss() }
+  }
+}
+
+/// Compact inspectors are sheets. SwiftUI blocks a swipe but only UIKit reports the attempt.
+private struct EditorDismissAttempt: UIViewControllerRepresentable {
+  let onAttempt: @MainActor () -> Void
+
+  func makeUIViewController(context: Context) -> Observer { Observer() }
+
+  func updateUIViewController(_ observer: Observer, context: Context) {
+    observer.listener.onAttempt = onAttempt
+    observer.observeSheet()
+  }
+
+  static func dismantleUIViewController(_ observer: Observer, coordinator: ()) {
+    observer.stopObserving()
+  }
+
+  final class Observer: UIViewController {
+    let listener = Listener()
+    private weak var sheet: UISheetPresentationController?
+
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      observeSheet()
+    }
+
+    func observeSheet() {
+      guard viewIfLoaded?.window != nil else { return }
+      var host: UIViewController = self
+      while let parent = host.parent { host = parent }
+      guard host.presentingViewController != nil, let presentation = host.sheetPresentationController else {
+        stopObserving()
+        return
+      }
+      guard presentation.delegate !== listener else { return }
+      stopObserving()
+      sheet = presentation
+      listener.original = presentation.delegate
+      presentation.delegate = listener
+    }
+
+    func stopObserving() {
+      if sheet?.delegate === listener { sheet?.delegate = listener.original }
+      sheet = nil
+      listener.original = nil
+    }
+  }
+
+  // Keep SwiftUI in charge of adaptation, detents and completed dismissals.
+  nonisolated final class Listener: NSObject, UISheetPresentationControllerDelegate {
+    weak var original: (any UISheetPresentationControllerDelegate)?
+    @MainActor var onAttempt: () -> Void = {}
+
+    override func responds(to selector: Selector!) -> Bool {
+      super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+      original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+    }
+
+    @MainActor func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
+      original?.presentationControllerDidAttemptToDismiss?(presentationController)
+      onAttempt()
+    }
   }
 }
 
