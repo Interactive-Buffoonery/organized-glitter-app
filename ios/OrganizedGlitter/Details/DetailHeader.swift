@@ -327,7 +327,6 @@ struct DetailSpecStrip: View {
           }
         }
       }
-      .accessibilityIdentifier("detail.specs")
     } else {
       HStack(alignment: .top, spacing: 0) {
         ForEach(Array(specs.enumerated()), id: \.element.id) { index, spec in
@@ -345,7 +344,6 @@ struct DetailSpecStrip: View {
       .overlay(alignment: .top) { Divider() }
       .overlay(alignment: .bottom) { Divider() }
       .accessibilityElement(children: .contain)
-      .accessibilityIdentifier("detail.specs")
     }
   }
 

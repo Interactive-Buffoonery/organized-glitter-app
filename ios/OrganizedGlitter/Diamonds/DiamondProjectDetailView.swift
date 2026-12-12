@@ -16,16 +16,41 @@ struct DiamondProjectDetailView: View {
     let startedDate = project.dateStarted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
     let completedDate = project.dateCompleted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
     let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
+    let status = DiamondStatus(rawValue: project.status)
+    let showsStart = status == .progress || status == .onhold
+    let showsFinish = status == .completed
+    let startRow = DetailDateRow(
+      label: "Started",
+      value: project.dateStarted,
+      isDisabled: model.isMutating || model.unresolvedWriteState != nil,
+      minimumDate: purchasedDate,
+      maximumDate: min(completedDate ?? today, today)
+    ) { date in
+      save { await model.setDate("date_started", to: date) }
+    }
+    let finishRow = DetailDateRow(
+      label: "Completed",
+      value: project.dateCompleted,
+      isDisabled: model.isMutating || model.unresolvedWriteState != nil,
+      minimumDate: startedDate,
+      maximumDate: today
+    ) { date in
+      save { await model.setDate("date_completed", to: date) }
+    }
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 20) {
           header
           DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
-          if !specs.isEmpty {
+          VStack(alignment: .leading, spacing: 0) {
+            if showsStart { startRow }
+            if showsFinish { finishRow }
             DetailSpecStrip(
               specs: specs, isDisabled: model.isMutating || model.unresolvedWriteState != nil)
           }
+          .accessibilityElement(children: .contain)
+          .accessibilityIdentifier("detail.specs")
 
           ProgressNotesSection(
             model: model, onCollectionChanged: onCollectionChanged,
@@ -57,24 +82,8 @@ struct DiamondProjectDetailView: View {
               ) { date in
                 save { await model.setDate("date_received", to: date) }
               }
-              DetailDateRow(
-                label: "Started",
-                value: project.dateStarted,
-                isDisabled: model.isMutating || model.unresolvedWriteState != nil,
-                minimumDate: purchasedDate,
-                maximumDate: min(completedDate ?? today, today)
-              ) { date in
-                save { await model.setDate("date_started", to: date) }
-              }
-              DetailDateRow(
-                label: "Completed",
-                value: project.dateCompleted,
-                isDisabled: model.isMutating || model.unresolvedWriteState != nil,
-                minimumDate: startedDate,
-                maximumDate: today
-              ) { date in
-                save { await model.setDate("date_completed", to: date) }
-              }
+              if !showsStart { startRow }
+              if !showsFinish { finishRow }
               if !project.tags.isEmpty {
                 DetailMetadataRow(label: "Tags", value: project.tags.map(\.name).formatted(.list(type: .and)))
               }
@@ -179,9 +188,6 @@ struct DiamondProjectDetailView: View {
           value: Int(total).formatted(.number.notation(.compactName).precision(.significantDigits(1...3))),
           caption: colors,
           accessibilityValue: [Int(total).formatted(), colors].compactMap { $0 }.joined(separator: ", ")))
-    }
-    if let day = project.dateStarted.flatMap({ DetailDateOnly.monthDay($0) }) {
-      specs.append(DetailSpec(title: "Started", value: day, caption: nil, accessibilityValue: day))
     }
     return specs
   }
