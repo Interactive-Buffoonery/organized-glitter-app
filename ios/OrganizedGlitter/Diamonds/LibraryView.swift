@@ -244,8 +244,12 @@ struct LibraryView: View {
             }
           }
         } label: {
-          Text(selection.wrappedValue.pickerTitle)
-            .fixedSize(horizontal: false, vertical: true)
+          HStack(spacing: 8) {
+            Text(selection.wrappedValue.pickerTitle)
+              .fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "chevron.down")
+              .font(.caption.weight(.semibold))
+          }
         }
         .buttonStyle(QuietActionStyle())
         .accessibilityLabel("Craft")
@@ -437,7 +441,7 @@ struct LibraryView: View {
         }
       }
     } label: {
-      HStack(alignment: .firstTextBaseline, spacing: 4) {
+      HStack(alignment: .firstTextBaseline, spacing: dynamicTypeSize.isAccessibilitySize ? 10 : 4) {
         Text(title)
         Text(count, format: .number)
           .monospacedDigit()
