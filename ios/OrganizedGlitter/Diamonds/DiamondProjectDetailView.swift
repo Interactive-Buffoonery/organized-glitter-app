@@ -12,7 +12,6 @@ struct DiamondProjectDetailView: View {
   let model: LibraryItemDetailModel
   @Binding var logEditor: LibraryItemDetailModel?
   let onCollectionChanged: @MainActor @Sendable () async -> Void
-  @State private var album: [String]?
 
   var body: some View {
     let purchasedDate = project.datePurchased.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
@@ -23,9 +22,6 @@ struct DiamondProjectDetailView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           header
-          if album != nil {
-            CoverAlbumSection(projectID: project.id, library: model.library, album: $album)
-          }
           DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
           if !specs.isEmpty {
@@ -135,9 +131,6 @@ struct DiamondProjectDetailView: View {
       .padding(.bottom, 8)
       .photoViewer(opening: coverPhoto, library: model.library, surface: .projectCover)
       .accessibilityIdentifier("detail.hero")
-      .task(id: project.image) {
-        album = try? await model.library.coverAlbum(projectID: project.id).album
-      }
 
       DetailInlineTitle(
         value: project.title, field: "title", label: "Title", model: model,
@@ -149,6 +142,7 @@ struct DiamondProjectDetailView: View {
       DetailStatusMenu<DiamondStatus>(
         current: project.status, model: model, onCollectionChanged: onCollectionChanged)
       .padding(.top, 4)
+      CoverAlbumLink(projectID: project.id, library: model.library)
     }
     .multilineTextAlignment(.center)
     .frame(maxWidth: .infinity)
