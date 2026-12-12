@@ -301,8 +301,8 @@ struct LibraryView: View {
             Spacer(minLength: 0)
             viewModePicker()
           }
-          HStack(spacing: 4) {
-            filterMenus(compact: true)
+          HStack(spacing: 0) {
+            HStack(spacing: 8) { filterMenus(compact: true) }
             Spacer(minLength: 0)
             viewModePicker()
           }
