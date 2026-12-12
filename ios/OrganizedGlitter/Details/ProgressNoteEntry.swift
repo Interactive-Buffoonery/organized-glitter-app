@@ -592,6 +592,7 @@ struct ProgressNoteEditor: View {
   @State private var processedPhoto: ProcessedDetailPhoto?
   @State private var previewImage: UIImage?
   @State private var isPreparingPhoto = false
+  @State private var isSubmitting = false
   @State private var photoErrorMessage: String?
 
   init(model: LibraryItemDetailModel, initialDay: String? = nil,
@@ -602,6 +603,8 @@ struct ProgressNoteEditor: View {
     self.onCollectionChanged = onCollectionChanged
     _content = State(initialValue: model.initialNoteContent)
   }
+
+  private var isSaving: Bool { isSubmitting || model.isMutating }
 
   private var hasUnsavedChanges: Bool {
     content != model.initialNoteContent || (openedDay != nil && selectedDay != openedDay)
@@ -629,7 +632,7 @@ struct ProgressNoteEditor: View {
               .font(.karla(.footnote))
               .foregroundStyle(theme.pageSecondaryForeground)
           }
-          .disabled(model.unresolvedWriteState != nil)
+          .disabled(isSaving || model.unresolvedWriteState != nil)
 
           Section("Photo") {
             if isPreparingPhoto || previewImage != nil {
@@ -641,7 +644,7 @@ struct ProgressNoteEditor: View {
                 processedPhoto = photo
                 previewImage = UIImage(data: photo.data)
               }
-              .disabled(isPreparingPhoto || model.isMutating)
+              .disabled(isPreparingPhoto)
             }
             PhotosPicker(selection: $selectedItem, matching: .images) {
               Label(
@@ -649,16 +652,16 @@ struct ProgressNoteEditor: View {
                 systemImage: "photo.on.rectangle"
               )
             }
-            .disabled(isPreparingPhoto || model.isMutating)
+            .disabled(isPreparingPhoto)
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
               Button("Take Photo", systemImage: "camera") { isTakingPhoto = true }
                 .accessibilityLabel("Take progress photo")
-                .disabled(isPreparingPhoto || model.isMutating)
+                .disabled(isPreparingPhoto)
             }
           }
-          .disabled(model.unresolvedWriteState != nil)
+          .disabled(isSaving || model.unresolvedWriteState != nil)
 
-          if model.isMutating {
+          if isSaving {
             Section {
               ProgressView(
                 model.unresolvedWriteState == nil
@@ -688,7 +691,7 @@ struct ProgressNoteEditor: View {
       .themedScrollBackground()
       .navigationTitle("Log progress")
       .navigationBarTitleDisplayMode(.inline)
-      .editorCancellation(hasChanges: hasUnsavedChanges, isSaving: model.isMutating, dismiss: dismiss)
+      .editorCancellation(hasChanges: hasUnsavedChanges, isSaving: isSaving, dismiss: dismiss)
       .accessibilityIdentifier("detail.progress.noteEditor")
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
@@ -697,19 +700,20 @@ struct ProgressNoteEditor: View {
             Button("Refresh status") {
               Task { await refreshUploadStatus() }
             }
-            .disabled(model.isMutating)
+            .disabled(isSaving)
             .accessibilityIdentifier("detail.progress.noteRefresh")
           case .refreshed:
             Button("Back to notes") {
               Task { await model.clearUnresolvedWriteRecovery() }
               dismiss()
             }
+            .disabled(isSaving)
             .accessibilityIdentifier("detail.progress.noteReview")
           case nil:
             Button(model.noteMutationErrorMessage == nil ? "Add" : "Try again") {
               Task { await submit() }
             }
-            .disabled(!canSubmit || isPreparingPhoto || model.isMutating)
+            .disabled(!canSubmit || isPreparingPhoto || isSaving)
             .accessibilityIdentifier(
               model.noteMutationErrorMessage == nil
                 ? "detail.progress.noteSubmit" : "detail.progress.noteRetry"
@@ -806,11 +810,14 @@ struct ProgressNoteEditor: View {
   }
 
   private func submit() async {
-    guard canSubmit else { return }
+    guard canSubmit, !isPreparingPhoto, !isSaving, model.unresolvedWriteState == nil,
+      let savedDate = DetailDateOnly.date(selectedDay)
+    else { return }
+    isSubmitting = true
+    defer { isSubmitting = false }
     AccessibilityNotification.Announcement(
       processedPhoto == nil ? "Adding progress note" : "Uploading photo"
     ).post()
-    guard let savedDate = DetailDateOnly.date(selectedDay) else { return }
     if await model.addProgressNote(content: content, date: savedDate, photo: processedPhoto) {
       await onCollectionChanged()
       AccessibilityNotification.Announcement(
@@ -827,6 +834,9 @@ struct ProgressNoteEditor: View {
   }
 
   private func refreshUploadStatus() async {
+    guard !isSaving, model.unresolvedWriteState == .needsRefresh else { return }
+    isSubmitting = true
+    defer { isSubmitting = false }
     AccessibilityNotification.Announcement("Refreshing progress note status").post()
     if await model.refreshUnresolvedWriteStatus() {
       await onCollectionChanged()

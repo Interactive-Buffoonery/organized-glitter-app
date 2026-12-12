@@ -436,6 +436,7 @@ struct ColoringBookPageCountEditor: View {
           Section {
             TextField("Total pages", value: $totalPages, format: .number)
               .keyboardType(.numberPad)
+              .disabled(isSaving)
               .accessibilityIdentifier("pageCount.field")
           } header: {
             Text("Total pages")
