@@ -28,9 +28,13 @@ struct CoverAlbumState: Decodable, Equatable, Sendable {
 
 enum CoverAlbumError: Error, Equatable {
   case full
+  case unavailable
 
   var message: String {
-    "This album is full. Remove a photo before adding another."
+    switch self {
+    case .full: "This album is full. Remove a photo before adding another."
+    case .unavailable: "The current cover couldn’t be saved to the album. Your photos haven’t changed."
+    }
   }
 }
 

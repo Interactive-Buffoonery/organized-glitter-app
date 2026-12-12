@@ -48,24 +48,7 @@ struct DetailPhotoGallery: View {
               photo.id, accessibilityLabel: "Open \(photo.accessibilityLabel) full screen"
                 + (actions?.mainID == photo.id ? ", Main photo" : ""))
             .accessibilityIdentifier("detail.photo.\(photo.id)")
-            .contextMenu {
-              if let actions {
-                if actions.mainID != photo.id {
-                  Button(actions.setMainTitle, systemImage: "star") { actions.setMain(photo.id) }
-                    .disabled(!actions.isEnabled)
-                }
-                Button("Delete photo", systemImage: "trash", role: .destructive) { actions.delete(photo.id) }
-                  .disabled(!actions.isEnabled)
-              }
-            }
-            .accessibilityActions {
-              if let actions, actions.isEnabled {
-                if actions.mainID != photo.id {
-                  Button(actions.setMainTitle) { actions.setMain(photo.id) }
-                }
-                Button("Delete photo") { actions.delete(photo.id) }
-              }
-            }
+            .photoActions(actions, for: photo.id)
         }
       }
     }
@@ -84,6 +67,7 @@ struct DetailPhotoContactSheet: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
   let photos: [DetailPhoto]
+  var actions: DetailPhotoActions?
   var pendingID: String?
   var highlightedID: String?
 
@@ -96,6 +80,7 @@ struct DetailPhotoContactSheet: View {
         DetailPhotoTile(photo: photo, contentMode: .fill, maxPixelDimension: 480)
           .aspectRatio(1, contentMode: .fit)
           .photoViewerSource(photo.id, accessibilityLabel: "Open \(photo.accessibilityLabel) full screen")
+          .photoActions(actions, for: photo.id)
           .savedEntryReveal(isPending: photo.id == pendingID, isHighlighted: photo.id == highlightedID)
           .id("photo-\(photo.id)")
       }
@@ -110,6 +95,31 @@ struct DetailPhotoContactSheet: View {
 }
 
 extension View {
+  @ViewBuilder
+  fileprivate func photoActions(_ actions: DetailPhotoActions?, for id: DetailPhoto.ID) -> some View {
+    if let actions {
+      self
+        .contextMenu {
+          if actions.mainID != id {
+            Button(actions.setMainTitle, systemImage: "star") { actions.setMain(id) }
+              .disabled(!actions.isEnabled)
+          }
+          Button("Delete photo", systemImage: "trash", role: .destructive) { actions.delete(id) }
+            .disabled(!actions.isEnabled)
+        }
+        .accessibilityActions {
+          if actions.isEnabled {
+            if actions.mainID != id {
+              Button(actions.setMainTitle) { actions.setMain(id) }
+            }
+            Button("Delete photo") { actions.delete(id) }
+          }
+        }
+    } else {
+      self
+    }
+  }
+
   /// Asks before deleting the photo held in `photo`, clearing it when the alert closes.
   func photoDeleteConfirmation(
     _ photo: Binding<DetailPhoto.ID?>, isEnabled: Bool,
@@ -158,6 +168,7 @@ struct DetailPhotoTile: View {
   let photo: DetailPhoto
   let contentMode: ContentMode
   let maxPixelDimension: CGFloat
+  var cornerRadius: CGFloat = Theme.Radius.medium
 
   var body: some View {
     Color.clear
@@ -183,8 +194,8 @@ struct DetailPhotoTile: View {
         }
       }
       .background(theme.muted.opacity(0.45))
-      .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium))
-      .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.medium))
+      .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+      .contentShape(RoundedRectangle(cornerRadius: cornerRadius))
   }
 
   private func placeholder(systemImage: String) -> some View {

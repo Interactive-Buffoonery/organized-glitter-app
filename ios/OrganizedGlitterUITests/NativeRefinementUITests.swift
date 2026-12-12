@@ -59,6 +59,29 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("coloring-page-status")
   }
 
+  func testFullAlbumOffersSpaceManagementBeforeRemovingTheCover() throws {
+    let app = launchFixture(arguments: ["-fixture-full-album"])
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    let album = button("album.open", in: app)
+    guard album.waitForExistence(timeout: 5) else { return XCTFail("Missing album") }
+    album.tap()
+    XCTAssertTrue(element("album.full", in: app).waitForExistence(timeout: 5))
+    XCTAssertEqual(element("album.capacity", in: app).label, "20 of 20 photos")
+    XCTAssertFalse(button("album.add", in: app).exists)
+    try capture("kit-full-album")
+    app.navigationBars["Kit album"].buttons["Done"].tap()
+    button("detail.edit", in: app).tap()
+    let manage = button("editor.manageAlbum", in: app)
+    guard manage.waitForExistence(timeout: 5) else { return XCTFail("Missing album management") }
+    makeHittable(manage, in: app)
+    manage.tap()
+    XCTAssertTrue(app.buttons["Delete Album photo 1 of 20"].waitForExistence(timeout: 5))
+    try capture("kit-manage-album")
+    app.navigationBars["Manage photos"].buttons["Done"].tap()
+    XCTAssertTrue(manage.waitForExistence(timeout: 5))
+  }
+
   func testCapturesShellActions() throws {
     let app = launchFixture()
     XCTAssertTrue(app.buttons["create.menu"].waitForExistence(timeout: 5))

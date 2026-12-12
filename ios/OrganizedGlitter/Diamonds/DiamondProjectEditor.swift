@@ -176,6 +176,7 @@ struct DiamondProjectEditor: View {
             Section {
               Label("Album full. Make room to keep your current cover.", systemImage: "exclamationmark.circle")
               Button("Manage album") { managesAlbum = true }
+                .accessibilityIdentifier("editor.manageAlbum")
             }
           }
 
@@ -262,28 +263,12 @@ struct DiamondProjectEditor: View {
         Button("Manage album") { managesAlbum = true }
         Button("Cancel", role: .cancel) {}
       } message: {
-        Text("All 20 photos are safe. Remove one from the album to make room for the current cover, then save again.")
+        Text("All \(CoverAlbumCommand.albumLimit) photos are safe. Remove one from the album to make room for the current cover, then save again.")
       }
       .sheet(isPresented: $managesAlbum) {
         if let target = savedRecord ?? project {
-          NavigationStack {
-            ScrollView {
-              CoverAlbumSection(projectID: target.id, library: library, album: $album, managingSpace: true)
-                .padding(20)
-            }
-            .background { theme.themedBackground.ignoresSafeArea() }
-            .navigationTitle("Manage photos")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-              ToolbarItem(placement: .confirmationAction) {
-                Button("Done") { managesAlbum = false }
-              }
-            }
-            .task {
-              if let state = try? await library.coverAlbum(projectID: target.id) { album = state.album }
-            }
-          }
-          .presentationDetents([.medium, .large])
+          CoverAlbumSheet(projectID: target.id, library: library, album: $album, managingSpace: true)
+            .presentationDetents([.medium, .large])
         }
       }
       .disabled(isSaving)
@@ -320,6 +305,16 @@ struct DiamondProjectEditor: View {
     let submittedDraft = draft
     let writeBaseline = savedDraft ?? baseline
     let target = savedRecord ?? project
+    let needsAlbumSpace = switch coverChange {
+    case .replace: true
+    case .remove: keepsRemovedCover
+    case .unchanged: false
+    }
+    if needsAlbumSpace, target?.image?.nonEmpty != nil,
+      let album, album.count >= CoverAlbumCommand.albumLimit {
+      showsFullAlert = true
+      return
+    }
     let write = DiamondProjectWrite.make(
       userID: userID, baseline: writeBaseline, draft: submittedDraft,
       isCreate: target == nil)
@@ -375,6 +370,9 @@ struct DiamondProjectEditor: View {
           coverChange = .unchanged
         } catch CoverAlbumError.full {
           showsFullAlert = true
+          return
+        } catch CoverAlbumError.unavailable {
+          errorMessage = CoverAlbumError.unavailable.message
           return
         } catch APIError.conflict {
           errorMessage = "The cover changed on another device. Reopen this project to see the latest photo."

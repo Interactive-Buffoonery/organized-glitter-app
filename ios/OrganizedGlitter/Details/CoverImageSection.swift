@@ -68,11 +68,12 @@ struct CoverImageSection: View {
           change = .replace(photo)
         }
       }
+      let pickerTitle = hasCover ? "Replace Photo" : "Choose Photo"
       PhotosPicker(selection: $selectedItem, matching: .images) {
-        Label(hasCover ? "Replace Photo" : "Choose Photo", systemImage: "photo")
+        Label(pickerTitle, systemImage: "photo")
           .frame(minHeight: 44)
-          .foregroundStyle(theme.primary)
       }
+      .foregroundStyle(theme.primary)
       .accessibilityLabel("\(hasCover ? "Replace" : "Choose") \(accessibilityNoun)")
       .disabled(isProcessing)
       if UIImagePickerController.isSourceTypeAvailable(.camera) {

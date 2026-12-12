@@ -1109,6 +1109,9 @@ final class LibrarySession {
     do {
       let current = try await client.coverAlbum(projectID: projectID, userID: userID)
       if let expectedCover, current.image != expectedCover { throw APIError.conflict }
+      if case .replaceCover = command, !current.image.isEmpty, current.album == nil {
+        throw CoverAlbumError.unavailable
+      }
       let client = client
       let update = try await command.update(current: current) { name in
         let token = try await client.fileToken()

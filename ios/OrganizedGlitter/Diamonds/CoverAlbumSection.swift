@@ -1,9 +1,137 @@
 import PhotosUI
 import SwiftUI
 
-/// Previous covers and extra photos for a kit. The parent shows this only when the
-/// backend reports an album.
-struct CoverAlbumSection: View {
+struct CoverAlbumLink: View {
+  @Environment(\.connectionAvailable) private var connectionAvailable
+  @Environment(\.theme) private var theme
+  let projectID: String
+  let library: LibrarySession
+
+  @State private var album: [String]?
+  @State private var showingAlbum = false
+  @State private var unsupported = false
+
+  var body: some View {
+    Group {
+      if !unsupported {
+        Button {
+          showingAlbum = true
+        } label: {
+          Label {
+            Text(title)
+              .fixedSize(horizontal: false, vertical: true)
+          } icon: {
+            Image(systemName: isFull ? "exclamationmark.circle" : "photo.stack")
+          }
+          .font(.karla(.subheadline).weight(.semibold))
+          .foregroundStyle(theme.pageAction)
+          .frame(minHeight: 44)
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("album.open")
+      }
+    }
+    .task(id: connectionAvailable ? library.generation : nil) {
+      guard connectionAvailable, !showingAlbum else { return }
+      do {
+        let state = try await library.coverAlbum(projectID: projectID)
+        try Task.checkCancellation()
+        guard !showingAlbum else { return }
+        album = state.album
+        unsupported = state.album == nil
+      } catch {
+        // Opening the sheet retries a failed preload and offers recovery.
+      }
+    }
+    .sheet(isPresented: $showingAlbum) {
+      CoverAlbumSheet(projectID: projectID, library: library, album: $album)
+    }
+  }
+
+  private var isFull: Bool { (album?.count ?? 0) >= CoverAlbumCommand.albumLimit }
+
+  private var title: String {
+    guard let count = album?.count else { return "Album" }
+    if isFull { return "Album full · \(count) of \(CoverAlbumCommand.albumLimit) photos" }
+    return count == 0 ? "Add to album" : "Album · \(count) \(count == 1 ? "photo" : "photos")"
+  }
+}
+
+struct CoverAlbumSheet: View {
+  @Environment(\.connectionAvailable) private var connectionAvailable
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.theme) private var theme
+  let projectID: String
+  let library: LibrarySession
+  @Binding var album: [String]?
+  var managingSpace = false
+
+  @State private var request = 0
+  @State private var isSaving = false
+  @State private var loadError: String?
+  @State private var isLoading = true
+  @State private var editing = false
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          if !connectionAvailable {
+            NeedsConnectionHint()
+          } else if isLoading {
+            ProgressView("Loading album…")
+          } else if let loadError {
+            AccessibleErrorLabel(message: loadError)
+            Button("Try again") { request += 1 }
+              .buttonStyle(.bordered)
+          } else if album != nil {
+            CoverAlbumSection(
+              projectID: projectID, library: library, album: $album,
+              managingSpace: managingSpace || editing, isSaving: $isSaving)
+          } else {
+            Text("Albums aren’t available for this project yet.")
+          }
+        }
+        .frame(maxWidth: 720, alignment: .leading)
+        .padding(20)
+        .frame(maxWidth: .infinity)
+      }
+      .background { theme.themedBackground.ignoresSafeArea() }
+      .navigationTitle(managingSpace ? "Manage photos" : "Kit album")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        if !managingSpace, connectionAvailable, !isLoading, loadError == nil, album?.isEmpty == false {
+          ToolbarItem(placement: .topBarLeading) {
+            Button(editing ? "View grid" : "Manage") { editing.toggle() }
+              .disabled(isSaving)
+              .accessibilityIdentifier("album.manage")
+          }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Done") { dismiss() }.disabled(isSaving)
+        }
+      }
+      .task(id: connectionAvailable ? request : nil) {
+        guard connectionAvailable else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+          let state = try await library.coverAlbum(projectID: projectID)
+          try Task.checkCancellation()
+          album = state.album
+          loadError = nil
+        } catch {
+          guard !Task.isCancelled else { return }
+          loadError = "Couldn’t load your album. Check your connection and try again."
+        }
+      }
+    }
+    .interactiveDismissDisabled(isSaving)
+  }
+}
+
+private struct CoverAlbumSection: View {
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.connectionAvailable) private var connectionAvailable
   @Environment(\.theme) private var theme
@@ -11,11 +139,12 @@ struct CoverAlbumSection: View {
   let projectID: String
   let library: LibrarySession
   @Binding var album: [String]?
-  var managingSpace = false
+  let managingSpace: Bool
+  @Binding var isSaving: Bool
 
   @State private var selectedItem: PhotosPickerItem?
   @State private var deletingPhoto: DetailPhoto.ID?
-  @State private var isSaving = false
+  @State private var isPreparing = false
   @State private var errorMessage: String?
   @State private var showsFullAlert = false
 
@@ -24,17 +153,28 @@ struct CoverAlbumSection: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .firstTextBaseline, spacing: 12) {
-        Text("Album")
-          .font(.karla(.title3).weight(.semibold))
-          .accessibilityAddTraits(.isHeader)
-        Spacer(minLength: 0)
-        Text("\(count) of \(CoverAlbumCommand.albumLimit) photos")
-          .font(.karla(.subheadline).monospacedDigit())
-          .foregroundStyle(theme.pageSecondaryForeground)
-          .accessibilityIdentifier("album.capacity")
+      Text("\(count) of \(CoverAlbumCommand.albumLimit) photos")
+        .font(.karla(.title3).weight(.semibold).monospacedDigit())
+        .foregroundStyle(theme.foreground)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("album.capacity")
+      if isFull {
+        Label(CoverAlbumError.full.message, systemImage: "exclamationmark.circle")
+          .font(.karla(.subheadline).weight(.medium))
+          .foregroundStyle(theme.foreground)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("album.full")
+      } else if !managingSpace {
+        PhotosPicker(selection: $selectedItem, matching: .images) {
+          Label("Add photo to album", systemImage: "plus")
+            .frame(minHeight: 44)
+        }
+        .foregroundStyle(theme.pageAction)
+        .accessibilityIdentifier("album.add")
+        .disabled(!isEnabled)
       }
-      .foregroundStyle(theme.foreground)
+      if isPreparing || isSaving { ProgressView() }
+      if let errorMessage { AccessibleErrorLabel(message: errorMessage) }
       if managingSpace {
         ForEach(photos) { photo in
           HStack(spacing: 12) {
@@ -52,23 +192,8 @@ struct CoverAlbumSection: View {
           }
         }
       } else if !photos.isEmpty {
-        DetailPhotoGallery(photos: photos, actions: actions(delete: { deletingPhoto = $0 }))
+        DetailPhotoContactSheet(photos: photos, actions: actions(delete: { deletingPhoto = $0 }))
       }
-      if isFull {
-        Label(CoverAlbumError.full.message, systemImage: "exclamationmark.circle")
-          .font(.karla(.subheadline).weight(.medium))
-          .foregroundStyle(theme.foreground)
-          .fixedSize(horizontal: false, vertical: true)
-      } else if !managingSpace {
-        PhotosPicker(selection: $selectedItem, matching: .images) {
-          Label("Add photo to album", systemImage: "plus")
-            .frame(minHeight: 44)
-            .foregroundStyle(theme.primary)
-        }
-        .disabled(!isEnabled)
-      }
-      if isSaving { ProgressView() }
-      if let errorMessage { AccessibleErrorLabel(message: errorMessage) }
     }
     .photoViewer(
       photos, library: library, surface: .projectCover,
@@ -76,7 +201,6 @@ struct CoverAlbumSection: View {
     .photoDeleteConfirmation($deletingPhoto, isEnabled: isEnabled) { name in
       run(.deletePhoto(name), done: "Photo deleted")
     }
-    .interactiveDismissDisabled(isSaving)
     .alert("Album full", isPresented: $showsFullAlert) {
       Button("OK", role: .cancel) {}
     } message: {
@@ -84,9 +208,11 @@ struct CoverAlbumSection: View {
     }
     .task(id: selectedItem) {
       guard let item = selectedItem else { return }
-      defer { selectedItem = nil }
+      isPreparing = true
+      defer { selectedItem = nil; isPreparing = false }
       do {
         let photo = try await DetailPhotoProcessor.process(item: item)
+        try Task.checkCancellation()
         await apply(.addPhoto(photo), done: "Photo added to album")
       } catch {
         errorMessage = DetailPhotoProcessingError.message(for: error)
@@ -97,19 +223,21 @@ struct CoverAlbumSection: View {
   private var photos: [DetailPhoto] {
     // Newest first, like the web viewer after the cover.
     (album ?? []).reversed().enumerated().compactMap { index, name in
-      guard let url = protectedFiles?.url(collection: "projects", recordID: projectID, filename: name)
+      guard let thumbnail = protectedFiles?.url(
+        collection: "projects", recordID: projectID, filename: name, thumb: ArtworkThumb.album),
+        let original = protectedFiles?.url(collection: "projects", recordID: projectID, filename: name)
       else { return nil }
       return DetailPhoto(
-        id: name, url: url, fullSizeURL: url, accessibilityLabel: "Album photo \(index + 1) of \(count)")
+        id: name, url: thumbnail, fullSizeURL: original, accessibilityLabel: "Album photo \(index + 1) of \(count)")
     }
   }
 
-  private var isEnabled: Bool { connectionAvailable && !isSaving }
+  private var isEnabled: Bool { connectionAvailable && !isSaving && !isPreparing }
 
   private func actions(delete: @escaping @MainActor (DetailPhoto.ID) -> Void) -> DetailPhotoActions {
     DetailPhotoActions(
       mainID: nil, isEnabled: isEnabled,
-      setMain: { run(.setCover($0), done: "Cover updated. The previous cover is in the album.") },
+      setMain: { run(.setCover($0), done: "Cover updated.") },
       delete: delete, setMainTitle: "Set as cover")
   }
 
