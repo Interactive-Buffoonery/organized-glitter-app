@@ -28,6 +28,7 @@ struct LibraryItemDetailDestination: View {
 private struct LibraryItemDetailScreen: View {
   @Environment(FormDrawer.self) private var formDrawer
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.horizontalSizeClass) private var width
   @Environment(\.theme) private var theme
   @Environment(\.connectionAvailable) private var connectionAvailable
   @State private var model: LibraryItemDetailModel
@@ -107,7 +108,7 @@ private struct LibraryItemDetailScreen: View {
       theme.themedBackground.ignoresSafeArea()
     }
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItem(placement: width == .regular ? .topBarLeading : .topBarTrailing) {
         if model.item.section != .books {
           Button("Log progress", systemImage: "square.and.pencil") {
             logEditor = model
