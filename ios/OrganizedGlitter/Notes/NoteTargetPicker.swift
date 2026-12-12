@@ -2,12 +2,12 @@ import SwiftUI
 
 struct NoteTargetPicker: View {
   @Environment(\.dismiss) private var dismiss
-  @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.theme) private var theme
 
   let library: LibrarySession
   let verticals: VerticalPreferences
   var initialDay: String? = nil
+  var source: NotesSourceID?
   var onSaved: () async -> Void = {}
 
   @State private var search = ""
@@ -31,14 +31,24 @@ struct NoteTargetPicker: View {
     .presentationDetents([.medium, .large])
     .presentationDragIndicator(.visible)
     .task {
-      do { try await library.loadLocal() }
-      catch is CancellationError, APIError.cancelled { }
-      catch { loadMessage = "Projects and pages couldn’t load. Try again shortly." }
+      do {
+        try await library.loadLocal()
+        if case .project = source, let target = NotesFeed.noteTargets(
+          items: library.items, verticals: verticals, search: "", source: source
+        ).first {
+          editor = LibraryItemDetailModel(item: target.item, library: library)
+        }
+      } catch is CancellationError, APIError.cancelled {
+        return
+      } catch {
+        loadMessage = "Projects and pages couldn’t load. Try again shortly."
+      }
     }
   }
 
   private var targetList: some View {
-    let targets = NotesFeed.noteTargets(items: library.items, verticals: verticals, search: search)
+    let targets = NotesFeed.noteTargets(
+      items: library.items, verticals: verticals, search: search, source: source)
     let inProgress = targets.filter(\.isInProgress)
     let other = targets.filter { !$0.isInProgress }
 
@@ -79,7 +89,7 @@ struct NoteTargetPicker: View {
       }
       .scrollContentBackground(.hidden)
       .background { theme.themedBackground.ignoresSafeArea() }
-      .navigationTitle("Choose where to log")
+      .navigationTitle(source == nil ? "Choose where to log" : "Choose a page")
       .navigationBarTitleDisplayMode(.inline)
       .searchable(text: $search, prompt: "Search projects and pages")
       .toolbar {
@@ -96,13 +106,9 @@ struct NoteTargetPicker: View {
       editor = LibraryItemDetailModel(item: target.item, library: library)
     } label: {
       HStack(spacing: 12) {
-        CoverArtwork(
-          item: target.item,
-          url: protectedFiles?.artworkURL(for: target.item, thumb: ArtworkThumb.gallery),
-          maxPixelDimension: 240
-        )
-        .frame(width: 48, height: 60)
-        .accessibilityHidden(true)
+        LibraryThumbnail(item: target.item, library: library, maxPixelDimension: 240)
+          .frame(width: 48, height: 60)
+          .accessibilityHidden(true)
 
         VStack(alignment: .leading, spacing: 4) {
           Text(target.title)

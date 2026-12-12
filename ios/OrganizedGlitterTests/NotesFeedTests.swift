@@ -21,6 +21,25 @@ struct NotesFeedTests {
       image: nil, created: created, updated: created, expand: nil)
   }
 
+  @Test func aBookJournalKeepsPhotoResultsAndNewNotesWithinTheSelectedBook() throws {
+    let other = featurePage("other", book: "another", number: 1, status: "in_progress")
+    let items: [LibraryItem] = [.diamond(project), .book(book), .page(page), .page(other)]
+    let crafts = VerticalPreferences(diamondPainting: true, coloringBooks: true)
+    let photo = ColoringProgressNoteRecord(
+      id: "photo", user: "feature-user", page: "page", content: "Added [deep **blue**](https://example.test)",
+      date: "2026-09-01", image: "blue.jpg", created: "", updated: "", expand: nil)
+    let entries = NotesFeed.entries(items: items, diamondNotes: [],
+      coloringNotes: [photo, pageNote("text", date: "2026-09-03", created: "")])
+    let photos = NotesFeed.filter(
+      entries, craft: .all, year: nil, verticals: crafts, source: .book("book"), photosOnly: true)
+    #expect(photos.map(\.id) == ["coloring-note:photo"])
+    let match = try #require(photos.first)
+    #expect(match.searchableText.contains("deep blue"))
+    #expect(!match.searchableText.contains("example.test"))
+    #expect(NotesFeed.noteTargets(items: items, verticals: crafts, search: "", source: .book("book"))
+      .map(\.id) == ["page:page"])
+  }
+
   @Test func combinesCraftsByNoteDateAndGroupsAtMonthBoundary() {
     let entries = NotesFeed.entries(
       items: [.diamond(project), .book(book), .page(page)],

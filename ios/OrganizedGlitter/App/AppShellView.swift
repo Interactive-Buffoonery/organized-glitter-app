@@ -59,6 +59,7 @@ struct AppShellView: View {
 
   @State private var selectedTab: AppTab = .home
   @State private var notesLogEditor: LibraryItemDetailModel?
+  @State private var notesPath: [LibraryItem] = []
   @State private var homePath: [LibraryItem] = []
   @State private var homeLogEditor: LibraryItemDetailModel?
   @State private var homePendingLoggedItemID: LibraryItem.ID?
@@ -167,12 +168,13 @@ struct AppShellView: View {
       }
 
       Tab("Notes", systemImage: "note.text", value: .notes) {
-        tabContent(NavigationStack {
+        tabContent(NavigationStack(path: $notesPath) {
           NotesFeedView(
             library: library,
             verticals: accountPreferences.verticals,
             craftingStreak: craftingStreakMode.wrappedValue == .notes ? streakView(for: .notes) : nil,
-            onAddNote: presentNoteTargetPicker
+            onAddNote: { presentNoteTargetPicker(initialDay: nil, source: $0) },
+            openItem: { notesPath.append($0) }
           )
           .navigationDestination(for: LibraryItem.self) { item in
             LibraryItemDetailDestination(
@@ -341,12 +343,12 @@ struct AppShellView: View {
     presentNoteTargetPicker(initialDay: nil)
   }
 
-  private func presentNoteTargetPicker(initialDay: String?) {
+  private func presentNoteTargetPicker(initialDay: String?, source: NotesSourceID? = nil) {
     formDrawer.present(detents: [.medium, .large]) {
       NoteTargetPicker(
         library: library,
         verticals: accountPreferences.verticals,
-        initialDay: initialDay,
+        initialDay: initialDay, source: source,
         onSaved: { libraryRefresh.bump() })
     }
   }

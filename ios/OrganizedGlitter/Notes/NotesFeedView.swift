@@ -73,7 +73,8 @@ struct NotesFeedView: View {
   let library: LibrarySession
   let verticals: VerticalPreferences
   let craftingStreak: CraftingStreakView?
-  let onAddNote: () -> Void
+  let onAddNote: (NotesSourceID?) -> Void
+  let openItem: (LibraryItem) -> Void
 
   @State private var filters: NotesFilterModel
   @State private var sources: [NotesSource] = []
@@ -82,136 +83,71 @@ struct NotesFeedView: View {
   @State private var sections: [NotesFeedSection] = []
   @State private var years: [Int] = []
   @State private var photos: [DetailPhoto] = []
+  @State private var search = ""
+  @State private var searchIndex: [String: String]?
+  @State private var entriesRevision = 0
+  @State private var photosOnly = false
+  @State private var grid = false
+  @State private var hasRoomForSidebar = false
+  @State private var selectedNote: JournalSelection?
+  @State private var lastSelection: String?
+  @State private var destination: LibraryItem?
+  @AccessibilityFocusState private var focusedPhoto: String?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   init(
     library: LibrarySession, verticals: VerticalPreferences,
     craftingStreak: CraftingStreakView? = nil,
-    onAddNote: @escaping () -> Void
+    onAddNote: @escaping (NotesSourceID?) -> Void,
+    openItem: @escaping (LibraryItem) -> Void
   ) {
     self.library = library
     self.verticals = verticals
     self.craftingStreak = craftingStreak
     self.onAddNote = onAddNote
+    self.openItem = openItem
     _filters = State(initialValue: NotesFilterModel(library: library))
   }
 
   var body: some View {
     let availableCrafts = NotesCraft.available(for: verticals)
-    let visibleCraft = filters.craft.resolved(for: verticals)
-
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 20) {
-        if sizeClass == .regular {
-          Text("Notes")
-            .font(.caveat(size: 34))
-            .foregroundStyle(theme.foreground)
-            .accessibilityAddTraits(.isHeader)
-        }
-        craftingStreak
-
-        if availableCrafts.count > 1 {
-          if dynamicTypeSize.isAccessibilitySize {
-            craftPicker(availableCrafts)
-              .pickerStyle(.menu)
-          } else {
-            craftPicker(availableCrafts)
-              .pickerStyle(.segmented)
-          }
-        }
-
-        if library.hasSnapshot, !sources.isEmpty {
-          sourcePicker
-          if let selectedSource {
-            ViewThatFits(in: .horizontal) {
-              HStack(alignment: .firstTextBaseline, spacing: 12) {
-                sourceSummary(selectedSource)
-                Spacer(minLength: 0)
-                clearSourceButton
-              }
-              VStack(alignment: .leading, spacing: 8) {
-                sourceSummary(selectedSource)
-                clearSourceButton
-              }
+    ScrollViewReader { proxy in
+      if sizeClass == .regular && hasRoomForSidebar && !dynamicTypeSize.isAccessibilitySize {
+        HStack(alignment: .top, spacing: 26) {
+          ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+              Text("Notes")
+                .font(.caveat(size: 38))
+                .foregroundStyle(theme.foreground)
+                .accessibilityAddTraits(.isHeader)
+              craftingStreak
+              controls(availableCrafts)
+              if sections.count > 1 { monthPicker(proxy) }
+              recentSources
             }
+            .padding(.vertical, 16)
           }
+          .frame(width: 254)
+          journal(proxy, compact: false)
         }
-
-        if !library.hasSnapshot {
-          if library.isSyncing && loadMessage == nil {
-            ProgressView("Loading notes")
-              .frame(maxWidth: .infinity, minHeight: 280)
-          } else {
-            ContentUnavailableView {
-              Label("Couldn’t load notes", systemImage: "exclamationmark.triangle")
-            } description: {
-              Text(loadMessage ?? library.syncMessage ?? "Connect to download your notes.")
-            } actions: {
-              Button("Try Again") { Task { await refresh() } }
-            }
-            .frame(maxWidth: .infinity, minHeight: 280)
-          }
-        } else {
-          if let loadMessage {
-            AccessibleErrorLabel(message: loadMessage)
-          }
-          if sections.isEmpty {
-            emptyState(craft: visibleCraft)
-          } else {
-            ForEach(sections) { month in
-              VStack(alignment: .leading, spacing: 20) {
-                Text(month.title)
-                  .font(.karla(.title3).weight(.semibold))
-                  .foregroundStyle(theme.foreground)
-                  .accessibilityAddTraits(.isHeader)
-                  .padding(.top, 8)
-
-                ForEach(month.entries) { entry in
-                  VStack(alignment: .leading, spacing: 8) {
-                    NavigationLink(value: entry.target) {
-                      HStack(alignment: .top, spacing: 10) {
-                        if !dynamicTypeSize.isAccessibilitySize {
-                          Image(systemName: entry.craft == .diamond
-                            ? LibrarySection.diamonds.systemImage : LibrarySection.pages.systemImage)
-                            .font(.karla(.subheadline).weight(.medium))
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(theme.primary)
-                            .frame(width: 32, height: 32)
-                            .background(theme.primary.opacity(0.10), in: .rect(cornerRadius: 8))
-                            .accessibilityHidden(true)
-                        }
-                        Text(entry.contextTitle)
-                          .font(.karla(.subheadline).weight(.semibold))
-                          .foregroundStyle(theme.foreground)
-                          .multilineTextAlignment(.leading)
-                          .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        if !dynamicTypeSize.isAccessibilitySize {
-                          Image(systemName: "chevron.right")
-                            .font(.karla(.caption).weight(.semibold))
-                            .foregroundStyle(theme.pageSecondaryForeground)
-                            .accessibilityHidden(true)
-                        }
-                      }
-                      .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .accessibilityLabel("Open \(entry.contextTitle)")
-                    .accessibilityIdentifier("notes.entry.\(entry.note.recordID)")
-
-                    ProgressNoteEntry(
-                      note: entry.note,
-                      photoURL: protectedFiles?.photoURL(
-                        for: entry.note, thumb: ArtworkThumb.gallery))
-                  }
-                }
-              }
-            }
-          }
-        }
+        .padding(.horizontal, 22)
+        .frame(maxWidth: 1_140)
+        .frame(maxWidth: .infinity)
+      } else {
+        journal(proxy, compact: true)
       }
-      .frame(maxWidth: 600, alignment: .leading)
-      .padding(.horizontal, 20)
-      .padding(.vertical, 12)
-      .frame(maxWidth: .infinity)
+    }
+    .onGeometryChange(for: Bool.self) { $0.size.width >= 740 } action: { hasRoomForSidebar = $0 }
+    .searchable(text: $search, prompt: "Search notes, projects and books")
+    .sheet(item: $selectedNote, onDismiss: finishReading) { selection in
+      if let entry = allEntries.first(where: { $0.id == selection.id }) {
+        JournalNoteSheet(
+          entry: entry, photo: photos.first { $0.id == selection.id }, library: library,
+          openItem: {
+            destination = entry.target
+            selectedNote = nil
+          })
+      }
     }
     .photoViewer(photos, library: library, surface: .notesFeed)
     .background { theme.themedBackground.ignoresSafeArea() }
@@ -238,12 +174,23 @@ struct NotesFeedView: View {
         }
       }
       ToolbarItem(placement: .topBarTrailing) {
-        Button("Add progress note", systemImage: "square.and.pencil", action: onAddNote)
+        Button("Add progress note", systemImage: "square.and.pencil", action: addNote)
           .disabledWhileFormPresented(formDrawer)
           .disabled(availableCrafts.isEmpty)
           .accessibilityIdentifier("notes.add")
       }
     }
+    .task(id: needsSearchIndex ? entriesRevision : nil) {
+      guard needsSearchIndex else { return }
+      let revision = entriesRevision
+      guard let index = try? await NotesFeed.searchIndex(for: allEntries),
+        !Task.isCancelled, revision == entriesRevision else { return }
+      searchIndex = index
+      updateResults()
+    }
+    .onChange(of: search) { _, _ in updateResults() }
+    .onChange(of: photosOnly) { _, _ in updateResults() }
+    .onChange(of: grid) { _, _ in updateResults() }
     .onChange(of: filters.craft) { _, _ in updateVisible() }
     .onChange(of: filters.source) { _, _ in updateVisible() }
     .onChange(of: filters.year) { _, _ in updateVisible() }
@@ -255,7 +202,12 @@ struct NotesFeedView: View {
     .onChange(of: locale) { _, _ in updateVisible() }
     .onChange(of: timeZone) { _, _ in updatePhotos() }
     .onChange(of: library.scope) { _, _ in
-      filters.reset()
+      clearFilters()
+      selectedNote = nil
+      destination = nil
+      lastSelection = nil
+      searchIndex = nil
+      entriesRevision &+= 1
       allEntries = []
       sources = []
       sections = []
@@ -272,12 +224,250 @@ struct NotesFeedView: View {
         loadMessage = "Notes couldn’t load. Try again shortly."
         return
       }
+      searchIndex = nil
+      entriesRevision &+= 1
       allEntries = NotesFeed.entries(
         items: library.items, diamondNotes: library.progressNotes,
         coloringNotes: library.coloringPageProgressNotes)
       updateVisible()
     }
   }
+
+  private func journal(_ proxy: ScrollViewProxy, compact: Bool) -> some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 16) {
+        if compact {
+          craftingStreak
+          controls(NotesCraft.available(for: verticals))
+        }
+        if !library.hasSnapshot {
+          if library.isSyncing && loadMessage == nil {
+            ProgressView("Loading notes").frame(maxWidth: .infinity, minHeight: 280)
+          } else {
+            ContentUnavailableView {
+              Label("Couldn’t load notes", systemImage: "exclamationmark.triangle")
+            } description: {
+              Text(loadMessage ?? library.syncMessage ?? "Connect to download your notes.")
+            } actions: {
+              Button("Try Again") { Task { await refresh() } }
+            }
+          }
+        } else {
+          if let loadMessage { AccessibleErrorLabel(message: loadMessage) }
+          if needsSearchIndex {
+            ProgressView("Searching notes…")
+              .frame(maxWidth: .infinity, minHeight: 120)
+          } else if sections.isEmpty {
+            emptyState(craft: filters.craft.resolved(for: verticals))
+          } else {
+            if grid {
+              if compact && sections.count > 1 { monthPicker(proxy) }
+              photoGrid
+            } else {
+              ForEach(sections) { month in
+                HStack {
+                  Text(month.title)
+                    .font(.karla(.title3).weight(.bold))
+                    .foregroundStyle(theme.foreground)
+                    .accessibilityAddTraits(.isHeader)
+                  if compact && sections.count > 1 {
+                    Spacer(minLength: 8)
+                    monthPicker(proxy, iconOnly: true)
+                  }
+                }
+                .id(month.id)
+                ForEach(month.entries) { entry in
+                  JournalNote(entry: entry)
+                }
+              }
+            }
+          }
+        }
+      }
+      .frame(maxWidth: grid ? 840 : 610, alignment: .leading)
+      .padding(.horizontal, compact ? 16 : 0)
+      .padding(.vertical, 12)
+      .frame(maxWidth: .infinity)
+    }
+    .scrollDismissesKeyboard(.immediately)
+  }
+
+  @ViewBuilder
+  private func controls(_ crafts: [NotesCraft]) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if crafts.count > 1 {
+        if dynamicTypeSize.isAccessibilitySize {
+          craftPicker(crafts).pickerStyle(.menu)
+        } else {
+          craftPicker(crafts).pickerStyle(.segmented)
+        }
+      }
+      if library.hasSnapshot && !sources.isEmpty {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 6) {
+            sourcePicker.fixedSize()
+            Spacer(minLength: 0)
+            displayControls
+          }
+          VStack(alignment: .leading, spacing: 4) {
+            sourcePicker
+            displayControls
+          }
+        }
+        if let selectedSource {
+          HStack(alignment: .center, spacing: 8) {
+            sourceSummary(selectedSource)
+            Spacer(minLength: 0)
+            clearSourceButton
+          }
+        }
+      }
+    }
+    .tint(theme.pageAction)
+  }
+
+  private var displayControls: some View {
+    HStack(spacing: 4) {
+      if !grid {
+        Toggle(isOn: $photosOnly) {
+          Label("Photos only", systemImage: photosOnly ? "photo.fill" : "photo")
+            .labelStyle(.iconOnly)
+            .frame(minWidth: 44, minHeight: 44)
+        }
+        .toggleStyle(.button)
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("notes.photos")
+      }
+      Button {
+        grid.toggle()
+      } label: {
+        Label(grid ? "Show feed" : "Show photo grid",
+          systemImage: grid ? "list.bullet" : "square.grid.3x3")
+          .labelStyle(.iconOnly)
+          .frame(minWidth: 44, minHeight: 44)
+      }
+      .accessibilityIdentifier("notes.grid")
+    }
+    .font(.karla(.body).weight(.semibold))
+    .foregroundStyle(theme.pageAction)
+    .background(theme.card.opacity(0.72), in: .capsule)
+  }
+
+  private var photoGrid: some View {
+    let minimum: CGFloat = dynamicTypeSize.isAccessibilitySize ? 136 : 112
+    let columns = sizeClass == .regular
+      ? [GridItem(.adaptive(minimum: minimum), spacing: 3)]
+      : Array(repeating: GridItem(.flexible(), spacing: 3), count: dynamicTypeSize.isAccessibilitySize ? 2 : 3)
+    return LazyVGrid(columns: columns, spacing: 3) {
+      ForEach(photos) { photo in
+        Button {
+          lastSelection = photo.id
+          selectedNote = JournalSelection(id: photo.id)
+        } label: {
+          DetailPhotoTile(photo: photo, contentMode: .fill, maxPixelDimension: 540, cornerRadius: 3)
+            .aspectRatio(1, contentMode: .fit)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel([photo.accessibilityLabel, photo.date].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityHint("Opens the full note")
+        .accessibilityIdentifier("notes.photo.\(photo.id)")
+        .accessibilityFocused($focusedPhoto, equals: photo.id)
+        .id(photo.id)
+      }
+    }
+    .clipShape(.rect(cornerRadius: Theme.Radius.medium))
+  }
+
+  private func monthPicker(_ proxy: ScrollViewProxy, iconOnly: Bool = false) -> some View {
+    Menu {
+      ForEach(sections) { month in
+        Button(month.title) {
+          let anchor = grid ? month.entries.first?.id : month.id
+          if let anchor {
+            withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(anchor, anchor: .top) }
+          }
+        }
+      }
+    } label: {
+      if iconOnly {
+        Label("Jump to month", systemImage: "calendar")
+          .labelStyle(.iconOnly)
+          .frame(width: 44, height: 44)
+      } else {
+        Label("Jump to month", systemImage: "calendar")
+          .font(.karla(.subheadline).weight(.semibold))
+          .frame(minHeight: 44)
+      }
+    }
+    .tint(theme.pageAction)
+    .accessibilityIdentifier("notes.month")
+  }
+
+  @ViewBuilder
+  private var recentSources: some View {
+    if !sources.isEmpty {
+      Text("Recent projects")
+        .font(.karla(.headline))
+        .foregroundStyle(theme.foreground)
+        .accessibilityAddTraits(.isHeader)
+      ForEach(recentItems) { item in
+        Button {
+          filters.selectSource(filters.source == item.source ? nil : item.source)
+        } label: {
+          HStack(spacing: 12) {
+            CoverArtwork(item: item.item,
+              url: protectedFiles?.artworkURL(for: item.item, thumb: ArtworkThumb.gallery),
+              maxPixelDimension: 200)
+              .frame(width: 44, height: 55)
+              .accessibilityHidden(true)
+            Text(item.item.title)
+              .font(.karla(.subheadline).weight(.semibold))
+              .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            if filters.source == item.source {
+              Image(systemName: "checkmark")
+            }
+          }
+          .foregroundStyle(theme.foreground)
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Filter notes for \(item.item.title)")
+        .accessibilityAddTraits(filters.source == item.source ? .isSelected : [])
+      }
+    }
+  }
+
+  private var recentItems: [JournalSource] {
+    var ids = Set(sources.map(\.id))
+    var result: [JournalSource] = []
+    for entry in allEntries {
+      guard let id = entry.sourceID, ids.remove(id) != nil, let item = entry.sourceArtwork else { continue }
+      result.append(JournalSource(source: id, item: item))
+      if result.count == 6 { break }
+    }
+    return result
+  }
+
+  private func finishReading() {
+    if let destination {
+      self.destination = nil
+      if let item = library.items.first(where: { $0.id == destination.id }) { openItem(item) }
+    } else {
+      focusedPhoto = lastSelection
+    }
+    lastSelection = nil
+  }
+
+  private func clearFilters() {
+    filters.reset()
+    filters.selectCraft(.all.resolved(for: verticals) ?? .all)
+    photosOnly = false
+    grid = false
+    search = ""
+  }
+
+  private func addNote() { onAddNote(filters.source) }
 
   private var selectedSource: NotesSource? {
     sources.first { $0.id == filters.source }
@@ -295,7 +485,7 @@ struct NotesFeedView: View {
       }
     } label: {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Text("Source: \(selectedSource?.title ?? "All projects and books")")
+        Text(selectedSource == nil ? "Projects and books" : "Change source")
           .fixedSize(horizontal: false, vertical: true)
           .multilineTextAlignment(.leading)
         Image(systemName: "chevron.down")
@@ -304,7 +494,7 @@ struct NotesFeedView: View {
       .font(.karla(.body))
       .frame(minHeight: 44, alignment: .leading)
     }
-    .tint(theme.primary)
+    .tint(theme.pageAction)
     .accessibilityLabel("Filter notes by project or book")
     .accessibilityValue(selectedSource?.title ?? "All projects and books")
     .accessibilityIdentifier("notes.source")
@@ -319,10 +509,12 @@ struct NotesFeedView: View {
   }
 
   private var clearSourceButton: some View {
-    Button("Clear") { filters.selectSource(nil) }
+    Button("Clear", systemImage: "xmark.circle.fill") { filters.selectSource(nil) }
+      .labelStyle(.iconOnly)
+      .frame(minWidth: 44)
       .font(.karla(.subheadline))
       .frame(minHeight: 44)
-      .tint(theme.primary)
+      .tint(theme.pageAction)
       .accessibilityLabel("Clear source filter")
       .accessibilityIdentifier("notes.source.clear")
   }
@@ -345,9 +537,25 @@ struct NotesFeedView: View {
     let availableYears = NotesFeed.years(in: craftEntries)
     years = availableYears
     filters.reconcile(availableSources: availableSources, availableYears: availableYears)
-    let visibleEntries = NotesFeed.filter(
-      craftEntries, craft: filters.craft, year: filters.year, verticals: verticals,
-      source: filters.source)
+    updateResults()
+  }
+
+  private var needsSearchIndex: Bool {
+    searchIndex == nil && !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  private func updateResults() {
+    let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+    var visibleEntries = NotesFeed.filter(
+      allEntries, craft: filters.craft, year: filters.year, verticals: verticals,
+      source: filters.source, photosOnly: grid || photosOnly)
+    if !term.isEmpty {
+      guard let searchIndex else { return }
+      visibleEntries = visibleEntries.filter { searchIndex[$0.id]?.localizedStandardContains(term) == true }
+    }
+    if let selectedNote, !visibleEntries.contains(where: { $0.id == selectedNote.id }) {
+      self.selectedNote = nil
+    }
     sections = NotesFeed.months(visibleEntries).map {
       NotesFeedSection(id: $0.id, title: $0.title(locale: locale), entries: $0.entries)
     }
@@ -395,7 +603,11 @@ struct NotesFeedView: View {
     case .coloring: "Add a progress note to a coloring page, and it will show up here."
     }
     return ContentUnavailableView {
-      if let selectedSource {
+      if !search.isEmpty {
+        Label("No matching notes", systemImage: "magnifyingglass")
+      } else if grid || photosOnly {
+        Label("No photos here", systemImage: "photo")
+      } else if let selectedSource {
         Label("No notes for \(selectedSource.title)", systemImage: "note.text")
       } else if filters.year != nil {
         Label("No notes this year", systemImage: "note.text")
@@ -403,17 +615,19 @@ struct NotesFeedView: View {
         Label("Start logging progress", systemImage: "note.text")
       }
     } description: {
-      Text(filters.year.map { "No notes in \($0)." } ?? description)
+      Text(!search.isEmpty || grid || photosOnly
+        ? "Try another search or clear the filters."
+        : filters.year.map { "No notes in \($0)." } ?? description)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("notes.empty")
     } actions: {
-      if filters.source != nil || filters.year != nil {
-        Button("Show all notes") { filters.reset() }
+      if filters.source != nil || filters.year != nil || !search.isEmpty || grid || photosOnly {
+        Button("Show all notes", action: clearFilters)
           .buttonStyle(.borderedProminent)
           .tint(theme.primary)
           .accessibilityIdentifier("notes.filters.clear")
       } else if !NotesCraft.available(for: verticals).isEmpty {
-        Button("Add a progress note", action: onAddNote)
+        Button("Add a progress note", action: addNote)
           .disabledWhileFormPresented(formDrawer)
           .buttonStyle(.borderedProminent)
           .tint(theme.primary)

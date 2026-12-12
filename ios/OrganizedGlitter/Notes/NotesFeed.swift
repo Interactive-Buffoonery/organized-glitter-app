@@ -53,6 +53,14 @@ struct NotesFeedEntry: Identifiable, Hashable, Sendable {
   let target: LibraryItem
   /// "Peony Garden", or "Garden Friends · Page 3".
   let contextTitle: String
+  var book: ColoringBookRecord?
+
+  var sourceArtwork: LibraryItem? {
+    switch target {
+    case .diamond: target
+    case .page, .book: book.map(LibraryItem.book)
+    }
+  }
 
   var id: String { note.id }
 
@@ -70,6 +78,12 @@ struct NotesFeedEntry: Identifiable, Hashable, Sendable {
   }
 
   var year: Int? { Int(note.date.prefix(4)) }
+
+  var searchableText: String {
+    let source = note.content.projectNoteSource
+    let caption = (try? AttributedString(markdown: source)).map { String($0.characters) } ?? source
+    return contextTitle + "\n" + caption
+  }
 }
 
 struct NotesFeedMonth: Identifiable, Hashable, Sendable {
@@ -95,6 +109,16 @@ struct NotesFeedMonth: Identifiable, Hashable, Sendable {
 }
 
 enum NotesFeed {
+  @concurrent
+  static func searchIndex(for entries: [NotesFeedEntry]) async throws -> [String: String] {
+    var index: [String: String] = [:]
+    for entry in entries {
+      try Task.checkCancellation()
+      index[entry.id] = entry.searchableText
+    }
+    return index
+  }
+
   /// Every downloaded note whose project or page is still in the library, newest first.
   static func entries(
     items: [LibraryItem],
@@ -103,12 +127,12 @@ enum NotesFeed {
   ) -> [NotesFeedEntry] {
     var projects: [String: LibraryItem] = [:]
     var pages: [String: ColoringPageRecord] = [:]
-    var bookTitles: [String: String] = [:]
+    var books: [String: ColoringBookRecord] = [:]
     for item in items {
       switch item {
       case .diamond(let project): projects[project.id] = item
       case .page(let page): pages[page.id] = page
-      case .book(let book): bookTitles[book.id] = book.title
+      case .book(let book): books[book.id] = book
       }
     }
     let diamond = diamondNotes.compactMap { note -> NotesFeedEntry? in
@@ -119,7 +143,7 @@ enum NotesFeed {
       guard let page = pages[note.page] else { return nil }
       return NotesFeedEntry(
         note: .coloring(note), target: .page(page),
-        contextTitle: pageTitle(page, bookTitle: bookTitles[page.book]))
+        contextTitle: pageTitle(page, bookTitle: books[page.book]?.title), book: books[page.book])
     }
     return (diamond + coloring).sorted(by: precedes)
   }
@@ -140,7 +164,7 @@ enum NotesFeed {
 
   static func filter(
     _ entries: [NotesFeedEntry], craft: NotesCraft, year: Int?, verticals: VerticalPreferences,
-    source: NotesSourceID? = nil
+    source: NotesSourceID? = nil, photosOnly: Bool = false
   ) -> [NotesFeedEntry] {
     let available = NotesCraft.available(for: verticals)
     guard let selected = craft.resolved(for: verticals) else { return [] }
@@ -149,6 +173,7 @@ enum NotesFeed {
         && (selected == .all || $0.craft == selected)
         && (year == nil || $0.year == year)
         && (source == nil || $0.sourceID == source)
+        && (!photosOnly || $0.note.image?.nonEmpty != nil)
     }
   }
 
@@ -200,7 +225,8 @@ enum NotesFeed {
 
   /// Projects and pages a note can attach to, with current work first.
   static func noteTargets(
-    items: [LibraryItem], verticals: VerticalPreferences, search: String
+    items: [LibraryItem], verticals: VerticalPreferences, search: String,
+    source: NotesSourceID? = nil
   ) -> [NoteTarget] {
     let available = NotesCraft.available(for: verticals)
     var bookTitles: [String: String] = [:]
@@ -208,10 +234,12 @@ enum NotesFeed {
     let targets = items.compactMap { item -> NoteTarget? in
       switch item {
       case .diamond(let project) where available.contains(.diamond):
+        guard source == nil || source == .project(project.id) else { return nil }
         return NoteTarget(
           item: item, title: project.title, subtitle: item.subtitle.nonEmpty ?? "Diamond painting",
           isInProgress: project.status == "progress")
       case .page(let page) where available.contains(.coloring):
+        guard source == nil || source == .book(page.book) else { return nil }
         return NoteTarget(
           item: item, title: pageTitle(page, bookTitle: bookTitles[page.book]),
           subtitle: page.revealedSubject?.nonEmpty ?? PageStatus.label(for: page.status),

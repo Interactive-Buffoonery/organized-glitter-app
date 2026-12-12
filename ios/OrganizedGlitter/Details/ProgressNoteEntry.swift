@@ -14,6 +14,8 @@ struct ProgressNoteEntry: View {
   var onDelete: (() async -> String?)? = nil
   var onRemovePhoto: (() async -> String?)? = nil
   var actionsDisabled = false
+  var embeddedInJournal = false
+  var maxPhotoHeight: CGFloat?
 
   @State private var isEditing = false
   @State private var draftContent = ""
@@ -25,36 +27,38 @@ struct ProgressNoteEntry: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .top) {
-        Label(formattedDate, systemImage: "calendar")
-          .font(.karla(.subheadline).weight(.semibold))
-          .foregroundStyle(theme.pageSecondaryForeground)
-          .accessibilityLabel("Progress logged \(formattedDate)")
-        Spacer(minLength: 8)
-        if !isEditing, onSave != nil || onDelete != nil || onRemovePhoto != nil {
-          Menu {
-            if onSave != nil {
-              Button("Edit note", systemImage: "pencil") { beginEditing() }
-            }
-            if canRemovePhoto {
-              Button("Remove photo", systemImage: "photo.badge.minus", role: .destructive) {
-                confirmation = .removePhoto
+      if !embeddedInJournal {
+        HStack(alignment: .top) {
+          Label(formattedDate, systemImage: "calendar")
+            .font(.karla(.subheadline).weight(.semibold))
+            .foregroundStyle(theme.pageSecondaryForeground)
+            .accessibilityLabel("Progress logged \(formattedDate)")
+          Spacer(minLength: 8)
+          if !isEditing, onSave != nil || onDelete != nil || onRemovePhoto != nil {
+            Menu {
+              if onSave != nil {
+                Button("Edit note", systemImage: "pencil") { beginEditing() }
               }
-              .accessibilityIdentifier("progressNote.removePhoto")
-            }
-            if onDelete != nil {
-              Button(deleteTitle, systemImage: "trash", role: .destructive) {
-                confirmation = .deleteNote
+              if canRemovePhoto {
+                Button("Remove photo", systemImage: "photo.badge.minus", role: .destructive) {
+                  confirmation = .removePhoto
+                }
+                .accessibilityIdentifier("progressNote.removePhoto")
               }
+              if onDelete != nil {
+                Button(deleteTitle, systemImage: "trash", role: .destructive) {
+                  confirmation = .deleteNote
+                }
+              }
+            } label: {
+              Image(systemName: "ellipsis")
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
             }
-          } label: {
-            Image(systemName: "ellipsis")
-              .frame(width: 44, height: 44)
-              .contentShape(.rect)
+            .accessibilityLabel("Actions for progress note from \(formattedDate)")
+            .accessibilityIdentifier("progressNote.actions.\(note.recordID)")
+            .disabled(actionsDisabled || isSaving)
           }
-          .accessibilityLabel("Actions for progress note from \(formattedDate)")
-          .accessibilityIdentifier("progressNote.actions.\(note.recordID)")
-          .disabled(actionsDisabled || isSaving)
         }
       }
 
@@ -90,7 +94,7 @@ struct ProgressNoteEntry: View {
           .accessibilityIdentifier("progressNote.save")
         }
       } else if let content = note.content.nonEmpty {
-        Text(renderedCaption(content))
+        Text(FormattedNoteField.render(content.projectNoteSource))
           .font(.karla(.body))
           .foregroundStyle(theme.foreground)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -101,9 +105,9 @@ struct ProgressNoteEntry: View {
         AccessibleErrorLabel(message: errorMessage)
       }
     }
-    .padding(16)
+    .padding(embeddedInJournal ? 0 : 16)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(theme.card, in: .rect(cornerRadius: Theme.Radius.medium))
+    .background(embeddedInJournal ? .clear : theme.card, in: .rect(cornerRadius: Theme.Radius.medium))
     .confirmationDialog(
       confirmation == .removePhoto ? "Remove this photo?" : deleteTitle,
       isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
@@ -162,7 +166,7 @@ struct ProgressNoteEntry: View {
           .aspectRatio(4 / 5, contentMode: .fit)
       }
     }
-    .frame(maxWidth: .infinity)
+    .frame(maxWidth: .infinity, maxHeight: maxPhotoHeight)
     .background(theme.muted.opacity(0.45))
     .clipShape(.rect(cornerRadius: Theme.Radius.medium))
   }
@@ -212,10 +216,6 @@ struct ProgressNoteEntry: View {
     errorMessage = await onDelete()
   }
 
-  private func renderedCaption(_ caption: String) -> AttributedString {
-    (try? AttributedString(markdown: caption, options: .init(interpretedSyntax: .full)))
-      ?? AttributedString(caption)
-  }
 }
 
 struct ProgressNotesSection: View {
@@ -254,7 +254,7 @@ struct ProgressNotesSection: View {
             ForEach(model.progressNotes) { note in
               ProgressNoteEntry(
                 note: note,
-                photoURL: protectedFiles?.photoURL(for: note, thumb: ArtworkThumb.gallery),
+                photoURL: protectedFiles?.photoURL(for: note, thumb: ArtworkThumb.journal),
                 onOpenPhoto: onOpenPhoto.map { open in { open(note) } },
                 onSave: { content, date in
                   let error = await model.updateProgressNote(note, content: content, date: date)

@@ -180,6 +180,37 @@ final class OverviewUITests: XCTestCase {
     }
   }
 
+  func testPhotoGridOpensTheWholeNoteBeforeZoomingAndReturnsToTheGrid() throws {
+    let app = launch("design")
+    XCTAssertTrue(app.openNotes())
+    let grid = app.buttons["notes.grid"]
+    guard grid.waitForExistence(timeout: 5) else { return XCTFail("Missing photo grid") }
+    try capture(app, "journal-feed")
+    grid.tap()
+    let tile = app.buttons["notes.photo.coloring-note:design-page-note-1"]
+    XCTAssertTrue(tile.waitForExistence(timeout: 5))
+    try capture(app, "journal-grid")
+    tile.tap()
+    let done = app.buttons["notes.reader.done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["notes.entry.design-page-note-1"].exists)
+    let caption = app.staticTexts["progressNote.caption"].firstMatch
+    XCTAssertEqual(caption.label, "The first colors are in place.")
+    try capture(app, "journal-note")
+    let photo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open progress photo from")).firstMatch
+    photo.tap()
+    let close = app.buttons["photoViewer.close"]
+    XCTAssertTrue(close.waitForExistence(timeout: 5))
+    close.tap()
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    done.tap()
+    XCTAssertTrue(tile.waitForExistence(timeout: 5))
+    XCTAssertTrue(tile.isHittable)
+    tile.tap()
+    app.buttons["notes.entry.design-page-note-1"].tap()
+    XCTAssertTrue(app.descendants(matching: .any)["detail.page"].waitForExistence(timeout: 5))
+  }
+
   func testNotesTabSharesNewLogsAndKeepsItsOwnDetailStack() throws {
     let app = launch("design")
     XCTAssertTrue(app.buttons["account.open"].waitForExistence(timeout: 5))
