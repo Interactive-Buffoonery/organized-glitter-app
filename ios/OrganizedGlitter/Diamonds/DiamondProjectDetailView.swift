@@ -40,7 +40,7 @@ struct DiamondProjectDetailView: View {
     }
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 20) {
           header {
             VStack(alignment: .leading, spacing: 0) {
               if showsDates || startedDate != nil { startRow }

@@ -75,7 +75,7 @@ struct ColoringPageDetailView: View {
     let toolsFollowPicker = showingMediumPicker || (mystery.isMystery && !mystery.isRevealed)
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18) {
           DetailHeader(model: model, photo: coverPhoto, surface: .coloringPageCover, artworkLabel: "Page artwork") {
             if mystery.isMystery {
               mysteryTitle
