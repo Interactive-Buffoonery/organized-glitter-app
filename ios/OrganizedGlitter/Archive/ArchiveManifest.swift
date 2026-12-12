@@ -400,6 +400,10 @@ struct LegacyArchive: Sendable {
     warningCount = warnings.count + missing.count
   }
 
+  func availableAlbumPaths(in project: ArchiveObject) -> [String] {
+    project.strings("albumPhotoPaths").filter { !missing.contains($0) }
+  }
+
   private static func records(_ row: ArchiveObject, _ key: String, maximum: Int = 10_000) throws -> [ArchiveObject] {
     guard let values = row[key]?.array, values.count <= maximum else { throw ArchiveError.invalidManifest }
     let records = values.compactMap(\.object)

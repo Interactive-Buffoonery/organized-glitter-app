@@ -21,7 +21,9 @@ struct ArchivePreparationTests {
     let review = try PreparedArchives(urls: [url])
     let archive = try #require(review.legacy)
     #expect(archive.missing == ["photos/one.jpg"])
-    #expect(archive.projects.first?.strings("albumPhotoPaths") == ["photos/two.jpg", "photos/one.jpg"])
+    let kit = try #require(archive.projects.first)
+    #expect(kit.strings("albumPhotoPaths") == ["photos/two.jpg", "photos/one.jpg"])
+    #expect(archive.availableAlbumPaths(in: kit) == ["photos/two.jpg"])
   }
 
   @Test func restoreReviewAcceptsAcrylicGelPenMediums() throws {

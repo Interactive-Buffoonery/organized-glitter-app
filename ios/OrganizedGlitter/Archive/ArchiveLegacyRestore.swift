@@ -100,11 +100,11 @@ final class ArchiveLegacyRestore {
       progress(0, total)
       do {
         if selection.diamonds {
-          let hasAlbums = archive.projects.contains { !$0.strings("albumPhotoPaths").isEmpty }
+          let hasAlbums = archive.projects.contains { !archive.availableAlbumPaths(in: $0).isEmpty }
           let stored = try await transport.rows("projects", filter: transport.owner,
             fields: hasAlbums ? "id,title,source_url,user,album" : "id,title,source_url,user")
           let plan = try parents(archive.projects, stored: stored, project: true, recovery: recovery)
-          if plan.contains(where: { $0.stored == nil && !$0.archive.strings("albumPhotoPaths").isEmpty }) {
+          if plan.contains(where: { $0.stored == nil && !archive.availableAlbumPaths(in: $0.archive).isEmpty }) {
             // The capabilities endpoint lists multipart v3 and keys, but not the v5 album field.
             do {
               _ = try await transport.rows("projects",
@@ -189,13 +189,7 @@ final class ArchiveLegacyRestore {
           report.issue("“\(row.text("title"))” has a changed or missing restore target.")
           continue
         }
-        if project, let selected, receipt.archiveCreated, !receipt.confirmed,
-          !row.strings("albumPhotoPaths").isEmpty,
-          selected.strings("album").count != row.strings("albumPhotoPaths").count {
-          report.issue("The album for “\(row.text("title"))” could not be verified. Check the project before retrying.")
-          continue
-        }
-        if selected != nil { receipt.confirmed = true }
+        if !project, selected != nil { receipt.confirmed = true }
         result.append(Parent(archive: row, stored: selected, receipt: receipt))
         continue
       }
@@ -210,7 +204,7 @@ final class ArchiveLegacyRestore {
       }
       let match = own ?? candidates.first
       let receipt = ArchiveRecovery.Receipt(id: match?.text("id") ?? id,
-        archiveCreated: own != nil || match == nil, confirmed: match != nil)
+        archiveCreated: own != nil || match == nil, confirmed: match != nil && (!project || own == nil))
       guard claimed.insert(receipt.id).inserted else {
         report.issue("“\(row.text("title"))” shares a restore target with another record.")
         continue
@@ -236,13 +230,45 @@ final class ArchiveLegacyRestore {
     text.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
   }
 
+  private func albumMatches(_ saved: ArchiveObject, paths: [String]) async throws -> Bool {
+    let names = saved.strings("album")
+    guard names.count == paths.count else { return false }
+    let library = transport.library
+    var token = try await library.client.archiveFileToken(scope: library.scope)
+    var renewal = Date.now.addingTimeInterval(ProtectedFileAccess.renewalDelay(for: token))
+    let zip = self.zip
+    for (name, path) in Swift.zip(names, paths) {
+      try library.checkArchiveAccess(writing: true)
+      if Date.now >= renewal {
+        token = try await library.client.archiveFileToken(scope: library.scope)
+        renewal = Date.now.addingTimeInterval(ProtectedFileAccess.renewalDelay(for: token))
+      }
+      let data = try await library.client.archivePhoto(
+        scope: library.scope, collection: "projects", id: saved.text("id"), filename: name, token: token)
+      let matches = try await PreparedArchives.background {
+        try zip.data(path, maximum: 10_485_760) == data
+      }
+      guard matches else { return false }
+    }
+    try library.checkArchiveAccess(writing: true)
+    return true
+  }
+
   private func restoreProject(_ plan: Parent, recovery: ArchiveRecovery) async throws {
     let project = plan.archive
     let ref = project.text("ref")
     var receipt = plan.receipt
+    let paths = archive.availableAlbumPaths(in: project)
+    if let stored = plan.stored {
+      if receipt.archiveCreated, !receipt.confirmed, !paths.isEmpty,
+        try await albumMatches(stored, paths: paths) == false {
+        report.issue("The album for “\(project.text("title"))” could not be verified. Check the project before retrying.")
+        return
+      }
+      receipt.confirmed = true
+    }
     try recovery.save(ref, receipt)
     if plan.stored == nil {
-      let paths = project.strings("albumPhotoPaths")
       var files = try await photo(project.text("coverPhotoPath"), field: "image", maximum: 10_485_760)
       for path in paths {
         let parts = try await photo(path, field: "album", maximum: 10_485_760)
@@ -267,7 +293,12 @@ final class ArchiveLegacyRestore {
       try recovery.save(ref, receipt)
       report.projects += 1
       report.photos += files.count
-    } else { report.matched += 1 }
+    } else {
+      report.matched += 1
+      if !receipt.archiveCreated, !paths.isEmpty {
+        report.issue("Kept the existing project “\(project.text("title"))” and skipped its backup album.")
+      }
+    }
 
     if receipt.archiveCreated {
       try await tags(project.strings("tags"), parentID: receipt.id, coloring: false)

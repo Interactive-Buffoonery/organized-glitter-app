@@ -65,11 +65,13 @@ for that same photo. A bulk import cannot provide that confirmation.
 An export with album photos uses archive schema 5. It keeps album paths in
 order and the cover in its own field. Archives without album photos still
 use schema 4 with color keys or schema 2 otherwise. Check album support
-before creating missing projects on restore, verify the saved photo count,
-and report an unconfirmed result if recovery cannot verify it. Never append
-photos on a retry to an already matched project. Changing the limit requires
-coordinating the PocketBase file field, request sizes, web and native clients,
-and both archive readers.
+before creating missing projects on restore. A missing ZIP entry counts as
+a warning. Restore the kit and the available photos in order, then check
+the saved count. After an interrupted create, compare the saved originals
+in order with the ZIP before confirming recovery. Keep an existing kit's
+album intact and report when its backup photos were skipped. Changing the
+limit requires coordinating the PocketBase file field, request sizes, web
+and native clients, and both archive readers.
 
 ## Randomizer history
 
