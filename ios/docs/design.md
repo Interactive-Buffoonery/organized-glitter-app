@@ -80,7 +80,10 @@ screen backgrounds. The Shelf redesign (Option B in
   The book contact sheet has separate targets for opening a page and
   changing its status. A confirmed page status change can be undone from
   the grid or page detail. Keep the book’s lazy grid out of a lazy vertical
-  stack to avoid layout loops at the largest accessibility size.
+  stack to avoid layout loops at the largest accessibility size. Book details
+  jumps to the saved publication details and notes below the grid. History
+  opens a journal for just that book, with links back to each page. Keep
+  unrevealed mystery photos out of journal previews and photo grids.
 - **Covers.** `CoverArtwork` draws every cover in a 4:5 frame, filled and
   clipped. Records without art get a `GeneratedCover`: a Berry Cream gradient
   seeded by record id, the title in Caveat, and a craft glyph.

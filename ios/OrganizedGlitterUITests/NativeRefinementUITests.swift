@@ -59,6 +59,35 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("coloring-page-status")
   }
 
+  func testBookHistoryOpensItsPageAndReturnsToTheSameGrid() throws {
+    let app = launchFixture()
+    openLibrary(app)
+    selectCraft("Coloring", in: app)
+    openCard(named: "Smithsonian Libraries Coloring Pages, Volume 2", in: app)
+    let history = element("detail.book.history", in: app)
+    guard history.waitForExistence(timeout: 5) else { return XCTFail("Book history is missing") }
+    history.tap()
+    let grid = app.buttons["notes.grid"]
+    guard grid.waitForExistence(timeout: 5) else { return XCTFail("Page photo grid is missing") }
+    XCTAssertTrue(app.buttons["notes.entry.design-page-note-1"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["Summer Garden Blooms"].exists)
+    try capture("book-history")
+    grid.tap()
+    let tile = app.buttons["notes.photo.coloring-note:design-page-note-1"]
+    guard tile.waitForExistence(timeout: 5) else { return XCTFail("This page's photo is missing") }
+    XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "notes.photo.")).count, 1)
+    try capture("book-history-photos")
+    tile.tap()
+    let source = app.buttons["notes.entry.design-page-note-1"]
+    guard source.waitForExistence(timeout: 5) else { return XCTFail("Could not open the note") }
+    source.tap()
+    XCTAssertTrue(element("detail.page", in: app).waitForExistence(timeout: 5))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(tile.waitForExistence(timeout: 5))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(element("detail.book.page.design-page-0", in: app).waitForExistence(timeout: 5))
+  }
+
   func testFullAlbumOffersSpaceManagementBeforeRemovingTheCover() throws {
     let app = launchFixture(arguments: ["-fixture-full-album"])
     openLibrary(app)

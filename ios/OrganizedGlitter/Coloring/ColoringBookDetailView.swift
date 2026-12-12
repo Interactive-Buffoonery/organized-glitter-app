@@ -220,21 +220,40 @@ struct ColoringBookDetailView: View {
       }
       DetailStatusMenu<BookStatus>(
         current: book.status, model: model, onCollectionChanged: onCollectionChanged)
-      if hasDetails {
-        Button {
-          withAnimation(reduceMotion ? nil : .snappy) {
-            proxy.scrollTo("book-details", anchor: .top)
-          }
-        } label: {
-          Label("Book details", systemImage: "info.circle")
-            .frame(minHeight: 44)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(theme.pageAction)
-        .accessibilityIdentifier("detail.book.showDetails")
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 16) { bookLinks(proxy, hasDetails: hasDetails) }.fixedSize()
+        VStack(alignment: .leading, spacing: 0) { bookLinks(proxy, hasDetails: hasDetails) }
       }
+      .buttonStyle(.plain)
+      .foregroundStyle(theme.pageAction)
     }
+  }
+
+  @ViewBuilder private func bookLinks(_ proxy: ScrollViewProxy, hasDetails: Bool) -> some View {
+    if hasDetails {
+      Button {
+        withAnimation(reduceMotion ? nil : .snappy) {
+          proxy.scrollTo("book-details", anchor: .top)
+        }
+      } label: {
+        Label("Book details", systemImage: "info.circle")
+          .frame(minHeight: 44)
+          .contentShape(.rect)
+      }
+      .accessibilityIdentifier("detail.book.showDetails")
+    }
+    NavigationLink {
+      BookPageHistory(book: book, library: model.library, logEditor: $logEditor) {
+        model.needsBookPageRefresh = true
+        await onCollectionChanged()
+      }
+    } label: {
+      Label("History", systemImage: "clock.arrow.circlepath")
+        .frame(minHeight: 44)
+        .contentShape(.rect)
+    }
+    .accessibilityLabel("Page history")
+    .accessibilityIdentifier("detail.book.history")
   }
 
   private var progress: some View {
@@ -347,6 +366,25 @@ struct ColoringBookDetailView: View {
 }
 
 /// The page link and its status picker are separate tap targets.
+private struct BookPageHistory: View {
+  let book: ColoringBookRecord
+  let library: LibrarySession
+  @Binding var logEditor: LibraryItemDetailModel?
+  let onCollectionChanged: @MainActor @Sendable () async -> Void
+  @State private var selectedPage: LibraryItem?
+
+  var body: some View {
+    NotesFeedView(
+      library: library, verticals: VerticalPreferences(diamondPainting: false, coloringBooks: true),
+      historyBook: book, openItem: { selectedPage = $0 }
+    )
+    .navigationDestination(item: $selectedPage) { page in
+      LibraryItemDetailDestination(
+        item: page, library: library, logEditor: $logEditor, onCollectionChanged: onCollectionChanged)
+    }
+  }
+}
+
 private struct ColoringBookPageCard: View {
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.theme) private var theme

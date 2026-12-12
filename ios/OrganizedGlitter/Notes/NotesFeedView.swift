@@ -73,7 +73,8 @@ struct NotesFeedView: View {
   let library: LibrarySession
   let verticals: VerticalPreferences
   let craftingStreak: CraftingStreakView?
-  let onAddNote: (NotesSourceID?) -> Void
+  let historyBook: ColoringBookRecord?
+  let onAddNote: ((NotesSourceID?) -> Void)?
   let openItem: (LibraryItem) -> Void
 
   @State private var filters: NotesFilterModel
@@ -98,16 +99,20 @@ struct NotesFeedView: View {
   init(
     library: LibrarySession, verticals: VerticalPreferences,
     craftingStreak: CraftingStreakView? = nil,
-    onAddNote: @escaping (NotesSourceID?) -> Void,
+    historyBook: ColoringBookRecord? = nil,
+    onAddNote: ((NotesSourceID?) -> Void)? = nil,
     openItem: @escaping (LibraryItem) -> Void
   ) {
     self.library = library
     self.verticals = verticals
     self.craftingStreak = craftingStreak
+    self.historyBook = historyBook
     self.onAddNote = onAddNote
     self.openItem = openItem
     _filters = State(initialValue: NotesFilterModel(library: library))
   }
+
+  private var title: String { historyBook == nil ? "Notes" : "Page history" }
 
   var body: some View {
     let availableCrafts = NotesCraft.available(for: verticals)
@@ -116,14 +121,14 @@ struct NotesFeedView: View {
         HStack(alignment: .top, spacing: 26) {
           ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-              Text("Notes")
+              Text(title)
                 .font(.caveat(size: 38))
                 .foregroundStyle(theme.foreground)
                 .accessibilityAddTraits(.isHeader)
               craftingStreak
               controls(availableCrafts)
               if sections.count > 1 { monthPicker(proxy) }
-              recentSources
+              if historyBook == nil { recentSources }
             }
             .padding(.vertical, 16)
           }
@@ -138,7 +143,7 @@ struct NotesFeedView: View {
       }
     }
     .onGeometryChange(for: Bool.self) { $0.size.width >= 740 } action: { hasRoomForSidebar = $0 }
-    .searchable(text: $search, prompt: "Search notes, projects and books")
+    .searchable(text: $search, prompt: historyBook == nil ? "Search notes, projects and books" : "Search page notes")
     .sheet(item: $selectedNote, onDismiss: finishReading) { selection in
       if let entry = allEntries.first(where: { $0.id == selection.id }) {
         JournalNoteSheet(
@@ -152,7 +157,7 @@ struct NotesFeedView: View {
     .photoViewer(photos, library: library, surface: .notesFeed)
     .background { theme.themedBackground.ignoresSafeArea() }
     .refreshable { await refresh() }
-    .navigationTitle("Notes")
+    .navigationTitle(title)
     .navigationBarTitleDisplayMode(sizeClass == .regular ? .inline : .large)
     .accessibilityIdentifier("notes.feed")
     .toolbar {
@@ -173,11 +178,13 @@ struct NotesFeedView: View {
           .accessibilityIdentifier("notes.year")
         }
       }
-      ToolbarItem(placement: .topBarTrailing) {
-        Button("Add progress note", systemImage: "square.and.pencil", action: addNote)
-          .disabledWhileFormPresented(formDrawer)
-          .disabled(availableCrafts.isEmpty)
-          .accessibilityIdentifier("notes.add")
+      if onAddNote != nil {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Add progress note", systemImage: "square.and.pencil", action: addNote)
+            .disabledWhileFormPresented(formDrawer)
+            .disabled(availableCrafts.isEmpty)
+            .accessibilityIdentifier("notes.add")
+        }
       }
     }
     .task(id: needsSearchIndex ? entriesRevision : nil) {
@@ -226,9 +233,14 @@ struct NotesFeedView: View {
       }
       searchIndex = nil
       entriesRevision &+= 1
-      allEntries = NotesFeed.entries(
-        items: library.items, diamondNotes: library.progressNotes,
+      let entries = NotesFeed.entries(
+        items: library.items, diamondNotes: historyBook == nil ? library.progressNotes : [],
         coloringNotes: library.coloringPageProgressNotes)
+      if let historyBook {
+        allEntries = entries.filter { $0.sourceID == .book(historyBook.id) }
+      } else {
+        allEntries = entries
+      }
       updateVisible()
     }
   }
@@ -277,7 +289,11 @@ struct NotesFeedView: View {
                 }
                 .id(month.id)
                 ForEach(month.entries) { entry in
-                  JournalNote(entry: entry)
+                  if historyBook != nil {
+                    JournalNote(entry: entry, openItem: { openItem(entry.target) })
+                  } else {
+                    JournalNote(entry: entry)
+                  }
                 }
               }
             }
@@ -302,7 +318,21 @@ struct NotesFeedView: View {
           craftPicker(crafts).pickerStyle(.segmented)
         }
       }
-      if library.hasSnapshot && !sources.isEmpty {
+      if let historyBook {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 12) {
+            Text(historyBook.title).fixedSize()
+            Spacer(minLength: 0)
+            displayControls
+          }
+          VStack(alignment: .leading, spacing: 8) {
+            Text(historyBook.title)
+            displayControls
+          }
+        }
+        .font(.karla(.headline))
+        .foregroundStyle(theme.foreground)
+      } else if library.hasSnapshot && !sources.isEmpty {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 6) {
             sourcePicker.fixedSize()
@@ -487,7 +517,7 @@ struct NotesFeedView: View {
     search = ""
   }
 
-  private func addNote() { onAddNote(filters.source) }
+  private func addNote() { onAddNote?(filters.source) }
 
   private var selectedSource: NotesSource? {
     sources.first { $0.id == filters.source }
@@ -600,7 +630,7 @@ struct NotesFeedView: View {
     display.timeStyle = .none
 
     photos = entries.compactMap { entry -> DetailPhoto? in
-      guard
+      guard !entry.hidesPhoto,
         let thumbnail = protectedFiles?.photoURL(for: entry.note, thumb: ArtworkThumb.gallery),
         let fullSize = protectedFiles?.photoURL(for: entry.note)
       else { return nil }
@@ -627,6 +657,8 @@ struct NotesFeedView: View {
         Label("No matching notes", systemImage: "magnifyingglass")
       } else if grid || photosOnly {
         Label("No photos here", systemImage: "photo")
+      } else if historyBook != nil {
+        Label("No page notes yet", systemImage: "note.text")
       } else if let selectedSource {
         Label("No notes for \(selectedSource.title)", systemImage: "note.text")
       } else if filters.year != nil {
@@ -646,7 +678,7 @@ struct NotesFeedView: View {
           .buttonStyle(.borderedProminent)
           .tint(theme.primary)
           .accessibilityIdentifier("notes.filters.clear")
-      } else if !NotesCraft.available(for: verticals).isEmpty {
+      } else if onAddNote != nil && !NotesCraft.available(for: verticals).isEmpty {
         Button("Add a progress note", action: addNote)
           .disabledWhileFormPresented(formDrawer)
           .buttonStyle(.borderedProminent)

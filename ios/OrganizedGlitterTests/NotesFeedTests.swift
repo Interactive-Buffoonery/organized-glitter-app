@@ -21,6 +21,27 @@ struct NotesFeedTests {
       image: nil, created: created, updated: created, expand: nil)
   }
 
+  @Test func mysteryProgressPhotosStayOutOfTheGridUntilRevealed() {
+    var mystery = book
+    mystery.isMystery = true
+    let photo = ColoringProgressNoteRecord(
+      id: "photo", user: "feature-user", page: page.id, content: "First colors",
+      date: "2026-09-01", image: "blue.jpg", created: "", updated: "", expand: nil)
+    let entries = NotesFeed.entries(
+      items: [.book(mystery), .page(page)], diamondNotes: [], coloringNotes: [photo])
+    let crafts = VerticalPreferences(diamondPainting: false, coloringBooks: true)
+    #expect(entries.map(\.note.content) == ["First colors"])
+    #expect(NotesFeed.filter(entries, craft: .coloring, year: nil, verticals: crafts, photosOnly: true).isEmpty)
+
+    let revealed = ColoringPageRecord(
+      id: page.id, book: book.id, pageNumber: 3, status: "completed", photos: [],
+      revealedSubject: "Bluebell", completedAt: nil, startedAt: nil, created: "", updated: "", expand: nil)
+    let visible = NotesFeed.entries(
+      items: [.book(mystery), .page(revealed)], diamondNotes: [], coloringNotes: [photo])
+    #expect(NotesFeed.filter(visible, craft: .coloring, year: nil, verticals: crafts, photosOnly: true)
+      .map(\.note.recordID) == [photo.id])
+  }
+
   @Test func aBookJournalKeepsPhotoResultsAndNewNotesWithinTheSelectedBook() throws {
     let other = featurePage("other", book: "another", number: 1, status: "in_progress")
     let items: [LibraryItem] = [.diamond(project), .book(book), .page(page), .page(other)]

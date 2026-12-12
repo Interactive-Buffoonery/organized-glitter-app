@@ -33,9 +33,14 @@ struct JournalNote: View {
       .accessibilityValue(date)
       .accessibilityIdentifier("notes.entry.\(entry.note.recordID)")
 
+      if entry.hidesPhoto {
+        Label("Photo hidden until you reveal this page", systemImage: "eye.slash")
+          .font(.karla(.subheadline))
+          .foregroundStyle(theme.mutedForeground)
+      }
       ProgressNoteEntry(
         note: entry.note,
-        photoURL: protectedFiles?.photoURL(for: entry.note, thumb: ArtworkThumb.journal),
+        photoURL: entry.hidesPhoto ? nil : protectedFiles?.photoURL(for: entry.note, thumb: ArtworkThumb.journal),
         embeddedInJournal: true,
         maxPhotoHeight: maxPhotoHeight)
     }

@@ -55,6 +55,11 @@ struct NotesFeedEntry: Identifiable, Hashable, Sendable {
   let contextTitle: String
   var book: ColoringBookRecord?
 
+  var hidesPhoto: Bool {
+    guard case .page(let page) = target, note.image?.nonEmpty != nil else { return false }
+    return MysteryPagePresentation(page: page, isMystery: book?.isMystery == true).hidesThumbnail
+  }
+
   var sourceArtwork: LibraryItem? {
     switch target {
     case .diamond: target
@@ -173,7 +178,7 @@ enum NotesFeed {
         && (selected == .all || $0.craft == selected)
         && (year == nil || $0.year == year)
         && (source == nil || $0.sourceID == source)
-        && (!photosOnly || $0.note.image?.nonEmpty != nil)
+        && (!photosOnly || ($0.note.image?.nonEmpty != nil && !$0.hidesPhoto))
     }
   }
 
