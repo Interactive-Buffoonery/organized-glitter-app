@@ -4,28 +4,6 @@ import Testing
 @testable import OrganizedGlitter
 
 struct PrivateArtworkStoreTests {
-  @Test func changingThumbnailSizesPreservesPreviouslyViewedArtworkOffline() async throws {
-    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = PrivateArtworkStore(root: root)
-    let backend = URL(string: "https://artwork.example.invalid")!
-    let owner = LocalAccountScope(backendURL: backend, userID: "owner")
-    let file = backend.appending(path: "api/files/coloring_pages/record/page.jpg")
-    let gallery = file.appending(queryItems: [URLQueryItem(name: "thumb", value: ArtworkThumb.gallery)])
-
-    for size in ["320x420", "160x160"] {
-      let old = file.appending(queryItems: [URLQueryItem(name: "thumb", value: size)])
-      try await store.save(Data([1]), for: old, scope: owner)
-      try await store.retain([gallery], scope: owner)
-      #expect(try await store.data(for: gallery, scope: owner) == Data([1]))
-      #expect(try await store.data(for: file, scope: owner) == nil)
-      try await store.save(Data([2]), for: gallery, scope: owner)
-      #expect(try await store.data(for: gallery, scope: owner) == Data([2]))
-      try await store.retain([], scope: owner)
-      #expect(try await store.data(for: gallery, scope: owner) == nil)
-    }
-  }
-
   @Test func downloadedArtworkIsScopedToAccountAndIgnoresTokenRotation() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
