@@ -177,7 +177,6 @@ struct LibraryView: View {
         if horizontalSizeClass != .regular {
           ToolbarItem(placement: .topBarLeading) {
             randomizerButton
-              .labelStyle(.titleAndIcon)
           }
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -288,9 +287,16 @@ struct LibraryView: View {
   }
 
   private var randomizerButton: some View {
-    Button(RandomizerPageCopy.title, systemImage: "shuffle") { showsRandomizer = true }
-      .disabledWhileFormPresented(formDrawer)
-      .accessibilityIdentifier("library.randomizer")
+    Button {
+      showsRandomizer = true
+    } label: {
+      HStack(spacing: 6) {
+        Image(systemName: "shuffle").accessibilityHidden(true)
+        Text(RandomizerPageCopy.title)
+      }
+    }
+    .disabledWhileFormPresented(formDrawer)
+    .accessibilityIdentifier("library.randomizer")
   }
 
   /// iPadOS 26 hides a tab root's navigation title when the tab bar is at
