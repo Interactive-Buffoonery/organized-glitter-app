@@ -10,7 +10,10 @@ struct AccountAvatarView: View {
   let preferences: AccountPreferencesModel
 
   @State private var item: PhotosPickerItem?
+  /// The uncropped selection, so recropping starts from the full image.
+  @State private var original: ProcessedDetailPhoto?
   @State private var photo: ProcessedDetailPhoto?
+  @State private var cropSelection: CropSelection?
   @State private var preview: UIImage?
   @State private var isPreparing = false
   @State private var errorMessage: String?
@@ -25,6 +28,12 @@ struct AccountAvatarView: View {
       Section {
         avatar
           .task(id: item) { await preparePhoto() }
+          .fullScreenCover(item: $cropSelection) { selection in
+            CoverCropView(photo: selection.photo, aspectRatio: 1, title: "Crop Photo",
+              previewLabel: "Photo crop preview", showsCircleGuide: true) { cropped in
+              choose(cropped, from: selection.photo)
+            }
+          }
         PhotosPicker(selection: $item, matching: .images) {
           Label("Choose photo", systemImage: "photo")
         }
@@ -33,6 +42,10 @@ struct AccountAvatarView: View {
         if photo != nil {
           Button("Save photo") { Task { await savePhoto() } }
             .disabled(!canSave)
+          if let original {
+            Button("Crop photo") { cropSelection = CropSelection(photo: original) }
+              .disabled(preferences.isSaving || isPreparing)
+          }
           Button("Discard selection") { clearSelection() }
             .disabled(preferences.isSaving || isPreparing)
         } else if hasAvatar {
@@ -106,11 +119,10 @@ struct AccountAvatarView: View {
     do {
       let processed = try await DetailPhotoProcessor.process(item: item)
       try Task.checkCancellation()
-      guard let image = UIImage(data: processed.data) else {
+      guard UIImage(data: processed.data) != nil else {
         throw DetailPhotoProcessingError.unsupportedImage
       }
-      photo = processed
-      preview = image
+      cropSelection = CropSelection(photo: processed)
     } catch {
       guard !Task.isCancelled else { return }
       errorMessage = DetailPhotoProcessingError.message(for: error)
@@ -128,7 +140,20 @@ struct AccountAvatarView: View {
     }
   }
 
+  /// Cancelling the crop never reaches here, so an earlier selection stays.
+  private func choose(_ cropped: ProcessedDetailPhoto, from source: ProcessedDetailPhoto) {
+    guard let image = UIImage(data: cropped.data) else {
+      errorMessage = DetailPhotoProcessingError.unsupportedImage.message
+      return
+    }
+    original = source
+    photo = cropped
+    preview = image
+    errorMessage = nil
+  }
+
   private func clearSelection() {
+    original = nil
     photo = nil
     preview = nil
     errorMessage = nil
