@@ -55,8 +55,7 @@ struct ListEntriesView: View {
   private var canWrite: Bool { connectionAvailable && !busy && entries != nil }
 
   var body: some View {
-    let artistCounts = kind == .artist && library.hasSnapshot
-      ? ManagedListEntry.artistCounts(in: library.items, userID: library.userID) : nil
+    let counts = library.hasSnapshot ? kind.usageCounts(in: library.items, userID: library.userID) : nil
     List {
       Section {
         if let entries {
@@ -68,9 +67,22 @@ struct ListEntriesView: View {
                 : "Add one here or while editing a record."))
           }
           ForEach(entries, id: \.id) { entry in
-            entryRow(entry, projectCount: artistCounts.map { $0[entry.id, default: 0] })
-              .swipeActions(allowsFullSwipe: false) { actions(entry) }
-              .contextMenu { actions(entry) }
+            HStack(spacing: 8) {
+              entryRow(entry, count: counts.map { $0[entry.id, default: 0] })
+                .frame(maxWidth: .infinity, alignment: .leading)
+              Menu {
+                actions(entry)
+              } label: {
+                Image(systemName: "ellipsis.circle")
+                  .frame(minWidth: 44, minHeight: 44)
+                  .contentShape(.rect)
+              }
+              .buttonStyle(.borderless)
+              .accessibilityLabel("Actions for \(entry.name)")
+              .disabled(!canWrite)
+            }
+            .swipeActions(allowsFullSwipe: false) { actions(entry) }
+            .contextMenu { actions(entry) }
           }
         } else if errorMessage == nil {
           ProgressView("Loading lists")
@@ -165,43 +177,62 @@ struct ListEntriesView: View {
   }
 
   @ViewBuilder
-  private func entryRow(_ entry: ManagedListEntry, projectCount: Int?) -> some View {
-    if kind == .artist, let projectCount, projectCount > 0 {
+  private func entryRow(_ entry: ManagedListEntry, count: Int?) -> some View {
+    if let count, count > 0, let request = kind.libraryRequest(for: entry.id) {
       Button {
-        onLibraryRequest(LibraryRequest(artistID: entry.id))
+        onLibraryRequest(request)
       } label: {
         HStack {
-          entryLabel(entry, projectCount: projectCount)
-          Spacer()
+          entryLabel(entry, count: count)
+          Spacer(minLength: 4)
           Image(systemName: "chevron.forward")
             .font(.karla(.caption))
             .foregroundStyle(.secondary)
             .accessibilityHidden(true)
         }
-        .contentShape(Rectangle())
+        .contentShape(.rect)
       }
       .buttonStyle(.plain)
+      .accessibilityHint("Show in Library")
     } else {
-      entryLabel(entry, projectCount: projectCount)
+      entryLabel(entry, count: count)
     }
   }
 
-  private func entryLabel(_ entry: ManagedListEntry, projectCount: Int?) -> some View {
+  private func usageLabel(_ count: Int?) -> String {
+    if ListKind.diamond.contains(kind) {
+      guard let count else { return "Project count unavailable" }
+      if count == 0 { return "No projects" }
+      return count == 1 ? "1 project" : "\(count) projects"
+    }
+    guard let count else { return "Book count unavailable" }
+    if count == 0 { return "No books" }
+    return count == 1 ? "1 book" : "\(count) books"
+  }
+
+  private func entryLabel(_ entry: ManagedListEntry, count: Int?) -> some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(entry.name)
-        .foregroundStyle(theme.cardForeground)
-      if kind == .artist {
+      HStack(spacing: 8) {
+        if kind.isTag, let color = entry.color, color.hasPrefix("#"), color.count == 7,
+          let hex = UInt32(color.dropFirst(), radix: 16)
+        {
+          Circle().fill(Color(hex: hex))
+            .overlay { Circle().strokeBorder(theme.cardForeground.opacity(0.25)) }
+            .frame(width: 14, height: 14)
+            .accessibilityHidden(true)
+        }
+        Text(entry.name)
+          .foregroundStyle(theme.cardForeground)
+      }
+      if kind != .medium {
         Group {
-          if let projectCount {
-            if projectCount == 0 { Text("No projects") }
-            else if projectCount == 1 { Text("1 project") }
-            else { Text("\(projectCount) projects") }
-          } else {
-            Text("Project count unavailable")
+          Text(usageLabel(count))
+          if kind.isTag, let created = entry.created.flatMap(PocketBaseDate.date(from:)) {
+            Text("Created \(created.formatted(date: .abbreviated, time: .omitted))")
           }
         }
-        .font(.karla(.caption))
-        .foregroundStyle(.secondary)
+        .font(.karla(.subheadline))
+        .foregroundStyle(theme.mutedForeground)
       }
       if kind == .medium {
         VStack(alignment: .leading, spacing: 4) {

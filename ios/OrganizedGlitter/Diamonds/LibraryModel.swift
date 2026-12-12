@@ -323,7 +323,7 @@ struct LibraryRequest: Equatable {
 
   enum Selection: Equatable {
     case status(String)
-    case artist(String)
+    case filters(LibraryFilters)
   }
 
   init(section: LibrarySection, status: String) {
@@ -332,8 +332,12 @@ struct LibraryRequest: Equatable {
   }
 
   init(artistID: String) {
-    section = .diamonds
-    selection = .artist(artistID)
+    self.init(section: .diamonds, filters: LibraryFilters(artistID: artistID))
+  }
+
+  init(section: LibrarySection, filters: LibraryFilters) {
+    self.section = section
+    selection = .filters(filters)
   }
 
   var status: String? {
@@ -468,8 +472,8 @@ final class LibraryModel {
     searchText = ""
     committedSearch = ""
     statusFilter = request.status
-    if case .artist(let id) = request.selection {
-      filters.artistID = id
+    if case .filters(let requested) = request.selection {
+      filters = requested
       filters.includeArchived = true
       filters.includeDestashed = true
     }
