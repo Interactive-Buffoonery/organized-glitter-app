@@ -96,6 +96,10 @@ by the note ref to keep its caption separately. A repaired ZIP can then
 restore the complete note once without overwriting the earlier caption.
 If an older restore used the full ID for just the caption, use "photo:"
 followed by the ref for the recovered note and report the separate entry.
+Reserve all three IDs before comparing other notes, even when replaying a
+partial ZIP after the user edited the recovered photo or deleted a caption.
+If both photo IDs hold text alone, check for another matching photo first,
+then report the unresolved photo instead of overwriting either note.
 
 Book covers and page counts also use the online revision check. Compare
 the cover filename for a photo edit, or the original record timestamp when

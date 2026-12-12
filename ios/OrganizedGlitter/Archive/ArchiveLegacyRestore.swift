@@ -630,37 +630,36 @@ final class ArchiveLegacyRestore {
     let zip = self.zip
     var available = Dictionary(current.map { ($0.text("id"), $0) }, uniquingKeysWith: { first, _ in first })
     // Reserve exact IDs before any saved note can match a different entry by content.
-    var pending: [(note: ArchiveObject, id: String, key: NoteKey, keptCaption: Bool)] = []
+    var pending: [(note: ArchiveObject, id: String?, key: NoteKey, keptCaption: Bool)] = []
     for note in notes {
       let ref = note.text("ref")
       let path = note.text("imagePath")
       let key = NoteKey(note, hasPhoto: zip.entries[path] != nil)
       let id = identity(ref)
       let saved = available.removeValue(forKey: id)
-      if let saved, !key.hasPhoto || !saved.text("image").isEmpty {
-        report.matched += 1
+      if path.isEmpty {
+        if saved != nil { report.matched += 1 }
+        else { pending.append((note, id, key, false)) }
         continue
       }
-      // A repaired ZIP has the same manifest. Preserve any edits to the first caption.
-      let missing = !path.isEmpty && !key.hasPhoto
-      if missing && key.caption.isEmpty { continue }
+
+      // Either part of a previous recovery can survive an edit or deletion of the other.
       let captionID = identity("caption:\(ref)")
+      let photoID = identity("photo:\(ref)")
       let caption = available.removeValue(forKey: captionID)
-      if missing && caption != nil {
+      let photo = available.removeValue(forKey: photoID)
+      if !key.hasPhoto {
+        if saved != nil || caption != nil || photo != nil { report.matched += 1 }
+        else if !key.caption.isEmpty { pending.append((note, captionID, key, false)) }
+        continue
+      }
+      if saved?.text("image").nonEmpty != nil || photo?.text("image").nonEmpty != nil {
         report.matched += 1
         continue
       }
       // Older restores may have used the full note ID for just the caption.
-      let photoID = identity("photo:\(ref)")
-      if key.hasPhoto, let recovered = available.removeValue(forKey: photoID) {
-        report.matched += 1
-        if recovered.text("image").isEmpty {
-          report.issue("\(location): Kept the saved note from \(key.day). Use Edit note to add its progress photo from the ZIP.")
-        }
-        continue
-      }
-      let completeID = saved == nil ? id : photoID
-      pending.append((note, missing ? captionID : completeID, key, saved != nil || caption != nil))
+      let destination = saved == nil ? id : (photo == nil ? photoID : nil)
+      pending.append((note, destination, key, saved != nil || caption != nil || photo != nil))
     }
     pending.removeAll { entry in
       let source = entry.note.text("oldId")
@@ -684,6 +683,10 @@ final class ArchiveLegacyRestore {
           report.matched += 1
           continue
         }
+      }
+      guard let id else {
+        report.issue("\(location): Kept both saved notes from \(key.day). Use Edit note to add the progress photo from the ZIP.")
+        continue
       }
       let files = try await photo(image, field: "image")
       var row = note.subset("content date")
