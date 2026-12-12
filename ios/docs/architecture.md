@@ -76,6 +76,21 @@ user knows which album needs attention. Changing the limit requires
 coordinating the PocketBase file field, request sizes, web and native
 clients, and both archive readers.
 
+## Page status and Stats
+
+Page status changes use the same queued mobile operation from the book grid
+and page detail. Only a fresh acknowledgement can establish an undo action.
+A replay can contain another device’s newer values. Hide Undo when the local
+record no longer matches the acknowledgement or has pending changes. Save
+the inverse through the same queue and clear only a finish date introduced
+by that change. The mobile endpoint checks lifecycle fields atomically.
+
+Stats loads server totals online. Monthly detail uses the same date-only
+boundaries as the web, from the first of the selected month up to the first
+of the next. Count dated kits even if they moved to another shelf, and include
+only pages still marked completed. The Home snapshot uses the downloaded
+library, so it remains available offline.
+
 ## Randomizer history
 
 The Classic Randomizer selects from a frozen, account-owned library pool with

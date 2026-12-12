@@ -15,8 +15,8 @@ screen backgrounds. The Shelf redesign (Option B in
   Library’s More menu opens Stats, the library Randomizer page, and the separate
   section-number tool. None of these has a tab. Completed library picks save to
   shared online spin history; section numbers are unsaved. Offline picks remain
-  usable without queuing history writes. Stats shows server summaries for
-  enabled crafts and a fixed menu of the ten most recent calendar years.
+  usable without queuing history writes. Stats opens on the current year. Choose All time or a year,
+  filter by craft, and browse the finishes behind each month’s count.
 - **iPad.** The `.sidebarAdaptable` `TabView` gives each craft a `TabSection`:
   Diamond art and Coloring, each with an All row, then one row per non-empty
   shelf with its on-device count, plus a `+` section action to create that craft.
@@ -29,18 +29,14 @@ screen backgrounds. The Shelf redesign (Option B in
 - **Library.** The iPhone craft picker shows Diamond art and Coloring;
   Coloring lists books. Home’s page-status shortcuts open page results in Search
   with a visible status summary and a Clear filter action.
-  One filter row holds Status (All plus each status with hue, symbol, and
-  count), Sort, and a native Covers / Compact / List view picker. The choice
-  persists separately for Diamond art and Coloring on this device.
-  Covers uses two columns with maker credits, specifications, and a status
-  pill. Compact uses three columns with title, written status beside a dot,
-  and lifecycle date. List uses a 52-point cover beside title, maker,
-  specifications and date, and a status pill. Every mode exposes the full
-  metadata to VoiceOver and opens the same detail destination.
-  Those counts are for compact width. In regular width, columns adapt to the
-  available width (Covers 160–220 points, Compact 100–140, List rows 360–530)
-  inside a 1,060-point content width, so iPad shows four or more covers across
-  and List uses two columns of rows.
+  The filter row shows the selected status and count, the sort direction,
+  filters and a view picker. Each craft remembers its view on this device.
+  Covers pairs artwork with credits, specifications and a date. Compact fits
+  more art across each shelf. List puts the same details beside a thumbnail.
+  Table has sortable columns and stacks each row’s fields in narrow windows.
+  All four open the same details and expose the item’s status to VoiceOver.
+  In regular width, columns adapt inside a 1,060-point content width. Two
+  short shelves can sit side by side when every shelf fits in half the width.
   At accessibility sizes, compact width uses one column. Regular width keeps
   multiple columns when space permits: Covers and Compact start at 300 points,
   List starts at 360, and minimum widths increase by 60 points per accessibility
@@ -51,43 +47,38 @@ screen backgrounds. The Shelf redesign (Option B in
   filter controls stack when their full labels cannot fit. With All selected,
   every mode retains status shelves, active work first, with a Home-style
   header that opens the shelf. Sort orders items within each shelf.
-  Diamond lifecycle dates use the web's status-dependent fallback order;
-  books show publisher and the count of pages colored.
+  Kit dates follow the sort field and shelf. A finished kit shows its
+  finish date and active kits can show their last update. Books show their
+  publisher and the number of pages colored.
   A craft with nothing in it hides
   the filter row and shows one "Add your first kit" (or book) prompt that
   opens the editor. In regular width a Caveat heading repeats the
   navigation title (the craft or shelf), since iPadOS 26 hides a tab root's navigation title when the
   tab bar is at the top.
-- **Home.** "Pick up": the date and a Caveat "Welcome back" scroll with the
-  content (the bar title is hidden, since iPadOS 26 hides it at a tab root
-  anyway). A hero card shows the in-progress item worked on most recently
-  across both crafts: latest progress note first, then latest start date,
-  then `updated`. It shows the cover, credits or "Book · page N of M", size
-  and drill, the latest note, and a full-width Log progress button. Below it,
-  "Also in progress" lists the other diamond kits and coloring pages in
-  separate per-craft sections with a circular log button per row. Home shows
-  no stats or counts; on hold, stash, and finished work live in Library. With
-  nothing in progress, an empty state opens the stash shelf.
-  Notes lives in its own tab and iPad sidebar destination.
-- **Notes.** Group progress notes by month, newest first, with craft, year,
-  and project or book filters. Each entry identifies its diamond project or
-  coloring page above the shared photo, date, and caption. Home and Create can open the Notes target
-  picker; it lists in-progress work first and can search older projects/pages.
-  The Notes toolbar can open the same target picker. Notes has its own detail
-  navigation and shares the account-scoped library with every log flow. Home
-  receives an `onNotesRequest` callback for feature actions that select Notes.
-  The picker uses a trailing inspector on iPad and an adaptive sheet on iPhone.
-- **Detail.** A centered hero cover sits above the title and credits. A compact
-  status `Menu` below them uses a soft tint from the web status color family,
-  a status icon, and a written label; its touch target remains at least 44 points.
-  Diamonds show a spec strip (size, drill, diamonds, started) that turns into
-  rows at accessibility sizes, then a Progress heading with a small Log progress
-  action, shared photo-forward note entries, and a Details card (company, artist, kit,
-  dates, tags, source link, notes as plain text). Books keep the page count and
-  completion bar below status, then show pages as a contact sheet with a written status
-  and tinted symbol per page. Page detail uses the same Progress entries below its photos.
-  Detail scroll content uses a plain `VStack`; a `LazyVGrid`
-  inside a `LazyVStack` loops layout at AX5.
+- **Home.** New users choose crafts in a welcome sheet. Account keeps the
+  same controls. Returning users can open or dismiss What’s new. The default
+  order puts the latest activity first and groups the rest by craft. The
+  craft filter and sort menu let people focus on one craft, older work or a
+  title. The featured project has a prominent Log progress button. Other
+  projects have a pencil action. A summary shows in-progress counts and this
+  month’s finishes. With no work in progress, Home offers the stash and
+  shortcuts for creating a kit or book.
+- **Notes.** Search captions and project or book titles. Filter by craft,
+  year, project or book. The feed groups notes by month, newest first. Photos
+  only hides entries without images. The continuous photo grid opens the
+  whole entry before zooming, and Back returns to the grid. The month picker
+  jumps through long journals. Home, Create and Notes share a target picker
+  that puts active work first and keeps a selected project or book in scope.
+- **Detail.** The header pairs artwork with the title, credits and a labeled
+  status menu. Kits show the editable start or finish date for the current
+  status near the specifications. Photos open the full album, with a count
+  and a Manage action. At capacity, show Album full and explain how to free
+  a spot. Keep a selected replacement available while the user manages space.
+  Project journals put a photo thumbnail next to its caption.
+  The book contact sheet has separate targets for opening a page and
+  changing its status. A confirmed page status change can be undone from
+  the grid or page detail. Keep the book’s lazy grid out of a lazy vertical
+  stack to avoid layout loops at the largest accessibility size.
 - **Covers.** `CoverArtwork` draws every cover in a 4:5 frame, filled and
   clipped. Records without art get a `GeneratedCover`: a Berry Cream gradient
   seeded by record id, the title in Caveat, and a craft glyph.
@@ -222,9 +213,9 @@ tokens) was removed with the Create tab.
 
 ## Variants
 
-- **Light — "Berry Cream."** Blush-to-lilac gradient, raspberry primary.
-- **Dark — "Berry Cream after dark."** Deep navy stage with a purple radial
-  bloom rising from the bottom.
+The account palette controls page backgrounds independently of appearance.
+Lilac Dusk is the fallback. Raspberry Sunrise uses warmer stops. Both use
+raspberry actions in light mode and a deep navy background in dark mode.
 
 `ThemeFlavor` is `system` / `light` / `dark`. Retired Catppuccin raw values
 (from older builds or the account's `theme_preference`) fail to parse and fall
@@ -262,20 +253,19 @@ Painted behind every screen via `Theme.themedBackground`, including list
 screens through `.themedScrollBackground()`. Never leave a screen on the
 stock grouped-list grey.
 
-- **Light** uses a top-to-bottom blush-to-lilac `backgroundGradient`:
+Light backgrounds run from top to bottom.
 
-| Stop | Light |
+| Palette | Stops |
 | --- | --- |
-| Top | `#FDEEF3` |
-| Middle | `#F8E9F6` |
-| Bottom | `#E7DEFA` |
+| Lilac Dusk | `#B59BF0` → `#D3B5F2` → `#F1CBE9` → `#FCE9F0` |
+| Raspberry Sunrise | `#F58FB6` → `#F9B7C4` → `#FCD9DA` → `#F6E6F4` → `#E9DEFA` |
 
-- **Dark — "Berry Cream after dark"** matches the web theme at revision
-  `70990b79c2883a46c6455618cf3abb17c582bc9a` (`src/index.css`). It paints an
-  opaque navy base (`#151533`) with a quiet translucent lavender ellipse.
-  Its center is `(0.5, 1.18)` and its radii are 120% of the viewport width
-  and 76% of its height. The glow stays below the viewport and scales
-  independently on each axis, including on iPad and in landscape.
+Dark backgrounds paint a translucent ellipse over navy (`#151533`).
+Raspberry Sunrise uses `#B04A7E` and `#6A2E55` for the first two stops.
+The table below gives the Lilac Dusk colors.
+The ellipse’s center is `(0.5, 1.18)` and its radii are 120% of the viewport width
+and 76% of its height. The glow stays below the viewport and scales
+independently on each axis, including on iPad and in landscape.
 
 | Stop | Location | Color | Opacity |
 | --- | --- | --- | --- |
