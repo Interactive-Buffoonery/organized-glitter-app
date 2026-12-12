@@ -283,7 +283,7 @@ extension View {
       if let route = drawer.route {
         route.content
           .id(route.id)
-          .safeAreaInset(edge: .top, spacing: 0) {
+          .safeAreaInset(edge: .bottom, spacing: 0) {
             if emailLinkWaiting {
               Label("Finish editing to open your email link.", systemImage: "envelope")
                 .font(.karla(.subheadline))
