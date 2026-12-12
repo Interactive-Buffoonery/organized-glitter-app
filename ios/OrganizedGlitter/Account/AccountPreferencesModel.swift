@@ -19,10 +19,11 @@ struct VerticalPreferences: Codable, Equatable, Sendable {
 
 struct DashboardSettingsRecord: Decodable, Sendable {
   let id: String
+  let user: String?
   let verticalEnabled: VerticalPreferences?
 
   enum CodingKeys: String, CodingKey {
-    case id
+    case id, user
     case verticalEnabled = "vertical_enabled"
   }
 }
@@ -252,20 +253,11 @@ final class AccountPreferencesModel {
     let operation: AnalyticsOperation = settingsID == nil ? .createRecord : .updateRecord
 
     do {
-      if let settingsID {
-        let record: DashboardSettingsRecord = try await client.update(
-          collection: "user_dashboard_settings",
-          id: settingsID,
-          body: VerticalUpdate(verticalEnabled: next)
-        )
-        apply(record)
-      } else {
-        let record: DashboardSettingsRecord = try await client.create(
-          collection: "user_dashboard_settings",
-          body: NewVerticalSettings(user: userID, verticalEnabled: next)
-        )
-        apply(record)
+      let record = try await saveVerticals(next)
+      guard record.verticalEnabled == next, record.user == nil || record.user == userID else {
+        throw APIError.decoding
       }
+      apply(record)
       analytics?.capture(.verticalsUpdated, properties: [
         "diamond_painting": verticals.diamondPainting, "coloring_books": verticals.coloringBooks,
       ], accountID: userID)
@@ -311,13 +303,54 @@ final class AccountPreferencesModel {
     }
   }
 
+  private func saveVerticals(_ next: VerticalPreferences) async throws -> DashboardSettingsRecord {
+    func patch(_ id: String) async throws -> DashboardSettingsRecord {
+      guard !Task.isCancelled, await client.isAuthenticated(as: userID) else { throw APIError.cancelled }
+      return try await client.update(
+        collection: "user_dashboard_settings", id: id, body: VerticalUpdate(verticalEnabled: next))
+    }
+
+    if let settingsID {
+      do { return try await patch(settingsID) }
+      catch APIError.notFound {
+        self.settingsID = nil
+        if let current = try await loadSettings() {
+          guard current.user == userID else { throw APIError.decoding }
+          if current.verticalEnabled == next { return current }
+          return try await patch(current.id)
+        }
+      }
+    }
+
+    do {
+      return try await client.create(
+        collection: "user_dashboard_settings",
+        body: NewVerticalSettings(user: userID, verticalEnabled: next),
+        requiringUserID: userID)
+    } catch let error as APIError {
+      // Next Up or another device can create the one settings row after we loaded.
+      switch error {
+      case .validation, .conflict, .offline, .server, .decoding: break
+      default: throw error
+      }
+      guard !Task.isCancelled, let current = try await loadSettings(), current.user == userID else {
+        throw error
+      }
+      if current.verticalEnabled == next { return current }
+      return try await patch(current.id)
+    }
+  }
+
   private func loadSettings() async throws -> DashboardSettingsRecord? {
     let result: RecordList<DashboardSettingsRecord> = try await client.list(
       collection: "user_dashboard_settings",
       perPage: 1,
-      filter: PocketBaseFilter.equals(.user, userID)
+      filter: PocketBaseFilter.equals(.user, userID),
+      requiringUserID: userID
     )
-    return result.items.first
+    let row = result.items.first
+    if let owner = row?.user, owner != userID { throw APIError.decoding }
+    return row
   }
 
   private func refreshUserAfterWrite(generation: Int) async {
