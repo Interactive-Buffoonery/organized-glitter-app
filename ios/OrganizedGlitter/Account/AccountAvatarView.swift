@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AccountAvatarView: View {
   @Environment(\.connectionAvailable) private var connectionAvailable
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.theme) private var theme
   let appModel: AppModel
@@ -62,6 +63,7 @@ struct AccountAvatarView: View {
     }
     .themedScrollBackground()
     .navigationTitle("Profile Photo")
+    .navigationBarTitleDisplayMode(dynamicTypeSize.isAccessibilitySize ? .inline : .automatic)
   }
 
   private var avatar: some View {
