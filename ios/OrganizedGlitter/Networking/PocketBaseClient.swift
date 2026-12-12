@@ -1252,7 +1252,7 @@ actor PocketBaseClient {
     var urls: [URL] = []
     func include(_ collection: String, _ id: String, _ filenames: [String]) {
       for filename in filenames where !filename.isEmpty {
-        for thumb in [nil, ArtworkThumb.gallery, ArtworkThumb.compact] as [String?] {
+        for thumb in [nil, ArtworkThumb.gallery, ArtworkThumb.journal] as [String?] {
           urls.append(fileURL(collection: collection, recordID: id, filename: filename, thumb: thumb, token: ""))
         }
       }

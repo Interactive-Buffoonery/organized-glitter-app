@@ -3,8 +3,9 @@ import ImageIO
 import SwiftUI
 
 enum ArtworkThumb {
-  static let gallery = "320x420"
-  static let compact = "160x160"
+  static let gallery = "480x600f"
+  static let journal = "960x1200f"
+  static let album = "200x200"
 }
 
 enum RemoteArtworkCacheKey {

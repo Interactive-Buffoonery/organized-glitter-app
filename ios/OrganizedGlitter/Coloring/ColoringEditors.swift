@@ -649,7 +649,7 @@ struct ColoringPageEditor: View {
                   collection: "coloring_pages",
                   recordID: page.id,
                   filename: photo,
-                  thumb: ArtworkThumb.compact
+                  thumb: ArtworkThumb.gallery
                 ),
                 maxPixelDimension: 360
               ) { phase in
