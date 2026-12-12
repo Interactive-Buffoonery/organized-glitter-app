@@ -8,6 +8,7 @@ struct DiamondProjectDetailView: View {
 
   let project: DiamondProjectRecord
   let model: LibraryItemDetailModel
+  let onEditNotes: () -> Void
   @Binding var logEditor: LibraryItemDetailModel?
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
@@ -52,6 +53,11 @@ struct DiamondProjectDetailView: View {
           .accessibilityElement(children: .contain)
           .accessibilityIdentifier("detail.specs")
 
+          DetailNotes(
+            heading: "Notes about this kit", source: project.generalNotes,
+            isDisabled: model.isMutating || model.unresolvedWriteState != nil,
+            edit: onEditNotes)
+
           ProgressNotesSection(
             model: model, onCollectionChanged: onCollectionChanged,
             logEditor: $logEditor,
@@ -95,12 +101,6 @@ struct DiamondProjectDetailView: View {
                 .accessibilityIdentifier("detail.diamond.source")
               }
             }
-          }
-
-          if let notes = project.generalNotes?.projectNoteSource
-            .trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
-          {
-            DetailNotes(heading: "Notes about this kit", content: Text(FormattedNoteField.render(notes)))
           }
 
           DetailLoadError(model: model)

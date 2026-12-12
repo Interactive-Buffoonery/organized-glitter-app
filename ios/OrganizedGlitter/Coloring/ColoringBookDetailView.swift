@@ -13,6 +13,7 @@ struct ColoringBookDetailView: View {
 
   let book: ColoringBookRecord
   let model: LibraryItemDetailModel
+  let onEditNotes: () -> Void
   @Binding var logEditor: LibraryItemDetailModel?
   let onEditPageCount: () -> Void
   let onCollectionChanged: @MainActor @Sendable () async -> Void
@@ -25,15 +26,19 @@ struct ColoringBookDetailView: View {
 
   private func bookContent(_ proxy: ScrollViewProxy) -> some View {
     let details = bookDetails
-    let notes = book.notes?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
     let source = book.sourceURL.flatMap(DiamondProjectDraft.normalizedSourceURL)
       .flatMap { $0.nonEmpty }.flatMap(URL.init(string:))
-    let hasDetails = !details.isEmpty || source != nil || notes != nil
+    let hasDetails = !details.isEmpty || source != nil
     return ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         bookHeader(proxy, hasDetails: hasDetails)
 
         DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
+
+        DetailNotes(
+          heading: "Notes about this book", source: book.notes,
+          isDisabled: model.isMutating || model.unresolvedWriteState != nil,
+          edit: onEditNotes)
 
         VStack(alignment: .leading, spacing: 6) {
           pagesHeader
@@ -114,25 +119,20 @@ struct ColoringBookDetailView: View {
 
         if hasDetails {
           VStack(alignment: .leading, spacing: 12) {
-            if !details.isEmpty || source != nil {
-              Text("Book details")
-                .font(.karla(.title3).weight(.semibold))
-                .foregroundStyle(theme.foreground)
-                .accessibilityAddTraits(.isHeader)
-              DetailMetadataCard {
-                ForEach(details, id: \.label) { row in
-                  DetailMetadataRow(label: row.label, value: row.value)
-                }
-                if let source {
-                  DetailMetadataRow(label: "Source") {
-                    Link(source.host() ?? source.absoluteString, destination: source)
-                      .fixedSize(horizontal: false, vertical: true)
-                  }
+            Text("Book details")
+              .font(.karla(.title3).weight(.semibold))
+              .foregroundStyle(theme.foreground)
+              .accessibilityAddTraits(.isHeader)
+            DetailMetadataCard {
+              ForEach(details, id: \.label) { row in
+                DetailMetadataRow(label: row.label, value: row.value)
+              }
+              if let source {
+                DetailMetadataRow(label: "Source") {
+                  Link(source.host() ?? source.absoluteString, destination: source)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
               }
-            }
-            if let notes {
-              DetailNotes(heading: "Notes about this book", content: Text(verbatim: notes))
             }
           }
           .id("book-details")

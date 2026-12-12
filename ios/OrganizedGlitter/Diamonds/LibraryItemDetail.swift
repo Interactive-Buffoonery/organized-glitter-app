@@ -43,6 +43,7 @@ struct LibraryItemDetailDestination: View {
         DiamondProjectDetailView(
           project: project,
           model: model,
+          onEditNotes: { presentEditor(notesFirst: true) },
           logEditor: $logEditor,
           onCollectionChanged: onCollectionChanged
         )
@@ -51,6 +52,7 @@ struct LibraryItemDetailDestination: View {
         ColoringBookDetailView(
           book: book,
           model: model,
+          onEditNotes: { presentEditor(notesFirst: true) },
           logEditor: $logEditor,
           onEditPageCount: { onEditPageCount?(book) },
           onCollectionChanged: onCollectionChanged
@@ -83,12 +85,7 @@ struct LibraryItemDetailDestination: View {
         }
       }
       ToolbarItemGroup(placement: .topBarTrailing) {
-        Button("Edit") {
-          let editor = DetailEditor(item: model.item)
-          formDrawer.present(detents: editor.detents) {
-            editorView(for: editor)
-          }
-        }
+        Button("Edit") { presentEditor() }
         .disabledWhileFormPresented(formDrawer, or: model.isMutating || hasMediumRecovery)
         .accessibilityIdentifier("detail.edit")
 
@@ -170,13 +167,21 @@ struct LibraryItemDetailDestination: View {
     return model.library.mediumAttempts.contains { $0.pageID == page.id }
   }
 
+  private func presentEditor(notesFirst: Bool = false) {
+    let editor = DetailEditor(item: model.item)
+    formDrawer.present(detents: editor.detents) {
+      editorView(for: editor, notesFirst: notesFirst)
+    }
+  }
+
   @ViewBuilder
-  private func editorView(for editor: DetailEditor) -> some View {
+  private func editorView(for editor: DetailEditor, notesFirst: Bool) -> some View {
     switch editor {
     case .diamond(let project):
       DiamondProjectEditor(
         library: model.library,
         project: project,
+        notesFirst: notesFirst,
         onLibraryRefresh: refreshCollection,
         onSaved: { saved in
           Task { await acceptSaved(.diamond(saved)) }
@@ -186,6 +191,7 @@ struct LibraryItemDetailDestination: View {
       ColoringBookEditor(
         library: model.library,
         book: book,
+        notesFirst: notesFirst,
         onLibraryRefresh: refreshCollection,
         onSaved: { saved in
           Task { await acceptSaved(.book(saved)) }

@@ -29,7 +29,7 @@ struct DiamondProjectDraft: Equatable {
     totalDiamonds = Self.numberText(project?.totalDiamonds)
     colorCount = Self.numberText(project?.colorCount)
     sourceURL = project?.sourceURL ?? ""
-    generalNotes = project?.generalNotes?.projectNoteSource ?? ""
+    generalNotes = project?.generalNotes?.editableNoteSource ?? ""
     title = project?.title ?? ""
     status = project?.status ?? "wishlist"
     datePurchased = project?.datePurchased.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
@@ -108,6 +108,7 @@ struct DiamondProjectEditor: View {
   let project: DiamondProjectRecord?
   let onLibraryRefresh: () async -> Void
   let onSaved: (DiamondProjectRecord) -> Void
+  private let notesFirst: Bool
 
   private let baseline: DiamondProjectDraft
 
@@ -133,12 +134,14 @@ struct DiamondProjectEditor: View {
   init(
     library: LibrarySession,
     project: DiamondProjectRecord? = nil,
+    notesFirst: Bool = false,
     onLibraryRefresh: @escaping () async -> Void = {},
     onSaved: @escaping (DiamondProjectRecord) -> Void
   ) {
     self.library = library
     self.project = project
     self.onLibraryRefresh = onLibraryRefresh
+    self.notesFirst = notesFirst
     self.onSaved = onSaved
     let initialDraft = DiamondProjectDraft(project: project)
     baseline = initialDraft
@@ -170,10 +173,18 @@ struct DiamondProjectEditor: View {
     }
   }
 
+  private var notesSection: some View {
+    Section("Notes about this kit") {
+      FormattedNoteField(title: "Notes", text: $draft.generalNotes, identifier: "editor.notes")
+    }
+  }
+
   var body: some View {
     NavigationStack {
       Form {
         Group {
+          if notesFirst { notesSection }
+
           CoverImageSection(
             currentCoverURL: currentCoverURL,
             placeholderSystemImage: "photo",
@@ -247,9 +258,7 @@ struct DiamondProjectEditor: View {
             started: $draft.dateStarted, completed: $draft.dateCompleted,
             today: DetailDateOnly.pickerToday(in: library.dateTimeZone))
 
-          Section("Notes about this kit") {
-            FormattedNoteField(title: "Notes", text: $draft.generalNotes)
-          }
+          if !notesFirst { notesSection }
 
           if project == nil || draft.tagIDs != baseline.tagIDs || coverChange != .unchanged {
             Section { NeedsConnectionHint() }

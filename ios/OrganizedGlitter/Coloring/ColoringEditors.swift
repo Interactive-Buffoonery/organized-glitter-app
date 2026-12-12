@@ -29,7 +29,7 @@ struct ColoringBookDraft: Equatable {
     totalPages = book?.totalPages ?? 1
     publisher = book?.publisher ?? ""
     illustrator = book?.illustrator ?? ""
-    notes = book?.notes ?? ""
+    notes = book?.notes?.editableNoteSource ?? ""
     isMystery = book?.isMystery ?? false
     isbn = book?.isbn ?? ""
     bookFormat = book?.bookFormat ?? ""
@@ -65,7 +65,7 @@ struct ColoringBookDraft: Equatable {
       && totalPages == record.totalPages
       && publisher == (record.publisher ?? "")
       && illustrator == (record.illustrator ?? "")
-      && notes == (record.notes ?? "")
+      && notes == (record.notes?.editableNoteSource ?? "")
       && isMystery == (record.isMystery ?? false)
       && isbn == (record.isbn ?? "")
       && bookFormat == (record.bookFormat ?? "")
@@ -89,6 +89,7 @@ struct ColoringBookEditor: View {
   let book: ColoringBookRecord?
   let onLibraryRefresh: () async -> Void
   let onSaved: (ColoringBookRecord) -> Void
+  private let notesFirst: Bool
 
   @State private var baseline: ColoringBookDraft
   @State private var reviewed: BookVersion?
@@ -121,12 +122,14 @@ struct ColoringBookEditor: View {
   init(
     library: LibrarySession,
     book: ColoringBookRecord? = nil,
+    notesFirst: Bool = false,
     onLibraryRefresh: @escaping () async -> Void = {},
     onSaved: @escaping (ColoringBookRecord) -> Void
   ) {
     self.library = library
     self.book = book
     self.onLibraryRefresh = onLibraryRefresh
+    self.notesFirst = notesFirst
     self.onSaved = onSaved
     let initialDraft = ColoringBookDraft(book: book)
     _baseline = State(initialValue: initialDraft)
@@ -134,10 +137,19 @@ struct ColoringBookEditor: View {
     _confirmedTagIDs = State(initialValue: initialDraft.tags)
   }
 
+  private var notesSection: some View {
+    Section("Notes about this book") {
+      FormattedNoteField(title: "Notes", text: $draft.notes, identifier: "editor.notes")
+    }
+    .disabled(savedBook != nil || isSaving)
+  }
+
   var body: some View {
     NavigationStack {
       Form {
         Group {
+          if notesFirst { notesSection }
+
           CoverImageSection(
             currentCoverURL: currentCoverURL,
             placeholderSystemImage: "book.closed",
@@ -234,11 +246,7 @@ struct ColoringBookEditor: View {
             today: DetailDateOnly.pickerToday(in: library.dateTimeZone), receivesAfterPurchase: true)
           .disabled(savedBook != nil || isSaving)
 
-          Section("Notes about this book") {
-            TextField("Notes", text: $draft.notes, axis: .vertical)
-              .lineLimit(3...8)
-          }
-          .disabled(savedBook != nil || isSaving)
+          if !notesFirst { notesSection }
 
           if book == nil || draft.totalPages != baseline.totalPages || coverChange != .unchanged || draft.tags != baseline.tags {
             Section { NeedsConnectionHint() }
