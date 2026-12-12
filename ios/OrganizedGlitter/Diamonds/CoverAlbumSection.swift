@@ -69,6 +69,7 @@ struct CoverAlbumSheet: View {
 
   @State private var request = 0
   @State private var isSaving = false
+  @State private var isPreparing = false
   @State private var loadError: String?
   @State private var isLoading = true
   @State private var editing = false
@@ -88,7 +89,7 @@ struct CoverAlbumSheet: View {
           } else if album != nil {
             CoverAlbumSection(
               projectID: projectID, library: library, album: $album,
-              managingSpace: managingSpace || editing, isSaving: $isSaving)
+              managingSpace: managingSpace || editing, isSaving: $isSaving, isPreparing: $isPreparing)
           } else {
             Text("Albums aren’t available for this project yet.")
           }
@@ -104,13 +105,16 @@ struct CoverAlbumSheet: View {
         if !managingSpace, connectionAvailable, !isLoading, loadError == nil, album?.isEmpty == false {
           ToolbarItem(placement: .topBarLeading) {
             Button(editing ? "View grid" : "Manage") { editing.toggle() }
-              .disabled(isSaving)
+              .disabled(isSaving || isPreparing)
               .accessibilityIdentifier("album.manage")
           }
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { dismiss() }.disabled(isSaving)
+          Button("Done") { dismiss() }.disabled(isSaving || isPreparing)
         }
+      }
+      .onChange(of: album?.isEmpty) {
+        if album?.isEmpty == true { editing = false }
       }
       .task(id: connectionAvailable ? request : nil) {
         guard connectionAvailable else { return }
@@ -127,7 +131,7 @@ struct CoverAlbumSheet: View {
         }
       }
     }
-    .interactiveDismissDisabled(isSaving)
+    .interactiveDismissDisabled(isSaving || isPreparing)
   }
 }
 
@@ -141,10 +145,10 @@ private struct CoverAlbumSection: View {
   @Binding var album: [String]?
   let managingSpace: Bool
   @Binding var isSaving: Bool
+  @Binding var isPreparing: Bool
 
   @State private var selectedItem: PhotosPickerItem?
   @State private var deletingPhoto: DetailPhoto.ID?
-  @State private var isPreparing = false
   @State private var errorMessage: String?
   @State private var showsFullAlert = false
 
@@ -215,6 +219,7 @@ private struct CoverAlbumSection: View {
         try Task.checkCancellation()
         await apply(.addPhoto(photo), done: "Photo added to album")
       } catch {
+        guard !Task.isCancelled else { return }
         errorMessage = DetailPhotoProcessingError.message(for: error)
       }
     }

@@ -90,7 +90,17 @@ struct CoverImageSection: View {
           .accessibilityLabel("Crop \(accessibilityNoun)")
           .disabled(isProcessing)
       }
-      if hasCover {
+      if currentCoverURL != nil, change != .unchanged, keepsRemovedCover != nil {
+        Button("Use current photo", systemImage: "arrow.uturn.backward") {
+          change = .unchanged
+          keepsRemovedCover?.wrappedValue = false
+          selectedItem = nil
+          errorMessage = nil
+        }
+        .frame(minHeight: 44)
+        .foregroundStyle(theme.primary)
+        .disabled(isProcessing)
+      } else if hasCover {
         Button("Remove Photo", systemImage: "trash", role: .destructive) {
           if keepsRemovedCover != nil, currentCoverURL != nil {
             isConfirmingRemoval = true
@@ -101,6 +111,7 @@ struct CoverImageSection: View {
         }
         .frame(minHeight: 44)
         .foregroundStyle(theme.destructive)
+        .disabled(isProcessing)
         .accessibilityLabel("Remove \(accessibilityNoun)")
         .confirmationDialog("Remove cover photo?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
           Button("Keep in album") { remove(keeping: true) }.disabled(albumFull)

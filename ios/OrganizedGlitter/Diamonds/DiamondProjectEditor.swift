@@ -358,14 +358,11 @@ struct DiamondProjectEditor: View {
           case .remove: .removeCover(keepInAlbum: keepsRemovedCover)
           case .unchanged: nil
           }
-          if let target, let command {
+          if let command {
+            // Compare against the photo the editor opened with, including on a retry.
             _ = try await library.updateCoverAlbum(
-              projectID: saved.id, command, expectedCover: target.image ?? "")
+              projectID: saved.id, command, expectedCover: project?.image ?? "")
             savedRecord = try library.record(collection: "projects", id: saved.id)
-          } else {
-            savedRecord = try await CoverUpload.apply(
-              coverChange, collection: "projects", recordID: saved.id,
-              field: "image", library: library)
           }
           coverChange = .unchanged
         } catch CoverAlbumError.full {
