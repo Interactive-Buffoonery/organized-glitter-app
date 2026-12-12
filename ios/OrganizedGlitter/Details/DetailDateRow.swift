@@ -22,7 +22,7 @@ struct DetailDateRow: View {
     let lowerBound = minimumDate ?? .distantPast
     let pickerRange = min(lowerBound, upperBound)...upperBound
     DetailMetadataRow(label: label, combinesChildren: false) {
-      HStack(spacing: 0) {
+      HStack(spacing: 6) {
         Button {
           draftDate = min(max(storedDate ?? maximumDate ?? .now, pickerRange.lowerBound), pickerRange.upperBound)
           isEditingDate = true
@@ -48,7 +48,7 @@ struct DetailDateRow: View {
           } label: {
             Image(systemName: "xmark.circle.fill")
               .foregroundStyle(theme.pageSecondaryForeground)
-              .frame(width: 44, height: 44)
+              .frame(minWidth: 44, minHeight: 44)
               .contentShape(.rect)
           }
           .buttonStyle(.plain)

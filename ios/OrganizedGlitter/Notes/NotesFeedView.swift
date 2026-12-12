@@ -326,31 +326,51 @@ struct NotesFeedView: View {
     .tint(theme.pageAction)
   }
 
+  @ViewBuilder
   private var displayControls: some View {
-    HStack(spacing: 4) {
-      if !grid {
-        Toggle(isOn: $photosOnly) {
-          Label("Photos only", systemImage: photosOnly ? "photo.fill" : "photo")
-            .labelStyle(.iconOnly)
-            .frame(minWidth: 44, minHeight: 44)
+    if dynamicTypeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: 12) {
+        if !grid {
+          Toggle("Photos only", isOn: $photosOnly)
+            .accessibilityIdentifier("notes.photos")
         }
-        .toggleStyle(.button)
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("notes.photos")
+        gridButton
+          .multilineTextAlignment(.leading)
       }
-      Button {
-        grid.toggle()
-      } label: {
-        Label(grid ? "Show feed" : "Show photo grid",
-          systemImage: grid ? "list.bullet" : "square.grid.3x3")
-          .labelStyle(.iconOnly)
-          .frame(minWidth: 44, minHeight: 44)
+      .font(.karla(.body))
+      .padding(12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(theme.card.opacity(0.72), in: .rect(cornerRadius: 18))
+    } else {
+      HStack(spacing: 4) {
+        if !grid {
+          Toggle(isOn: $photosOnly) {
+            Label("Photos only", systemImage: photosOnly ? "photo.fill" : "photo")
+              .frame(minWidth: 44, minHeight: 44)
+              .background(theme.pageAction.opacity(photosOnly ? 0.13 : 0), in: .circle)
+          }
+          .toggleStyle(.button)
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("notes.photos")
+        }
+        gridButton
       }
-      .accessibilityIdentifier("notes.grid")
+      .labelStyle(.iconOnly)
+      .font(.karla(.body).weight(.semibold))
+      .foregroundStyle(theme.pageAction)
+      .background(theme.card.opacity(0.72), in: .capsule)
     }
-    .font(.karla(.body).weight(.semibold))
-    .foregroundStyle(theme.pageAction)
-    .background(theme.card.opacity(0.72), in: .capsule)
+  }
+
+  private var gridButton: some View {
+    Button {
+      grid.toggle()
+    } label: {
+      Label(grid ? "Show feed" : "Show photo grid",
+        systemImage: grid ? "list.bullet" : "square.grid.3x3")
+        .frame(minWidth: 44, minHeight: 44)
+    }
+    .accessibilityIdentifier("notes.grid")
   }
 
   private var photoGrid: some View {
@@ -392,7 +412,7 @@ struct NotesFeedView: View {
       if iconOnly {
         Label("Jump to month", systemImage: "calendar")
           .labelStyle(.iconOnly)
-          .frame(width: 44, height: 44)
+          .frame(minWidth: 44, minHeight: 44)
       } else {
         Label("Jump to month", systemImage: "calendar")
           .font(.karla(.subheadline).weight(.semibold))

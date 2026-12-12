@@ -4,7 +4,8 @@ import SwiftUI
 struct StatsCompletionChart: View {
   @Environment(\.theme) private var theme
   @Environment(\.dynamicTypeSize) private var typeSize
-  @Environment(\.horizontalSizeClass) private var sizeClass
+  @ScaledMetric(relativeTo: .caption) private var tickWidth: CGFloat = 44
+  @State private var availableTicks = 6
 
   let reports: [StatsReport]
   let selection: StatsSelection
@@ -135,9 +136,10 @@ struct StatsCompletionChart: View {
 
   private func chart(_ columns: [Column], highlighted: Int?) -> some View {
     let barWidth: MarkDimension = columns.count <= 4 ? .fixed(40) : .automatic
-    let labelCount = sizeClass == .regular && typeSize <= .large ? 12.0 : 6.0
-    let interval = max(1, Int(ceil(Double(columns.count) / labelCount)))
-    let labels = columns.enumerated().compactMap { index, value in index.isMultiple(of: interval) ? value.label : nil }
+    let interval = max(1, Int(ceil(Double(columns.count) / Double(availableTicks))))
+    let labels = columns.enumerated().compactMap { index, value in
+      index % interval == (interval - 1) / 2 ? value.label : nil
+    }
     let selectionBinding = Binding<String?>(
       get: { columns.first { $0.id == highlighted }?.label },
       set: { label in
@@ -182,7 +184,10 @@ struct StatsCompletionChart: View {
         }
       }
     }
-    .frame(height: 170)
+    .frame(height: typeSize.isAccessibilitySize ? 220 : 170)
+    .onGeometryChange(for: Int.self) { space in
+      max(2, Int((space.size.width - 32) / tickWidth))
+    } action: { availableTicks = $0 }
     .accessibilityIdentifier("stats.chart")
   }
 
