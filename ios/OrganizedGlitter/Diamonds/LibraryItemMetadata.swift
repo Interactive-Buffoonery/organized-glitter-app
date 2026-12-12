@@ -77,7 +77,7 @@ struct LibraryItemMetadata: Equatable {
     return "\(label) \(date.formatted(format))"
   }
 
-  private static func bookFormatLabel(_ format: String?) -> String? {
+  static func bookFormatLabel(_ format: String?) -> String? {
     switch format {
     case "paperback": "Softcover"
     case "hardcover": "Hardcover"

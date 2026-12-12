@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ColoringBookDetailView: View {
   @Environment(FormDrawer.self) private var formDrawer
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -16,9 +17,20 @@ struct ColoringBookDetailView: View {
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
   var body: some View {
-    ScrollView {
+    ScrollViewReader { proxy in
+      bookContent(proxy)
+    }
+  }
+
+  private func bookContent(_ proxy: ScrollViewProxy) -> some View {
+    let details = bookDetails
+    let notes = book.notes?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+    let source = book.sourceURL.flatMap(DiamondProjectDraft.normalizedSourceURL)
+      .flatMap { $0.nonEmpty }.flatMap(URL.init(string:))
+    let hasDetails = !details.isEmpty || source != nil || notes != nil
+    return ScrollView {
       VStack(alignment: .leading, spacing: 18) {
-        bookHeader
+        bookHeader(proxy, hasDetails: hasDetails)
 
         DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
@@ -96,27 +108,30 @@ struct ColoringBookDetailView: View {
           .accessibilityIdentifier("detail.book.loadMore")
         }
 
-        if book.expand?.publisher?.name.nonEmpty != nil
-          || book.expand?.illustrator?.name.nonEmpty != nil
-        {
+        if hasDetails {
           VStack(alignment: .leading, spacing: 12) {
-            Text("Book details")
-              .font(.karla(.title3).weight(.semibold))
-              .foregroundStyle(theme.foreground)
-              .accessibilityAddTraits(.isHeader)
-            DetailMetadataCard {
-              if let publisher = book.expand?.publisher?.name.nonEmpty {
-                DetailMetadataRow(label: "Publisher", value: publisher)
-              }
-              if let illustrator = book.expand?.illustrator?.name.nonEmpty {
-                DetailMetadataRow(label: "Illustrator", value: illustrator)
+            if !details.isEmpty || source != nil {
+              Text("Book details")
+                .font(.karla(.title3).weight(.semibold))
+                .foregroundStyle(theme.foreground)
+                .accessibilityAddTraits(.isHeader)
+              DetailMetadataCard {
+                ForEach(details, id: \.label) { row in
+                  DetailMetadataRow(label: row.label, value: row.value)
+                }
+                if let source {
+                  DetailMetadataRow(label: "Source") {
+                    Link(source.host() ?? source.absoluteString, destination: source)
+                      .fixedSize(horizontal: false, vertical: true)
+                  }
+                }
               }
             }
+            if let notes {
+              DetailNotes(heading: "Notes about this book", content: Text(verbatim: notes))
+            }
           }
-        }
-
-        if let notes = book.notes?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
-          DetailNotes(heading: "Notes about this book", content: Text(verbatim: notes))
+          .id("book-details")
         }
 
         DetailLoadError(model: model)
@@ -171,7 +186,30 @@ struct ColoringBookDetailView: View {
     }
   }
 
-  private var bookHeader: some View {
+  private var bookDetails: [(label: String, value: String)] {
+    let rows: [(String, String?)] = [
+      ("Series", book.series),
+      ("Publisher", book.expand?.publisher?.name),
+      ("Illustrator", book.expand?.illustrator?.name),
+      ("Format", LibraryItemMetadata.bookFormatLabel(book.bookFormat)),
+      ("ISBN", book.isbn),
+      ("Edition", book.edition),
+      ("Published", book.publicationYear.flatMap { $0 > 0 ? String($0) : nil }),
+      ("Language", book.language?.capitalized),
+      ("Theme", book.theme),
+      ("Mystery", book.isMystery == true ? "Yes" : nil),
+      ("Tags", book.tags.map(\.name).formatted(.list(type: .and))),
+      ("Purchased", book.datePurchased.flatMap { DetailDateOnly.formatted($0) }),
+      ("Received", book.dateReceived.flatMap { DetailDateOnly.formatted($0) }),
+      ("Started", book.dateStarted.flatMap { DetailDateOnly.formatted($0) }),
+      ("Completed", book.dateCompleted.flatMap { DetailDateOnly.formatted($0) }),
+    ]
+    return rows.compactMap { label, value in
+      value?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty.map { (label, $0) }
+    }
+  }
+
+  private func bookHeader(_ proxy: ScrollViewProxy, hasDetails: Bool) -> some View {
     DetailHeader(model: model, photo: coverPhoto, surface: .coloringBookCover, artworkLabel: "Book cover") {
       DetailInlineTitle(
         value: book.title, field: "title", label: "Title", model: model,
@@ -182,6 +220,20 @@ struct ColoringBookDetailView: View {
       }
       DetailStatusMenu<BookStatus>(
         current: book.status, model: model, onCollectionChanged: onCollectionChanged)
+      if hasDetails {
+        Button {
+          withAnimation(reduceMotion ? nil : .snappy) {
+            proxy.scrollTo("book-details", anchor: .top)
+          }
+        } label: {
+          Label("Book details", systemImage: "info.circle")
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(theme.pageAction)
+        .accessibilityIdentifier("detail.book.showDetails")
+      }
     }
   }
 
