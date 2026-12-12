@@ -478,6 +478,24 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(element("detail.page", in: app).exists)
   }
 
+  func testPageInspectorReopensAfterCancel() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "The side inspector requires iPad.")
+    let app = launchFixture()
+    openFirstDesignPage(in: app)
+    let edit = button("detail.edit", in: app)
+    let editor = app.navigationBars["Edit Page"]
+    let cancel = editor.buttons["Cancel"].firstMatch
+    for _ in 0..<2 {
+      guard edit.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
+        return XCTFail("Page didn’t return to editing")
+      }
+      edit.tap()
+      guard cancel.waitForExistence(timeout: 5) else { return XCTFail("Missing page inspector") }
+      cancel.tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    }
+  }
+
   func testTurningPagesKeepsEditsOnTheSelectedPage() throws {
     let app = launchFixture()
     openFirstDesignPage(in: app)

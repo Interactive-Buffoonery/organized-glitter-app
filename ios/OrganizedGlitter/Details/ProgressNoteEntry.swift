@@ -367,7 +367,7 @@ struct ProgressNotesSection: View {
           }
           .foregroundStyle(theme.pageSecondaryForeground)
         } else {
-          LazyVStack(alignment: .leading, spacing: 0) {
+          VStack(alignment: .leading, spacing: 0) {
             let notes = model.progressNotes
             ForEach(notes.enumerated(), id: \.element.id) { index, note in
               if index == 0 || notes[index - 1].date.prefix(7) != note.date.prefix(7) {
