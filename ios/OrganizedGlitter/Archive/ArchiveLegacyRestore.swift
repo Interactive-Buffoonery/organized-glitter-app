@@ -100,8 +100,9 @@ final class ArchiveLegacyRestore {
       progress(0, total)
       do {
         if selection.diamonds {
+          let hasAlbums = archive.projects.contains { !$0.strings("albumPhotoPaths").isEmpty }
           let stored = try await transport.rows("projects", filter: transport.owner,
-            fields: "id,title,source_url,user")
+            fields: hasAlbums ? "id,title,source_url,user,album" : "id,title,source_url,user")
           let plan = try parents(archive.projects, stored: stored, project: true, recovery: recovery)
           if plan.contains(where: { $0.stored == nil && !$0.archive.strings("albumPhotoPaths").isEmpty }) {
             // The capabilities endpoint lists multipart v3 and keys, but not the v5 album field.
@@ -186,6 +187,12 @@ final class ArchiveLegacyRestore {
         if selected == nil && receipt.confirmed
           || selected.map({ parentKey($0, project: project, stored: true) != key }) == true {
           report.issue("“\(row.text("title"))” has a changed or missing restore target.")
+          continue
+        }
+        if project, let selected, receipt.archiveCreated, !receipt.confirmed,
+          !row.strings("albumPhotoPaths").isEmpty,
+          selected.strings("album").count != row.strings("albumPhotoPaths").count {
+          report.issue("The album for “\(row.text("title"))” could not be verified. Check the project before retrying.")
           continue
         }
         if selected != nil { receipt.confirmed = true }
