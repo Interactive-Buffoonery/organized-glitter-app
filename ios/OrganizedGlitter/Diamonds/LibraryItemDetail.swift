@@ -55,7 +55,6 @@ struct LibraryItemDetailDestination: View {
           onEditPageCount: { onEditPageCount?(book) },
           onCollectionChanged: onCollectionChanged
         )
-        .accessibilityIdentifier("detail.book")
       case .page(let page):
         ColoringPageDetailView(
           page: page,

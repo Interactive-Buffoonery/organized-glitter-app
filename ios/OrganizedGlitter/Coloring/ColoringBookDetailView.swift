@@ -132,6 +132,7 @@ struct ColoringBookDetailView: View {
       theme.themedBackground.ignoresSafeArea()
     }
     .refreshable { await model.refresh() }
+    .accessibilityIdentifier("detail.book")
     .safeAreaInset(edge: .bottom) {
       if let editedPage, case .page(let page) = editedPage.item,
         editedPage.pageStatusUndo != nil || editedPage.editErrorMessage != nil {
