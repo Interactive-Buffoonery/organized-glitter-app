@@ -43,23 +43,32 @@ struct ProgressPhotoPicker: View {
     .sheet(isPresented: $isPresented) {
       NavigationStack {
         ScrollView {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 12)], spacing: 16) {
-            ForEach(notes) { note in
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 12, alignment: .topLeading)], spacing: 16) {
+            ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
               if let selected = selection(for: note), let thumbnail = photo(for: note) {
+                let caption = thumbnail.caption.map { FormattedNoteField.render($0.projectNoteSource) }
+                let description = caption.map { String($0.characters) } ?? ""
                 Button {
                   errorMessage = nil
                   choice = selected
                 } label: {
-                  VStack(spacing: 6) {
+                  VStack(alignment: .leading, spacing: 6) {
                     DetailPhotoTile(photo: thumbnail, contentMode: .fill, maxPixelDimension: 480)
                       .aspectRatio(1, contentMode: .fit)
                     Text(thumbnail.date ?? note.date)
-                      .font(.karla(.subheadline))
-                      .foregroundStyle(theme.foreground)
+                      .font(.karla(.subheadline).weight(.semibold))
+                    if let caption {
+                      Text(caption)
+                        .font(.karla(.footnote))
+                        .lineLimit(2)
+                    }
                   }
+                  .multilineTextAlignment(.leading)
+                  .foregroundStyle(theme.foreground)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(thumbnail.accessibilityLabel)
+                .accessibilityValue("\(index + 1) of \(notes.count). \(description)")
                 .accessibilityIdentifier("progressPhotos.note.\(note.recordID)")
               }
             }
@@ -131,10 +140,14 @@ struct ProgressPhotoPicker: View {
           Button {
             Task { await save(selected) }
           } label: {
-            Text(selected.title).frame(maxWidth: .infinity)
+            Text(selected.title)
+              .font(.karla(.body).weight(.semibold))
+              .frame(maxWidth: .infinity)
           }
           .buttonStyle(.borderedProminent)
           .controlSize(.large)
+          .tint(theme.primary)
+          .foregroundStyle(theme.primaryForeground)
           .disabled(!canSave)
           .accessibilityIdentifier("progressPhotos.confirm")
         case .failure:
