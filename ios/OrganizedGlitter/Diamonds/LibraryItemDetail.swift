@@ -72,6 +72,16 @@ struct LibraryItemDetailDestination: View {
       theme.themedBackground.ignoresSafeArea()
     }
     .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        if model.item.section != .books {
+          Button("Log progress", systemImage: "square.and.pencil") {
+            logEditor = model
+          }
+          .disabledWhileFormPresented(
+            formDrawer, or: model.isMutating || model.unresolvedWriteState != nil || hasMediumRecovery)
+          .accessibilityIdentifier("detail.logProgress")
+        }
+      }
       ToolbarItemGroup(placement: .topBarTrailing) {
         Button("Edit") {
           let editor = DetailEditor(item: model.item)

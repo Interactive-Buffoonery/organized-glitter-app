@@ -11,19 +11,28 @@ struct DetailHeader<Summary: View>: View {
   let artworkLabel: String
   @ViewBuilder let summary: () -> Summary
 
+  @Environment(\.verticalSizeClass) private var height
+  @State private var narrow = false
+
+  private var featuresPhoto: Bool {
+    switch model.item {
+    case .diamond(let kit): kit.image?.nonEmpty != nil
+    case .page(let page): page.photos.first?.nonEmpty != nil
+    case .book: false
+    }
+  }
+
   var body: some View {
-    let stacked = typeSize >= .xxLarge
+    let stacked = typeSize >= .xxLarge || (featuresPhoto && (width != .regular || narrow) && height != .compact)
     let layout = stacked
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
       : AnyLayout(HStackLayout(alignment: .center, spacing: width == .regular ? 24 : 16))
     layout {
-      CoverArtwork(
-        item: model.item, url: photo?.url, maxPixelDimension: 900,
-        loadedAccessibilityLabel: artworkLabel)
-        .frame(width: width == .regular ? 188 : stacked ? 148 : 116)
+      artwork
         .shadow(color: .black.opacity(0.14), radius: 9, y: 5)
         .photoViewer(opening: photo, library: model.library, surface: surface)
         .accessibilityIdentifier("detail.hero")
+        .frame(maxWidth: stacked && featuresPhoto ? .infinity : nil)
       VStack(alignment: .leading, spacing: 5) {
         summary()
       }
@@ -33,6 +42,63 @@ struct DetailHeader<Summary: View>: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    .onGeometryChange(for: Bool.self) { $0.size.width < 640 } action: { narrow = $0 }
+  }
+
+  @ViewBuilder
+  private var artwork: some View {
+    if featuresPhoto {
+      let maxHeight: CGFloat = height == .compact ? 184 : typeSize.isAccessibilitySize ? 230 :
+        width == .regular ? 416 : 380
+      let maxWidth: CGFloat = height == .compact ? 216 : width == .regular ? 320 : .infinity
+      RemoteArtwork(url: photo?.url, maxPixelDimension: 1248) { phase in
+        switch phase {
+        case .success(let image):
+          image.resizable().scaledToFit()
+            .clipShape(.rect(cornerRadius: Theme.Radius.medium))
+            .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(artworkLabel)
+        case .empty where photo != nil:
+          theme.muted
+            .aspectRatio(4 / 5, contentMode: .fit)
+            .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+            .clipShape(.rect(cornerRadius: Theme.Radius.medium))
+        default:
+          GeneratedCover(item: model.item)
+            .aspectRatio(4 / 5, contentMode: .fit)
+            .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+            .clipShape(.rect(cornerRadius: Theme.Radius.medium))
+        }
+      }
+    } else {
+      CoverArtwork(
+        item: model.item, url: photo?.url, maxPixelDimension: 900,
+        loadedAccessibilityLabel: artworkLabel)
+        .frame(width: width == .regular && !narrow ? 188 : typeSize >= .xxLarge ? 148 : 116)
+    }
+  }
+}
+
+struct DetailShortcuts<Status: View, Photos: View>: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var narrow = false
+  let hasArtwork: Bool
+  @ViewBuilder let status: () -> Status
+  @ViewBuilder let photos: () -> Photos
+
+  var body: some View {
+    let vertical = typeSize >= .xxLarge || !hasArtwork || narrow
+    let layout = vertical
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+    layout {
+      status()
+      if !vertical { Spacer(minLength: 0) }
+      photos()
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .onGeometryChange(for: Bool.self) { $0.size.width < 300 } action: { narrow = $0 }
   }
 }
 

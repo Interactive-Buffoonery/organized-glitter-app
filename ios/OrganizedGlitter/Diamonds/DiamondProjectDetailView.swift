@@ -133,9 +133,12 @@ struct DiamondProjectDetailView: View {
         Text(LibraryItem.diamond(project).subtitle)
           .foregroundStyle(theme.pageSecondaryForeground)
       }
-      DetailStatusMenu<DiamondStatus>(
-        current: project.status, model: model, onCollectionChanged: onCollectionChanged)
-      CoverAlbumLink(projectID: project.id, library: model.library)
+      DetailShortcuts(hasArtwork: project.image?.nonEmpty != nil) {
+        DetailStatusMenu<DiamondStatus>(
+          current: project.status, model: model, onCollectionChanged: onCollectionChanged)
+      } photos: {
+        CoverAlbumLink(projectID: project.id, library: model.library)
+      }
     }
   }
 

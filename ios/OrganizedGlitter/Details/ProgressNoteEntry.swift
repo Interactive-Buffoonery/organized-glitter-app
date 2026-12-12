@@ -266,7 +266,6 @@ struct ProgressNotesSection: View {
   var onOpenPhoto: ((ProgressNoteItem) -> Void)? = nil
   var onReveal: ((String) -> Void)? = nil
 
-  @State private var isAddingNote = false
   @State private var revealedNoteID: String?
   @State private var highlightedNoteID: String?
 
@@ -325,16 +324,13 @@ struct ProgressNotesSection: View {
           .disabled(model.isLoadingMore)
           .accessibilityIdentifier("detail.progress.loadMore")
         }
-        if !isAddingNote, !model.unresolvedStatusWrite,
+        if logEditor !== model, !model.unresolvedStatusWrite,
           !model.unresolvedPhotoAction, !model.unresolvedPagePhotoUpload {
           recovery
         }
       }
-      .onChange(of: logEditor == nil) { _, isDismissed in
-        if isAddingNote && isDismissed {
-          isAddingNote = false
-          revealSavedNote(proxy)
-        }
+      .onChange(of: logEditor === model) { wasOpen, isOpen in
+        if wasOpen && !isOpen { revealSavedNote(proxy) }
       }
       .task(id: highlightedNoteID) {
         guard highlightedNoteID != nil else { return }
@@ -357,7 +353,6 @@ struct ProgressNotesSection: View {
       if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
       VStack(alignment: .trailing, spacing: 2) {
         Button {
-          isAddingNote = true
           logEditor = model
         } label: {
           Label("Log progress", systemImage: "plus.circle")

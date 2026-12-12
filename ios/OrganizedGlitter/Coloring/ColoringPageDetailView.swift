@@ -93,9 +93,25 @@ struct ColoringPageDetailView: View {
             }
             Text(subtitle)
               .accessibilityIdentifier("detail.page.subtitle")
-            DetailStatusMenu<PageStatus>(
-              current: page.status, model: model, onCollectionChanged: onCollectionChanged)
-              .disabled(hasMediumRecovery)
+            DetailShortcuts(hasArtwork: !page.photos.isEmpty) {
+              DetailStatusMenu<PageStatus>(
+                current: page.status, model: model, onCollectionChanged: onCollectionChanged)
+                .disabled(hasMediumRecovery)
+            } photos: {
+              if !page.photos.isEmpty {
+                Button {
+                  proxy.scrollTo("page-photo-gallery", anchor: .top)
+                } label: {
+                  Label(page.photos.count == 1 ? "1 photo" : "\(page.photos.count) photos", systemImage: "photo.stack")
+                    .font(.karla(.subheadline).weight(.semibold))
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.pageAction)
+                .accessibilityIdentifier("detail.page.showPhotos")
+              }
+            }
           }
           if let undo = model.pageStatusUndo {
             PageStatusUndoButton(
@@ -257,6 +273,7 @@ struct ColoringPageDetailView: View {
               }
             }
           }
+          .id("page-photo-gallery")
 
           ProgressNotesSection(
             model: model, onCollectionChanged: onCollectionChanged,
