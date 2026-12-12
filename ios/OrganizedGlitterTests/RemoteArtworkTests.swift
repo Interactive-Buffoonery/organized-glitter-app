@@ -26,6 +26,10 @@ struct RemoteArtworkTests {
     for size in ["320x420", "160x160"] {
       let loader = RemoteArtworkLoader(session: .shared)
       let old = file.appending(queryItems: [URLQueryItem(name: "thumb", value: size)])
+      if size == "160x160" {
+        let damaged = file.appending(queryItems: [URLQueryItem(name: "thumb", value: "320x420")])
+        try await store.save(Data("incomplete".utf8), for: damaged, scope: owner)
+      }
       try await store.save(previous, for: old, scope: owner)
       try await store.retain([gallery], scope: owner)
       let offline = try await loader.load(from: gallery, maxPixelDimension: 100, client: client)
