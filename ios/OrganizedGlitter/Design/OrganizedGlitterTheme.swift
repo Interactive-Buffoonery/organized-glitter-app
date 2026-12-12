@@ -281,20 +281,19 @@ extension View {
       set: { if !$0 { drawer.dismiss() } }
     )) {
       if let route = drawer.route {
-        route.content
-          .id(route.id)
-          .safeAreaInset(edge: .bottom, spacing: 0) {
-            if emailLinkWaiting {
-              Label("Finish editing to open your email link.", systemImage: "envelope")
-                .font(.karla(.subheadline))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
-                .background(.bar)
-            }
+        VStack(spacing: 0) {
+          if emailLinkWaiting {
+            Label("Finish editing to open your email link.", systemImage: "envelope")
+              .font(.karla(.subheadline))
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding()
+              .background(.bar)
           }
-          .inspectorColumnWidth(min: 320, ideal: 400, max: 480)
-          .presentationDetents(route.detents)
-          .presentationDragIndicator(.visible)
+          route.content.id(route.id)
+        }
+        .inspectorColumnWidth(min: 320, ideal: 400, max: 480)
+        .presentationDetents(route.detents)
+        .presentationDragIndicator(.visible)
       }
     }
     .environment(drawer)
