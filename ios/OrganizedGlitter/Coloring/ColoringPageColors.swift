@@ -44,9 +44,9 @@ struct ColoringPageColorsSummary: View {
   let open: () -> Void
 
   var body: some View {
-    let count = reference.reference?.photos.count ?? 0
-    let photos = reference.reference?.detailPhotos(using: protectedFiles, thumb: "320x320f") ?? []
-    let hasContent = !keys.keys.isEmpty || count > 0 || reference.reference?.notes.nonEmpty != nil
+    let hasContent = !keys.keys.isEmpty || reference.sheets.records.values.contains {
+      !$0.photos.isEmpty || $0.notes.nonEmpty != nil
+    }
     let keysFailed = keys.loadState == .failed || keys.loadState == .unavailable
     let referenceFailed = reference.loadError != nil
     VStack(alignment: .leading, spacing: 8) {
@@ -65,20 +65,10 @@ struct ColoringPageColorsSummary: View {
       } else if !hasContent, keys.loadState != .loaded || !reference.isLoaded {
         ProgressView("Loading colors…")
       }
-      if !photos.isEmpty {
-        ScrollView(.horizontal) {
-          HStack(spacing: 8) {
-            ForEach(photos.prefix(4)) { photo in
-              DetailPhotoTile(photo: photo, contentMode: .fill, maxPixelDimension: 320)
-                .frame(width: 62, height: 62)
-            }
-            if count > 4 {
-              Text("+\(count - 4)")
-                .accessibilityLabel("\(count - 4) more swatch photos")
-            }
-          }
+      ForEach(ColorReferenceKind.allCases, id: \.self) { kind in
+        if let record = reference.sheets.records[kind], !record.photos.isEmpty || record.notes.nonEmpty != nil {
+          referencePreview(kind, record: record)
         }
-        .scrollIndicators(.hidden)
       }
       if !keys.keys.isEmpty {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 145))], spacing: 0) {
@@ -103,6 +93,42 @@ struct ColoringPageColorsSummary: View {
     }
     .task { if keys.loadState == .idle { await keys.load() } }
     .task { if !reference.isLoaded { await reference.load() } }
+  }
+
+  private func referencePreview(_ kind: ColorReferenceKind, record: ColorReferenceRecord) -> some View {
+    let photos = record.detailPhotos(using: protectedFiles, thumb: "320x320f")
+    let title = reference.supportsSwatches ? kind.title : "Swatches"
+    let count = record.photos.count
+    let description = count == 1 ? "1 photo" : "\(count) photos"
+    return Button {
+      reference.select(kind)
+      open()
+    } label: {
+      VStack(alignment: .leading, spacing: 6) {
+        if reference.supportsSwatches || photos.isEmpty || count > 4 {
+          Text(count == 0 ? title : "\(title) · \(description)")
+            .font(.karla(.subheadline).weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        if !photos.isEmpty {
+          HStack(spacing: 8) {
+            ForEach(photos.prefix(4)) { photo in
+              DetailPhotoTile(photo: photo, contentMode: .fill, maxPixelDimension: 320)
+                .frame(width: 56, height: 56)
+            }
+          }
+        }
+        if let notes = record.notes.nonEmpty {
+          Text(notes).font(.karla(.subheadline)).lineLimit(2)
+        }
+      }
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(count == 0 ? title : "\(title), \(description)")
+    .accessibilityValue(record.notes)
+    .accessibilityIdentifier("detail.page.colors.\(kind.rawValue)")
   }
 }
 

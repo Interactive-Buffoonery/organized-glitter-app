@@ -96,6 +96,10 @@ screen backgrounds. The Shelf redesign (Option B in
   Album full and explain how to free a spot. Keep a selected replacement
   available while the user manages space. Keep both date shortcuts near
   status for kits in progress, on hold or completed. Always show saved dates.
+- **Colors.** A page previews its printed color strip and personal swatches
+  separately. Open either preview to see that set of photos and notes above
+  the symbol key. At large accessibility sizes the switch becomes a menu.
+  Finish a draft or cancel it before switching sets.
 - **Saved notes.** Put notes about a kit above its journal and notes about a
   book above its pages. Show more expands a long note. Edit notes opens
   the regular editor with the notes field first.

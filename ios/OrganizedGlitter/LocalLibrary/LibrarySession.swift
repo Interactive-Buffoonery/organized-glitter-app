@@ -1522,35 +1522,56 @@ final class LibrarySession {
     return savedState
   }
 
+  func colorReferences(pageID: String) async throws -> PageColorReferences {
+    do {
+      // Sorting by kind checks the field even on pages with no saved photos.
+      return try await PageColorReferences(rows: colorReferenceRows(pageID: pageID, sort: "kind"))
+    } catch APIError.validation {
+      return try await PageColorReferences(legacyStrip: colorReference(pageID: pageID))
+    }
+  }
+
   func colorReference(pageID: String) async throws -> ColorReferenceRecord? {
+    try await colorReferenceRows(pageID: pageID, sort: nil).first { ($0.kind?.nonEmpty ?? "strip") == "strip" }
+  }
+
+  private func colorReferenceRows(pageID: String, sort: String?) async throws -> [ColorReferenceRecord] {
     try checkActive()
     do {
       let records: RecordList<ColorReferenceRecord> = try await client.list(
         collection: ColorReferenceRecord.collection, perPage: 2, filter: PocketBaseFilter.all([
           PocketBaseFilter.equals(.page, pageID), PocketBaseFilter.equals(.user, userID),
-        ]))
+        ]), sort: sort, requiringUserID: userID)
       try checkActive()
-      // ponytail: pick the strip here, not in the filter, so this works before the `kind` field exists.
-      if let reference = records.items.first(where: { $0.kind != "swatch" }) {
-        guard reference.user == userID, reference.page == pageID else { throw APIError.decoding }
-        return reference
-      }
-      return nil
+      guard records.totalItems == records.items.count,
+        records.items.allSatisfy({ $0.user == userID && $0.page == pageID })
+      else { throw APIError.decoding }
+      return records.items
     } catch {
       await recoverSessionIfUnauthenticated(after: error)
       throw error
     }
   }
 
-  func saveColorReference(pageID: String, change: ColorReferenceChange) async throws -> ColorReferenceRecord? {
+  func saveColorReference(
+    pageID: String, kind: ColorReferenceKind, change: ColorReferenceChange
+  ) async throws -> ColorReferenceRecord? {
     guard connectionAvailable != false else { throw APIError.offline }
     do {
       try await beginOnlineWrite()
       defer { endOnlineWrite(refreshLibrary: false) }
-      let saved = try await client.saveColorReference(pageID: pageID, userID: userID, change: change)
+      if kind == .swatch {
+        // A server without kind would silently apply a swatch edit to the printed strip.
+        let rows = try await colorReferenceRows(pageID: pageID, sort: "kind")
+        guard try PageColorReferences(rows: rows).supportsSwatches else { throw APIError.conflict }
+      }
+      try checkWritable()
+      let saved = try await client.saveColorReference(
+        pageID: pageID, userID: userID, kind: kind, change: change)
       try checkActive()
       if let saved {
-        guard saved.user == userID, saved.page == pageID else { throw APIError.decoding }
+        guard saved.user == userID, saved.page == pageID,
+          (saved.kind?.nonEmpty ?? "strip") == kind.rawValue else { throw APIError.decoding }
       }
       return saved
     } catch {

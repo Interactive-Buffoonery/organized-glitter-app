@@ -990,12 +990,15 @@ actor PocketBaseClient {
   }
 
   func saveColorReference(
-    pageID: String, userID: String, change: ColorReferenceChange
+    pageID: String, userID: String, kind: ColorReferenceKind = .strip, change: ColorReferenceChange
   ) async throws -> ColorReferenceRecord? {
     guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    let form = change.form
+    var fields = form.fields
+    fields["kind"] = kind.rawValue
     let response: ColorReferenceResponse = try await requestEncoded(
       path: "/api/coloring/pages/\(pageID)/color-reference", method: "POST",
-      body: try PocketBaseRequestBody(multipart: change.form))
+      body: try PocketBaseRequestBody(multipart: PocketBaseMultipartForm(fields: fields, files: form.files)))
     return response.reference
   }
 

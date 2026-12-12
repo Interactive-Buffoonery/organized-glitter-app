@@ -1,6 +1,31 @@
 import Foundation
 import Observation
 
+enum ColorReferenceKind: String, CaseIterable, Sendable {
+  case strip, swatch
+
+  var title: String { self == .strip ? "Color strip" : "Swatches" }
+}
+
+struct PageColorReferences {
+  let supportsSwatches: Bool
+  var records: [ColorReferenceKind: ColorReferenceRecord] = [:]
+
+  init(legacyStrip: ColorReferenceRecord?) {
+    supportsSwatches = false
+    records[.strip] = legacyStrip
+  }
+
+  init(rows: [ColorReferenceRecord]) throws {
+    supportsSwatches = rows.isEmpty || rows.contains { $0.kind?.nonEmpty != nil }
+    for record in rows {
+      guard let kind = ColorReferenceKind(rawValue: record.kind?.nonEmpty ?? "strip"),
+        records[kind] == nil else { throw APIError.decoding }
+      records[kind] = record
+    }
+  }
+}
+
 struct ColorReferenceRecord: Decodable, Sendable {
   static let collection = "coloring_page_color_references"
   static let maxPhotos = 100
@@ -55,7 +80,12 @@ struct ColorReferenceResponse: Decodable, Sendable {
 final class ColorReferenceModel {
   let library: LibrarySession
   let pageID: String
-  private(set) var reference: ColorReferenceRecord?
+  private(set) var sheets = PageColorReferences(legacyStrip: nil)
+  private(set) var selectedKind = ColorReferenceKind.strip
+  var reference: ColorReferenceRecord? { sheets.records[selectedKind] }
+  var supportsSwatches: Bool { sheets.supportsSwatches }
+  var isStrip: Bool { supportsSwatches && selectedKind == .strip }
+
   private(set) var isLoaded = false
   private(set) var isLoading = false
   private(set) var isSaving = false
@@ -69,14 +99,28 @@ final class ColorReferenceModel {
     self.pageID = pageID
   }
 
-  var canEdit: Bool { isLoaded && !isLoading && !isSaving && !needsRefresh && loadError == nil }
+  var canEdit: Bool {
+    isLoaded && !isLoading && !isSaving && !needsRefresh && loadError == nil
+      && (selectedKind == .strip || supportsSwatches)
+  }
+
+  func select(_ kind: ColorReferenceKind) {
+    guard !isLoading, !isSaving, !needsRefresh, !uploadUncertain,
+      kind == .strip || supportsSwatches else { return }
+    selectedKind = kind
+    saveError = nil
+  }
 
   func load() async {
     guard !isLoading, !isSaving else { return }
     isLoading = true
     defer { isLoading = false }
     do {
-      reference = try await library.colorReference(pageID: pageID)
+      let loaded = try await library.colorReferences(pageID: pageID)
+      if !isLoaded, loaded.records[.swatch]?.photos.isEmpty == false {
+        selectedKind = .swatch
+      }
+      sheets = loaded
       isLoaded = true
       loadError = nil
       if needsRefresh {
@@ -104,7 +148,8 @@ final class ColorReferenceModel {
     saveError = nil
     defer { isSaving = false }
     do {
-      reference = try await library.saveColorReference(pageID: pageID, change: change)
+      let saved = try await library.saveColorReference(pageID: pageID, kind: selectedKind, change: change)
+      sheets.records[selectedKind] = saved
       uploadUncertain = false
       return true
     } catch {
