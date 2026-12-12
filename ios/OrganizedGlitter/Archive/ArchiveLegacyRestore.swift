@@ -85,7 +85,7 @@ final class ArchiveLegacyRestore {
         _ = try zip.digest(entry)
       }
     }
-    if selection.coloring, archive.version == 4 {
+    if selection.coloring, archive.version >= 4 {
       let value: ArchiveObject
       do { value = try await transport.get(ArchiveTransport.EndPoint.capabilities) }
       catch APIError.notFound { throw ArchiveError.serverUpdate }
@@ -103,6 +103,15 @@ final class ArchiveLegacyRestore {
           let stored = try await transport.rows("projects", filter: transport.owner,
             fields: "id,title,source_url,user")
           let plan = try parents(archive.projects, stored: stored, project: true, recovery: recovery)
+          if plan.contains(where: { $0.stored == nil && !$0.archive.strings("albumPhotoPaths").isEmpty }) {
+            // The capabilities endpoint lists multipart v3 and keys, but not the v5 album field.
+            do {
+              _ = try await transport.rows("projects",
+                filter: "\(transport.owner) && id = '' && album != ''", fields: "id")
+            } catch APIError.validation {
+              throw ArchiveError.serverUpdate
+            }
+          }
           for parent in plan {
             try await perform("Diamond project", parent.archive) {
               try await self.restoreProject(parent, recovery: recovery)
@@ -226,15 +235,27 @@ final class ArchiveLegacyRestore {
     var receipt = plan.receipt
     try recovery.save(ref, receipt)
     if plan.stored == nil {
+      let paths = project.strings("albumPhotoPaths")
+      var files = try await photo(project.text("coverPhotoPath"), field: "image", maximum: 10_485_760)
+      for path in paths {
+        let parts = try await photo(path, field: "album", maximum: 10_485_760)
+        guard let part = parts.first, !part.data.isEmpty else { throw ArchiveError.missingPhoto }
+        files.append(part)
+      }
       var row = project.subset("title status kitCategory drillShape width height totalDiamonds colorCount datePurchased dateReceived dateStarted dateCompleted generalNotes sourceUrl")
       row["id"] = .string(receipt.id)
       row["company"] = try await named("companies", name: project.text("company"), fields: [:]).map(ArchiveValue.string)
       row["artist"] = try await named("artists", name: project.text("artist"), fields: [:]).map(ArchiveValue.string)
-      let files = try await photo(project.text("coverPhotoPath"), field: "image")
       let restored = try await transport.mutate(ArchiveTransport.EndPoint.projects,
         multipart: ArchiveTransport.form(row, files: files))
       guard restored.text("id") == receipt.id, restored.text("status") == project.text("status")
       else { throw ArchiveError.invalidResponse }
+      if !paths.isEmpty {
+        let saved = try await transport.get(ArchiveTransport.records("projects", receipt.id),
+          query: [URLQueryItem(name: "fields", value: "user,album")])
+        guard saved.text("user") == transport.library.userID else { throw ArchiveError.accountChanged }
+        guard saved.strings("album").count == paths.count else { throw ArchiveError.serverUpdate }
+      }
       receipt.confirmed = true
       try recovery.save(ref, receipt)
       report.projects += 1
@@ -543,13 +564,15 @@ final class ArchiveLegacyRestore {
     }
   }
 
-  private func photo(_ path: String, field: String) async throws -> [PocketBaseMultipartFile] {
+  private func photo(
+    _ path: String, field: String, maximum: Int = ArchiveLimits.entry
+  ) async throws -> [PocketBaseMultipartFile] {
     let zip = self.zip
     guard !path.isEmpty, zip.entries[path] != nil else { return [] }
     let declaration = archive.files[path]
     return [try await PreparedArchives.background {
       try zip.upload(path, field: field, originalFilename: declaration?["originalFilename"]?.string,
-        type: declaration?["contentType"]?.string)
+        type: declaration?["contentType"]?.string, maximum: maximum)
     }]
   }
 }

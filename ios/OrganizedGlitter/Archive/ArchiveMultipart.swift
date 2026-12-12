@@ -218,7 +218,7 @@ struct ArchiveCapabilities: Sendable {
     versions = response.list("restoreSchemaVersions").compactMap(\.int)
     guard response["multipartRestore"]?.bool == true, versions.contains(3),
       response["receiptVersion"]?.int == 1, let maxAssets = response["maxAssetBytesByRole"]?.object,
-      ArchiveRole.allCases.allSatisfy({ (maxAssets[$0.rawValue]?.int ?? 0) > 0 }),
+      ArchiveRole.allCases.allSatisfy({ $0 == .projectAlbum || (maxAssets[$0.rawValue]?.int ?? 0) > 0 }),
       let maxPart = response["maxPartBytes"]?.int, maxPart > 0,
       let maxRequest = response["maxRestoreRequestChars"]?.int, maxRequest > 0,
       let maxString = response["maxMetadataStringChars"]?.int, maxString > 0,

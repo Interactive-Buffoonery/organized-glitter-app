@@ -4,6 +4,26 @@ import Testing
 @testable import OrganizedGlitter
 
 struct ArchivePreparationTests {
+  @Test func webBackupTracksMissingAlbumPhotosBeforeRestore() throws {
+    let source = try ArchiveWorkspace()
+    defer { withExtendedLifetime(source) {} }
+    let url = source.url.appending(path: "library.zip")
+    let writer = try ArchiveZIPWriter(url: url)
+    try writer.add("manifest.json", Data("""
+      {"source":"organized-glitter","schemaVersion":5,"diamondProjects":[
+        {"ref":"project:kit","oldId":"kit","title":"Garden","status":"stash",
+         "tags":[],"progressNotes":[],"albumPhotoPaths":["photos/two.jpg","photos/one.jpg"]}],
+       "coloringBooks":[],"warnings":[],"files":[]}
+      """.utf8))
+    try writer.add("photos/two.jpg", Data([1]))
+    try writer.finish()
+
+    let review = try PreparedArchives(urls: [url])
+    let archive = try #require(review.legacy)
+    #expect(archive.missing == ["photos/one.jpg"])
+    #expect(archive.projects.first?.strings("albumPhotoPaths") == ["photos/two.jpg", "photos/one.jpg"])
+  }
+
   @Test func restoreReviewAcceptsAcrylicGelPenMediums() throws {
     let source = try ArchiveWorkspace()
     defer { withExtendedLifetime(source) {} }
