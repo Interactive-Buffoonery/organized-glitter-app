@@ -12,20 +12,22 @@ struct ProgressNoteEntry: View {
   let note: ProgressNoteItem
   let photoURL: URL?
   var onOpenPhoto: (() -> Void)? = nil
-  var onSave: ((_ content: String, _ date: Date) async -> String?)? = nil
+  var onSave: ((_ original: ProgressNoteItem, _ content: String, _ date: Date) async -> String?)? = nil
   var onDelete: (() async -> String?)? = nil
   var onRemovePhoto: ((ProgressNoteItem) async -> String?)? = nil
   var actionsDisabled = false
   var embeddedInJournal = false
   var maxPhotoHeight: CGFloat?
 
-  @State private var isEditing = false
+  @State private var editingNote: ProgressNoteItem?
   @State private var draftContent = ""
   @State private var draftDay = ""
   @State private var isSaving = false
   private enum DestructiveAction: Equatable { case removePhoto(ProgressNoteItem), deleteNote }
   @State private var confirmation: DestructiveAction?
   @State private var errorMessage: String?
+
+  private var isEditing: Bool { editingNote != nil }
 
   private var usesThumbnail: Bool {
     !embeddedInJournal && !isEditing && typeSize < .xxLarge && photoURL != nil
@@ -132,7 +134,7 @@ struct ProgressNoteEntry: View {
         .environment(\.calendar, Calendar(identifier: .gregorian))
       FormattedNoteField(title: "Caption", text: $draftContent, identifier: "progressNote.captionEditor")
       HStack {
-        Button("Cancel") { isEditing = false; errorMessage = nil }
+        Button("Cancel") { editingNote = nil; errorMessage = nil }
           .disabled(isSaving)
         Spacer()
         Button(isSaving ? "Saving…" : "Save") {
@@ -212,11 +214,11 @@ struct ProgressNoteEntry: View {
   }
 
   private func beginEditing() {
-    draftContent = note.content
+    draftContent = note.content.editableNoteSource
     draftDay = DetailDateOnly.date(note.date).map { DetailDateOnly.string(from: $0) }
       ?? DetailDateOnly.string(from: .now)
     errorMessage = nil
-    isEditing = true
+    editingNote = note
   }
 
   private var draftDate: Binding<Date> {
@@ -226,11 +228,11 @@ struct ProgressNoteEntry: View {
   }
 
   private func save() async {
-    guard let onSave, let date = DetailDateOnly.date(draftDay) else { return }
+    guard let onSave, let editingNote, let date = DetailDateOnly.date(draftDay) else { return }
     isSaving = true
     defer { isSaving = false }
-    errorMessage = await onSave(draftContent, date)
-    if errorMessage == nil { isEditing = false }
+    errorMessage = await onSave(editingNote, draftContent, date)
+    if errorMessage == nil { self.editingNote = nil }
   }
 
   private func removePhoto(_ selected: ProgressNoteItem) async {
@@ -290,8 +292,8 @@ struct ProgressNotesSection: View {
                 note: note,
                 photoURL: protectedFiles?.photoURL(for: note, thumb: ArtworkThumb.gallery),
                 onOpenPhoto: onOpenPhoto.map { open in { open(note) } },
-                onSave: { content, date in
-                  let error = await model.updateProgressNote(note, content: content, date: date)
+                onSave: { original, content, date in
+                  let error = await model.updateProgressNote(original, content: content, date: date)
                   if error == nil { await onCollectionChanged() }
                   return error
                 },

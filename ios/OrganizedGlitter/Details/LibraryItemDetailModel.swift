@@ -480,10 +480,25 @@ final class LibraryItemDetailModel {
   }
 
   func updateProgressNote(_ note: ProgressNoteItem, content: String, date: Date) async -> String? {
-    await updateProgressNote(note, fields: [
-      "content": content.trimmingCharacters(in: .whitespacesAndNewlines),
-      "date": DetailDateOnly.string(from: date),
-    ], action: "edit")
+    guard let current = progressNotes.first(where: { $0.id == note.id }) else {
+      return "This note is unavailable. Refresh and try again."
+    }
+    var fields: [String: String] = [:]
+    if content != note.content.editableNoteSource {
+      guard current.content == note.content else {
+        return "The caption changed. Copy your draft and reopen this note to review the latest text."
+      }
+      fields["content"] = content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    let day = DetailDateOnly.string(from: date)
+    if day != String(note.date.prefix(10)) {
+      guard current.date.prefix(10) == note.date.prefix(10) else {
+        return "The date changed. Reopen this note to review the latest date."
+      }
+      fields["date"] = day
+    }
+    guard !fields.isEmpty else { return nil }
+    return await updateProgressNote(note, fields: fields, action: "edit")
   }
 
   func removeProgressNotePhoto(_ note: ProgressNoteItem) async -> String? {

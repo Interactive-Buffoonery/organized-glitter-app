@@ -274,6 +274,38 @@ struct LibraryItemDetailModelTests {
     try await library.close(removingData: false)
   }
 
+  @Test func changingANoteDateKeepsNewerFormattingAndViceVersa() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [LostNoteURLProtocol.self]
+    let client = PocketBaseClient(
+      baseURL: URL(string: "https://note-edit.example.test")!,
+      sessionStore: KeychainSessionStore(service: "NoteEdit.\(UUID().uuidString)"),
+      urlSession: URLSession(configuration: configuration))
+    await client.prepareOfflineSession(StoredSession(token: "example-token", userID: "feature-user"))
+    let library = LibrarySession(client: client, userID: "feature-user", store: try LocalLibraryStore.inMemory())
+    let project = featureProject("project", title: "Moon Garden")
+    try await library.store.ingest(.diamond(project), scope: library.scope)
+    let original = DiamondProgressNoteRecord(
+      id: "note-edit", project: project.id, content: "<p><strong>First</strong> colors</p>",
+      date: "2026-09-01 00:00:00.000Z", image: "shown.jpg", created: "2026-09-01",
+      updated: "2026-09-01", expand: nil)
+    try await library.store.ingestNote(original, scope: library.scope)
+    let model = LibraryItemDetailModel(item: .diamond(project), library: library)
+    #expect(await model.load())
+
+    let day = try #require(DetailDateOnly.date("2026-09-02"))
+    #expect(await model.updateProgressNote(
+      .diamond(original), content: original.content.projectNoteSource, date: day) == nil)
+    let dated = try #require(model.progressNotes.first)
+    #expect(dated.date == "2026-09-02")
+    #expect(dated.content == "**New caption**")
+
+    #expect(await model.updateProgressNote(dated, content: "Final colors", date: day) == nil)
+    #expect(model.progressNotes.first?.content == "Final colors")
+    #expect(model.progressNotes.first?.date == "2026-09-03")
+    try await library.close(removingData: true)
+  }
+
   @Test func removingANotePhotoKeepsAReplacementFromAnotherDevice() async throws {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [LostNoteURLProtocol.self]
@@ -626,6 +658,17 @@ private final class LostNoteURLProtocol: URLProtocol, @unchecked Sendable {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
+    if request.httpMethod == "PATCH", request.url?.path == "/api/collections/progress_notes/records/note-edit",
+      let patch = try? JSONDecoder().decode([String: String].self, from: request.bodyData) {
+      // Each request races with an edit to the other field.
+      let caption = patch["content"] ?? "**New caption**"
+      let day = patch["date"] ?? "2026-09-03"
+      respond("""
+        {"id":"note-edit","project":"project","content":"\(caption)","date":"\(day)",
+         "image":"shown.jpg","created":"2026-09-01","updated":"2026-09-03"}
+        """)
+      return
+    }
     if request.httpMethod == "PATCH", request.url?.path == "/api/collections/progress_notes/records/photo-change" {
       let patch = try? JSONDecoder().decode([String: [String]].self, from: request.bodyData)
       let image = patch == ["image-": ["shown.jpg"]] ? "replacement.jpg" : ""
