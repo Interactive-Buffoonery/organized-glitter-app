@@ -144,11 +144,17 @@ struct DiamondProjectDetailView: View {
 
   private var specs: [DetailSpec] {
     var specs: [DetailSpec] = []
-    if let width = project.width, let height = project.height {
+    let width = project.width.flatMap { $0 > 0 ? $0 : nil }
+    let height = project.height.flatMap { $0 > 0 ? $0 : nil }
+    if let width, let height {
       specs.append(
         DetailSpec(
           title: "Size", value: "\(width.formatted())×\(height.formatted())", caption: "cm",
           accessibilityValue: "\(width.formatted()) by \(height.formatted()) centimeters"))
+    } else if let length = width ?? height {
+      specs.append(DetailSpec(
+        title: width == nil ? "Height" : "Width", value: length.formatted(), caption: "cm",
+        accessibilityValue: "\(length.formatted()) centimeters"))
     }
     let drill = project.drillShape?.nonEmpty
     let kit = "\(project.kitCategory.lowercased()) kit"
@@ -181,14 +187,18 @@ struct DiamondProjectDetailView: View {
             save { await model.updateFields(["kit_category": value]) }
           },
         ]))
+    let count = project.colorCount.flatMap { $0 > 0 ? Int($0) : nil }
     if let total = project.totalDiamonds, total > 0 {
-      let colors = project.colorCount.flatMap { $0 > 0 ? "\(Int($0)) colors" : nil }
+      let colors = count.map { $0 == 1 ? "1 color" : "\($0.formatted()) colors" }
       specs.append(
         DetailSpec(
           title: "Diamonds",
           value: Int(total).formatted(.number.notation(.compactName).precision(.significantDigits(1...3))),
           caption: colors,
           accessibilityValue: [Int(total).formatted(), colors].compactMap { $0 }.joined(separator: ", ")))
+    } else if let count {
+      specs.append(DetailSpec(
+        title: "Colors", value: count.formatted(), caption: nil, accessibilityValue: count.formatted()))
     }
     return specs
   }

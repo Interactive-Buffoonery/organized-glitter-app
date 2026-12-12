@@ -77,6 +77,8 @@ screen backgrounds. The Shelf redesign (Option B in
   The toolbar and Progress section open the same log editor. Browse
   progress opens a searchable journal for this kit or page with a month
   picker and a photo grid. Keep unrevealed mystery photos out of previews.
+  Show a known width or height even if the other measurement is missing.
+  Keep the color count visible when the diamond count is unknown.
 - **Kit albums.** Show the count and a Manage action. At capacity, show
   Album full and explain how to free a spot. Keep a selected replacement
   available while the user manages space. Leave the start or finish date
