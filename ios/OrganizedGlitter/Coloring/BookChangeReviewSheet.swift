@@ -16,6 +16,7 @@ struct BookChangeReviewSheet: View {
   @State private var errorMessage: String?
   @State private var changedAgain = false
   @State private var loading = false
+  @State private var confirmation: Task<Void, Never>?
 
   var body: some View {
     NavigationStack {
@@ -39,19 +40,25 @@ struct BookChangeReviewSheet: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Back") { dismiss() }
+          Button("Back") {
+            confirmation?.cancel()
+            dismiss()
+          }
         }
         ToolbarItem(placement: .confirmationAction) {
           if loading {
             ProgressView()
           } else if latest != nil && errorMessage == nil {
-            Button("Keep editing") { Task { await load(confirming: true) } }
-              .accessibilityIdentifier("bookReview.keepEditing")
+            Button("Keep editing") {
+              confirmation = Task { await load(confirming: true) }
+            }
+            .accessibilityIdentifier("bookReview.keepEditing")
           }
         }
       }
       .interactiveDismissDisabled(loading)
       .task { await load() }
+      .onDisappear { confirmation?.cancel() }
     }
   }
 
