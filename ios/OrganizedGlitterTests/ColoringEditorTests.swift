@@ -73,6 +73,33 @@ struct ColoringEditorTests {
   }
 
   @Test
+  func reviewingAPageCountKeepsUnrelatedChangesFromAnotherDevice() throws {
+    var original = ColoringBookDraft(book: makeBook())
+    original.tags = ["removed"]
+    var draft = original
+    draft.totalPages = 48
+    draft.tags = ["added"]
+    let latest = makeBook(
+      title: "Forest at Night", totalPages: 42,
+      expand: ColoringBookExpand(
+        publisher: nil, illustrator: nil,
+        bookTags: ["removed", "shared"].map {
+          ColoringBookTagRecord(id: "link-\($0)", expand: .init(tag: TagRecord(id: $0, name: $0)))
+        }))
+
+    let review = BookDraftReview(original: original, draft: draft, latest: latest, accountItems: [])
+    #expect(review.proposal.title == "Forest at Night")
+    #expect(review.proposal.tags == ["added", "shared"])
+    let pages = try #require(review.differences.first { $0.label == "Pages" })
+    #expect(pages.saved == "42")
+    #expect(pages.proposed == "48")
+    let patch = ColoringBookWrite.make(
+      userID: latest.user, baseline: ColoringBookDraft(book: latest),
+      draft: review.proposal, isCreate: false)
+    #expect(try encodedObject(patch) as? [String: Int] == ["total_pages": 48])
+  }
+
+  @Test
   func bookDraftRequiresTitleAndAtLeastOnePage() {
     var draft = ColoringBookDraft()
     draft.title = ""

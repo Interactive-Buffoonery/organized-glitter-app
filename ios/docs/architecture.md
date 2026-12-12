@@ -78,9 +78,12 @@ clients, and both archive readers.
 
 Book covers and page counts also use the online revision check. Compare
 the cover filename for a photo edit, or the original record timestamp when
-a page-count edit can change multiple fields. On a conflict, refresh the
-book and ask the user to review it before retrying. Ordinary metadata
-edits still use the offline queue.
+a page-count edit can change multiple fields. When a save conflicts, show
+the latest book alongside the proposed edits and check it again when the
+user continues. Preserve the fields and tags they did not edit. Continuing
+returns to the draft. Only Save sends the changes, with the reviewed
+revision for a page count or the reviewed filename for a cover. Ordinary
+metadata edits still use the offline queue.
 
 ## Page status and Stats
 

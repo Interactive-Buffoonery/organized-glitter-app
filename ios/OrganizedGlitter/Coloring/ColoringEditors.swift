@@ -90,7 +90,9 @@ struct ColoringBookEditor: View {
   let onLibraryRefresh: () async -> Void
   let onSaved: (ColoringBookRecord) -> Void
 
-  private let baseline: ColoringBookDraft
+  @State private var baseline: ColoringBookDraft
+  @State private var reviewed: BookVersion?
+  @State private var showingReview = false
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.theme) private var theme
@@ -110,7 +112,7 @@ struct ColoringBookEditor: View {
   }
 
   private var currentCoverURL: URL? {
-    guard let book = savedBook ?? book, let cover = book.coverImage?.nonEmpty else { return nil }
+    guard let book = savedBook ?? reviewed?.book ?? book, let cover = book.coverImage?.nonEmpty else { return nil }
     return protectedFiles?.url(
       collection: "coloring_books", recordID: book.id,
       filename: cover)
@@ -127,7 +129,7 @@ struct ColoringBookEditor: View {
     self.onLibraryRefresh = onLibraryRefresh
     self.onSaved = onSaved
     let initialDraft = ColoringBookDraft(book: book)
-    baseline = initialDraft
+    _baseline = State(initialValue: initialDraft)
     _draft = State(initialValue: initialDraft)
     _confirmedTagIDs = State(initialValue: initialDraft.tags)
   }
@@ -167,14 +169,14 @@ struct ColoringBookEditor: View {
               library: library,
               userID: userID,
               kind: .publisher,
-              initialName: book?.expand?.publisher?.name,
+              initialName: (reviewed?.book ?? book)?.expand?.publisher?.name,
               selection: $draft.publisher
             )
             ListPicker(
               library: library,
               userID: userID,
               kind: .illustrator,
-              initialName: book?.expand?.illustrator?.name,
+              initialName: (reviewed?.book ?? book)?.expand?.illustrator?.name,
               selection: $draft.illustrator
             )
             TagPicker(library: library, userID: userID, kind: .coloringTag, selection: $draft.tags)
@@ -265,6 +267,21 @@ struct ColoringBookEditor: View {
       .navigationTitle(book == nil ? "New Coloring Book" : "Edit Coloring Book")
       .navigationBarTitleDisplayMode(.inline)
       .editorCancellation(hasChanges: hasUnsavedChanges, isSaving: isSaving, dismiss: dismiss)
+      .sheet(isPresented: $showingReview) {
+        if let target = savedBook ?? book {
+          BookChangeReviewSheet(
+            library: library, bookID: target.id,
+            original: savedBook == nil ? baseline : draft, draft: draft, coverChange: coverChange
+          ) { latest, proposal in
+            reviewed = latest
+            if savedBook != nil { savedBook = latest.book }
+            baseline = ColoringBookDraft(book: latest.book)
+            confirmedTagIDs = baseline.tags
+            triedTagIDs.removeAll()
+            draft = proposal
+          }
+        }
+      }
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Save") {
@@ -304,7 +321,7 @@ struct ColoringBookEditor: View {
         if draft.totalPages != baseline.totalPages {
           saved = try await library.updateOnline(
             collection: "coloring_books", id: book.id, body: write,
-            checkingBook: .lastUpdated(book.updated))
+            checkingBook: reviewed.map { .reviewed($0.revision) } ?? .lastUpdated(book.updated))
         } else {
           saved = try await library.update(
             collection: "coloring_books", id: book.id, body: write)
@@ -336,15 +353,14 @@ struct ColoringBookEditor: View {
         do {
           let covered: ColoringBookRecord = try await CoverUpload.apply(
             coverChange, collection: "coloring_books", recordID: saved.id,
-            field: "cover_image", library: library, expectedBookCover: book?.coverImage ?? "")
+            field: "cover_image", library: library, expectedBookCover: (reviewed?.book ?? book)?.coverImage ?? "")
           onSaved(covered)
         } catch APIError.cancelled {
           return
         } catch is CancellationError {
           return
         } catch APIError.conflict {
-          errorMessage = "The book changed on another device. Reopen it to check the cover before trying again."
-          try? await library.refresh()
+          showingReview = true
           return
         } catch let error as APIError where error.leavesWriteUncertain {
           errorMessage = "Your book was saved. Check the cover before trying the photo again."
@@ -363,8 +379,11 @@ struct ColoringBookEditor: View {
     } catch is CancellationError {
       return
     } catch APIError.conflict {
-      errorMessage = "This book changed on another device. Reopen it to check the page count before saving."
-      try? await library.refresh()
+      if book != nil {
+        showingReview = true
+      } else {
+        errorMessage = "The book could not be created. Try again."
+      }
     } catch {
       errorMessage = error.userMessage(
         permission: "Your account does not have permission to save this book.",
@@ -386,6 +405,9 @@ struct ColoringBookPageCountEditor: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.theme) private var theme
   @State private var totalPages: Int?
+  @State private var reviewed: BookVersion?
+  @State private var showingReview = false
+  private var currentBook: ColoringBookRecord { reviewed?.book ?? book }
   @State private var isSaving = false
   @State private var errorMessage: String?
 
@@ -426,7 +448,16 @@ struct ColoringBookPageCountEditor: View {
       .themedScrollBackground()
       .navigationTitle("Page count")
       .navigationBarTitleDisplayMode(.inline)
-      .editorCancellation(hasChanges: totalPages != book.totalPages, isSaving: isSaving, dismiss: dismiss)
+      .editorCancellation(hasChanges: totalPages != currentBook.totalPages, isSaving: isSaving, dismiss: dismiss)
+      .sheet(isPresented: $showingReview) {
+        BookChangeReviewSheet(
+          library: library, bookID: book.id,
+          original: ColoringBookDraft(book: currentBook), draft: pageCountDraft, coverChange: .unchanged
+        ) { latest, proposal in
+          reviewed = latest
+          totalPages = proposal.totalPages
+        }
+      }
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           if isSaving {
@@ -435,12 +466,18 @@ struct ColoringBookPageCountEditor: View {
             Button("Save") {
               Task { await save() }
             }
-            .disabled((totalPages ?? 0) < 1 || totalPages == book.totalPages)
+            .disabled((totalPages ?? 0) < 1 || totalPages == currentBook.totalPages)
             .accessibilityIdentifier("pageCount.save")
           }
         }
       }
     }
+  }
+
+  private var pageCountDraft: ColoringBookDraft {
+    var draft = ColoringBookDraft(book: currentBook)
+    draft.totalPages = totalPages ?? currentBook.totalPages
+    return draft
   }
 
   private func save() async {
@@ -451,7 +488,7 @@ struct ColoringBookPageCountEditor: View {
     do {
       let saved: ColoringBookRecord = try await library.updateOnline(
         collection: "coloring_books", id: book.id, body: ["total_pages": totalPages],
-        checkingBook: .lastUpdated(book.updated))
+        checkingBook: reviewed.map { .reviewed($0.revision) } ?? .lastUpdated(book.updated))
       onSaved(saved)
       dismiss()
     } catch APIError.cancelled {
@@ -459,8 +496,7 @@ struct ColoringBookPageCountEditor: View {
     } catch APIError.offline {
       errorMessage = APIError.offlineMessage
     } catch APIError.conflict {
-      errorMessage = "This book changed on another device. Reopen it to check the page count before saving."
-      try? await library.refresh()
+      showingReview = true
     } catch {
       errorMessage = error.userMessage(
         permission: "Your account does not have permission to change this book.",

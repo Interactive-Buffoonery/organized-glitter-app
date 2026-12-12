@@ -1113,6 +1113,19 @@ final class LibrarySession {
     return saved
   }
 
+  func bookForReview(id: String) async throws -> BookVersion {
+    try checkActive()
+    do {
+      let version = try await client.bookVersion(id: id, userID: userID, includeRelations: true)
+      try checkActive()
+      return version
+    } catch {
+      try checkActive()
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
   func coverAlbum(projectID: String) async throws -> CoverAlbumState {
     try checkActive()
     do {

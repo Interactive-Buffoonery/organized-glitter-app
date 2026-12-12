@@ -915,29 +915,26 @@ actor PocketBaseClient {
     revision.map { ["X-OG-Expected-Revision": String($0)] } ?? [:]
   }
 
-  func bookRevision(id: String, userID: String, matching condition: BookWriteCondition) async throws -> Int {
-    struct Version: Decodable, Sendable {
-      let id: String
-      let user: String
-      let updated: String
-      let coverImage: String?
-      let revision: Int
-
-      enum CodingKeys: String, CodingKey {
-        case id, user, updated, revision
-        case coverImage = "cover_image"
-      }
-    }
+  func bookVersion(id: String, userID: String, includeRelations: Bool = false) async throws -> BookVersion {
     guard isAuthenticated(as: userID) else { throw APIError.cancelled }
     let generation = sessionGeneration
-    let current: Version = try await get(collection: "coloring_books", id: id)
+    let version: BookVersion = try await get(
+      collection: "coloring_books", id: id,
+      expand: includeRelations ? "publisher,illustrator,coloring_book_tags_via_book.tag" : nil)
     guard generation == sessionGeneration else { throw APIError.cancelled }
-    guard current.id == id, current.user == userID else { throw APIError.forbidden }
+    guard version.book.id == id, version.book.user == userID else { throw APIError.forbidden }
+    return version
+  }
+
+  func bookRevision(id: String, userID: String, matching condition: BookWriteCondition) async throws -> Int {
+    let current = try await bookVersion(id: id, userID: userID)
     switch condition {
     case .lastUpdated(let updated):
-      guard !updated.isEmpty, current.updated == updated else { throw APIError.conflict }
+      guard !updated.isEmpty, current.book.updated == updated else { throw APIError.conflict }
     case .cover(let filename):
-      guard (current.coverImage ?? "") == filename else { throw APIError.conflict }
+      guard (current.book.coverImage ?? "") == filename else { throw APIError.conflict }
+    case .reviewed(let revision):
+      guard current.revision == revision else { throw APIError.conflict }
     }
     return current.revision
   }
