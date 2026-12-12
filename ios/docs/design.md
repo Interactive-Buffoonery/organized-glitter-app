@@ -81,7 +81,9 @@ screen backgrounds. The Shelf redesign (Option B in
   on compact screens and beside it on wide screens. Put captions directly
   under their photos and text-only notes on the page, separated by thin rules.
   Offer Show more after six lines for text-only entries over 280 characters.
-  Keep photo captions visible in full.
+  Keep photo captions visible in full. Use a single background behind the
+  caption and its photo, including any gaps beside a tall image. Show a
+  photo without a caption on its own. Use Undated for unreadable dates.
   Show a known width or height even if the other measurement is missing.
   Keep the color count visible when the diamond count is unknown.
   Kit and book details separate the source link from the company or

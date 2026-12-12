@@ -257,10 +257,12 @@ struct ProgressNoteEntry: View {
   }
 
   private func notePhoto(url: URL) -> some View {
-    RemoteArtwork(url: url, maxPixelDimension: 1_200) { phase in
+    let photoOnly = !embeddedInJournal && captionSource == nil
+    return RemoteArtwork(url: url, maxPixelDimension: 1_200) { phase in
       switch phase {
       case .success(let image):
         image.resizable().scaledToFit()
+          .clipShape(.rect(cornerRadius: photoOnly ? 8 : 0))
           .frame(maxWidth: .infinity)
           .accessibilityLabel("Progress photo from \(formattedDate)")
       case .failure:
@@ -276,7 +278,13 @@ struct ProgressNoteEntry: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: embeddedInJournal ? maxPhotoHeight : (wide ? 620 : 510))
-    .background(!embeddedInJournal && captionSource != nil ? theme.card : theme.muted.opacity(0.45))
+    .background {
+      if embeddedInJournal {
+        theme.muted.opacity(0.45)
+      } else if !photoOnly {
+        theme.card
+      }
+    }
     .clipShape(.rect(cornerRadius: embeddedInJournal || isEditing ? Theme.Radius.medium : 0))
     .contentShape(.rect)
   }
