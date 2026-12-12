@@ -51,7 +51,8 @@ struct ColoringPageColorsSummary: View {
     let referenceFailed = reference.loadError != nil
     VStack(alignment: .leading, spacing: 8) {
       PageToolRow(title: "Colors", icon: "paintpalette",
-        action: hasContent ? "Edit" : "Add", identifier: "detail.page.colors", open: open)
+        action: keys.keys.count > 4 ? "View all" : hasContent ? "Edit" : "Add",
+        identifier: "detail.page.colors", open: open)
       if keysFailed || referenceFailed {
         AccessibleErrorLabel(message: "Couldn’t load the colors for this page.")
         Button("Try again") {
@@ -81,7 +82,7 @@ struct ColoringPageColorsSummary: View {
       }
       if !keys.keys.isEmpty {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 145))], spacing: 0) {
-          ForEach(keys.keys) { key in
+          ForEach(keys.keys.prefix(4)) { key in
             Button(action: open) {
               ColorKeyRow(key: key, symbolSize: 25)
             }

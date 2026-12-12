@@ -9,6 +9,7 @@ struct DetailDateRow: View {
 
   let label: String
   let value: String?
+  let today: Date
   let isDisabled: Bool
   var minimumDate: Date? = nil
   var maximumDate: Date? = nil
@@ -27,8 +28,8 @@ struct DetailDateRow: View {
           draftDate = min(max(storedDate ?? maximumDate ?? .now, pickerRange.lowerBound), pickerRange.upperBound)
           isEditingDate = true
         } label: {
-          if let formatted = formattedDate {
-            Text(formatted)
+          if let summary = DetailDateOnly.summary(value, today: today) {
+            Text(summary)
               .frame(minHeight: 44)
               .contentShape(.rect)
           } else {

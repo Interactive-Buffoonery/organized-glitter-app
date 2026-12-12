@@ -8,6 +8,7 @@ struct DiamondProjectDetailView: View {
 
   let project: DiamondProjectRecord
   let model: LibraryItemDetailModel
+  let onEdit: () -> Void
   let onEditNotes: () -> Void
   @Binding var logEditor: LibraryItemDetailModel?
   let onCollectionChanged: @MainActor @Sendable () async -> Void
@@ -18,11 +19,10 @@ struct DiamondProjectDetailView: View {
     let completedDate = project.dateCompleted.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
     let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
     let status = DiamondStatus(rawValue: project.status)
-    let showsStart = status == .progress || status == .onhold
-    let showsFinish = status == .completed
+    let showsDates = status == .progress || status == .onhold || status == .completed
     let startRow = DetailDateRow(
       label: "Started",
-      value: project.dateStarted,
+      value: project.dateStarted, today: today,
       isDisabled: model.isMutating || model.unresolvedWriteState != nil,
       minimumDate: purchasedDate,
       maximumDate: min(completedDate ?? today, today)
@@ -31,7 +31,7 @@ struct DiamondProjectDetailView: View {
     }
     let finishRow = DetailDateRow(
       label: "Completed",
-      value: project.dateCompleted,
+      value: project.dateCompleted, today: today,
       isDisabled: model.isMutating || model.unresolvedWriteState != nil,
       minimumDate: startedDate,
       maximumDate: today
@@ -41,17 +41,16 @@ struct DiamondProjectDetailView: View {
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 20) {
-          header
-          DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
-
-          VStack(alignment: .leading, spacing: 0) {
-            if showsStart { startRow }
-            if showsFinish { finishRow }
-            DetailSpecStrip(
-              specs: specs, isDisabled: model.isMutating || model.unresolvedWriteState != nil)
+          header {
+            VStack(alignment: .leading, spacing: 0) {
+              if showsDates || startedDate != nil { startRow }
+              if showsDates || completedDate != nil { finishRow }
+              DetailSpecStrip(specs: specs)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("detail.specs")
           }
-          .accessibilityElement(children: .contain)
-          .accessibilityIdentifier("detail.specs")
+          DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
           DetailNotes(
             heading: "Notes about this kit", source: project.generalNotes,
@@ -62,42 +61,29 @@ struct DiamondProjectDetailView: View {
             model: model, onCollectionChanged: onCollectionChanged,
             logEditor: $logEditor,
             onReveal: { proxy.scrollTo($0, anchor: .center) })
+            .detailSectionBreak()
 
-          detailSection("Details") {
-            DetailMetadataCard {
-              if let company = project.expand?.company, company.name.nonEmpty != nil {
-                DetailCreditRow(credit: company, kind: .company, library: model.library)
-                  .id(company)
-              }
-              if let artist = project.expand?.artist?.name.nonEmpty {
-                DetailMetadataRow(label: "Artist", value: artist)
-              }
-              DetailMetadataRow(label: "Kit", value: project.kitCategory.capitalized)
-              DetailDateRow(
-                label: "Purchased",
-                value: project.datePurchased,
-                isDisabled: model.isMutating || model.unresolvedWriteState != nil,
-                maximumDate: min(startedDate ?? today, today)
-              ) { date in
-                save { await model.setDate("date_purchased", to: date) }
-              }
-              DetailDateRow(
-                label: "Received",
-                value: project.dateReceived,
-                isDisabled: model.isMutating || model.unresolvedWriteState != nil,
-                maximumDate: today
-              ) { date in
-                save { await model.setDate("date_received", to: date) }
-              }
-              if !showsStart { startRow }
-              if !showsFinish { finishRow }
-              if !project.tags.isEmpty {
-                DetailMetadataRow(label: "Tags", value: project.tags.map(\.name).formatted(.list(type: .and)))
-              }
-              if let source = project.sourceURL.flatMap(DiamondProjectDraft.websiteLink) {
-                DetailSourceRow(source: source)
-                  .accessibilityIdentifier("detail.diamond.source")
-              }
+          DetailAboutSection(item: "kit", isDisabled: model.isMutating, edit: onEdit) {
+            if let company = project.expand?.company, company.name.nonEmpty != nil {
+              DetailCreditRow(credit: company, kind: .company, library: model.library)
+                .id(company)
+            }
+            if let artist = project.expand?.artist?.name.nonEmpty {
+              DetailMetadataRow(label: "Artist", value: artist)
+            }
+            DetailMetadataRow(label: "Kit", value: project.kitCategory.capitalized)
+            if let purchased = DetailDateOnly.summary(project.datePurchased, today: today) {
+              DetailMetadataRow(label: "Purchased", value: purchased)
+            }
+            if let received = DetailDateOnly.summary(project.dateReceived, today: today) {
+              DetailMetadataRow(label: "Received", value: received)
+            }
+            if !project.tags.isEmpty {
+              DetailMetadataRow(label: "Tags", value: project.tags.map(\.name).formatted(.list(type: .and)))
+            }
+            if let source = project.sourceURL.flatMap(DiamondProjectDraft.websiteLink) {
+              DetailSourceRow(source: source)
+                .accessibilityIdentifier("detail.diamond.source")
             }
           }
 
@@ -122,7 +108,7 @@ struct DiamondProjectDetailView: View {
     }
   }
 
-  private var header: some View {
+  private func header<Specs: View>(@ViewBuilder specs: @escaping () -> Specs) -> some View {
     DetailHeader(model: model, photo: coverPhoto, surface: .projectCover, artworkLabel: "Project artwork") {
       DetailInlineTitle(
         value: project.title, field: "title", label: "Title", model: model,
@@ -137,6 +123,8 @@ struct DiamondProjectDetailView: View {
       } photos: {
         CoverAlbumLink(projectID: project.id, library: model.library)
       }
+    } tools: {
+      specs()
     }
   }
 
@@ -159,32 +147,7 @@ struct DiamondProjectDetailView: View {
     specs.append(
       DetailSpec(
         title: "Drill", value: drill?.capitalized ?? "Not set", caption: kit,
-        accessibilityValue: "\(drill ?? "Not set"), \(kit)",
-        choices: [
-          DetailSpec.Choice(
-            title: "Drill shape",
-            options: [
-              .init(value: "", label: "Not set"),
-              .init(value: "round", label: "Round"),
-              .init(value: "square", label: "Square"),
-            ],
-            selection: drill ?? ""
-          ) { value in
-            guard value != (drill ?? "") else { return }
-            save { await model.updateFields(["drill_shape": value]) }
-          },
-          DetailSpec.Choice(
-            title: "Kit",
-            options: [
-              .init(value: "full", label: "Full size"),
-              .init(value: "mini", label: "Mini"),
-            ],
-            selection: project.kitCategory
-          ) { value in
-            guard value != project.kitCategory else { return }
-            save { await model.updateFields(["kit_category": value]) }
-          },
-        ]))
+        accessibilityValue: "\(drill ?? "Not set"), \(kit)"))
     let count = project.colorCount.flatMap { $0 > 0 ? Int($0) : nil }
     if let total = project.totalDiamonds, total > 0 {
       let colors = count.map { $0 == 1 ? "1 color" : "\($0.formatted()) colors" }
@@ -205,28 +168,61 @@ struct DiamondProjectDetailView: View {
     saveDetailChange(write, onCollectionChanged: onCollectionChanged)
   }
 
-  private func sectionTitle(_ title: String) -> some View {
-    Text(title)
-      .font(.karla(.title3).weight(.semibold))
-      .foregroundStyle(theme.foreground)
-      .accessibilityAddTraits(.isHeader)
-  }
-
   private var coverPhoto: DetailPhoto? {
     guard let url = protectedFiles?.artworkURL(for: .diamond(project)) else { return nil }
     return DetailPhoto(
       id: "project-cover", url: url, fullSizeURL: url,
       accessibilityLabel: "Project artwork")
   }
+}
 
-  private func detailSection<Content: View>(
-    _ title: String,
-    @ViewBuilder content: () -> Content
-  ) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
-      sectionTitle(title)
-      content()
+extension View {
+  func detailSectionBreak() -> some View {
+    overlay(alignment: .top) {
+      Divider().offset(y: -9)
     }
+  }
+}
+
+struct DetailAboutSection<Content: View>: View {
+  @Environment(FormDrawer.self) private var formDrawer
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.theme) private var theme
+
+  let item: String
+  let isDisabled: Bool
+  var edit: (() -> Void)? = nil
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    let layout = typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+      : AnyLayout(HStackLayout(spacing: 12))
+    VStack(alignment: .leading, spacing: 4) {
+      layout {
+        Text("About this \(item)")
+          .font(.karla(.title3).weight(.semibold))
+          .foregroundStyle(theme.foreground)
+          .accessibilityAddTraits(.isHeader)
+        if let edit {
+          if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+          Button(action: edit) {
+            Text("Edit")
+              .font(.karla(.subheadline).weight(.semibold))
+              .foregroundStyle(theme.pageAction)
+              .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .disabledWhileFormPresented(formDrawer, or: isDisabled)
+          .accessibilityLabel("Edit \(item) details")
+          .accessibilityIdentifier("detail.about.edit")
+        }
+      }
+      .frame(minHeight: 44, alignment: .leading)
+      DetailMetadataCard(content: content)
+    }
+    .detailSectionBreak()
   }
 }
 
@@ -252,7 +248,7 @@ struct DetailSourceRow: View {
   let source: URL
 
   var body: some View {
-    DetailMetadataRow(label: "Source") {
+    DetailMetadataRow(label: "Source", combinesChildren: false) {
       Link(destination: source) {
         Label(source.host() ?? source.absoluteString, systemImage: "arrow.up.right")
           .foregroundStyle(theme.pageAction)
@@ -337,8 +333,8 @@ struct DetailMetadataRow<Content: View>: View {
       }
     }
     .accessibilityElement(children: combinesChildren ? .combine : .contain)
-    .padding(.vertical, 10)
-    .frame(minHeight: 44)
+    .padding(.vertical, combinesChildren ? 6 : 2)
+    .frame(minHeight: combinesChildren ? 36 : 44)
     .overlay(alignment: .bottom) {
       Divider()
     }

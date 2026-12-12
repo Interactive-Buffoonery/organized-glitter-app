@@ -46,6 +46,7 @@ struct ColoringBookDetailView: View {
           pagesHeader
           progress
         }
+        .detailSectionBreak()
 
         if dynamicTypeSize.isAccessibilitySize {
           pageFilterPicker
@@ -121,23 +122,17 @@ struct ColoringBookDetailView: View {
         }
 
         if hasDetails {
-          VStack(alignment: .leading, spacing: 12) {
-            Text("Book details")
-              .font(.karla(.title3).weight(.semibold))
-              .foregroundStyle(theme.foreground)
-              .accessibilityAddTraits(.isHeader)
-            DetailMetadataCard {
-              if let publisher {
-                DetailCreditRow(credit: publisher, kind: .publisher, library: model.library)
-                  .id(publisher)
-              }
-              ForEach(details, id: \.label) { row in
-                DetailMetadataRow(label: row.label, value: row.value)
-              }
-              if let source {
-                DetailSourceRow(source: source)
-                  .accessibilityIdentifier("detail.book.source")
-              }
+          DetailAboutSection(item: "book", isDisabled: model.isMutating) {
+            if let publisher {
+              DetailCreditRow(credit: publisher, kind: .publisher, library: model.library)
+                .id(publisher)
+            }
+            ForEach(details, id: \.label) { row in
+              DetailMetadataRow(label: row.label, value: row.value)
+            }
+            if let source {
+              DetailSourceRow(source: source)
+                .accessibilityIdentifier("detail.book.source")
             }
           }
           .id("book-details")
@@ -214,6 +209,7 @@ struct ColoringBookDetailView: View {
   }
 
   private var bookDetails: [(label: String, value: String)] {
+    let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
     let rows: [(String, String?)] = [
       ("Series", book.series),
       ("Illustrator", book.expand?.illustrator?.name),
@@ -224,10 +220,10 @@ struct ColoringBookDetailView: View {
       ("Language", book.language?.capitalized),
       ("Theme", book.theme),
       ("Tags", book.tags.map(\.name).formatted(.list(type: .and))),
-      ("Purchased", book.datePurchased.flatMap { DetailDateOnly.formatted($0) }),
-      ("Received", book.dateReceived.flatMap { DetailDateOnly.formatted($0) }),
-      ("Started", book.dateStarted.flatMap { DetailDateOnly.formatted($0) }),
-      ("Completed", book.dateCompleted.flatMap { DetailDateOnly.formatted($0) }),
+      ("Purchased", DetailDateOnly.summary(book.datePurchased, today: today)),
+      ("Received", DetailDateOnly.summary(book.dateReceived, today: today)),
+      ("Started", DetailDateOnly.summary(book.dateStarted, today: today)),
+      ("Completed", DetailDateOnly.summary(book.dateCompleted, today: today)),
     ]
     return rows.compactMap { label, value in
       value?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty.map { (label, $0) }
@@ -256,6 +252,8 @@ struct ColoringBookDetailView: View {
       }
       .buttonStyle(.plain)
       .foregroundStyle(theme.pageAction)
+    } tools: {
+      EmptyView()
     }
   }
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct DetailHeader<Summary: View>: View {
+struct DetailHeader<Summary: View, Tools: View>: View {
   @Environment(\.horizontalSizeClass) private var width
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.theme) private var theme
@@ -10,6 +10,7 @@ struct DetailHeader<Summary: View>: View {
   let surface: AnalyticsPhotoSurface
   let artworkLabel: String
   @ViewBuilder let summary: () -> Summary
+  @ViewBuilder let tools: () -> Tools
 
   @Environment(\.verticalSizeClass) private var height
   @State private var narrow = false
@@ -27,19 +28,26 @@ struct DetailHeader<Summary: View>: View {
     let layout = stacked
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
       : AnyLayout(HStackLayout(alignment: .center, spacing: width == .regular ? 24 : 16))
-    layout {
-      artwork
-        .shadow(color: .black.opacity(0.14), radius: 9, y: 5)
-        .photoViewer(opening: photo, library: model.library, surface: surface)
-        .accessibilityIdentifier("detail.hero")
-        .frame(maxWidth: stacked && featuresPhoto ? .infinity : nil)
-      VStack(alignment: .leading, spacing: 5) {
-        summary()
+    let besidePhoto = featuresPhoto && !stacked && !narrow && width == .regular && height != .compact
+    VStack(alignment: .leading, spacing: 14) {
+      layout {
+        artwork
+          .shadow(color: .black.opacity(0.14), radius: 9, y: 5)
+          .photoViewer(opening: photo, library: model.library, surface: surface)
+          .accessibilityIdentifier("detail.hero")
+          .frame(maxWidth: stacked && featuresPhoto ? .infinity : nil)
+        VStack(alignment: .leading, spacing: 14) {
+          VStack(alignment: .leading, spacing: 5) {
+            summary()
+          }
+          .font(.karla(.subheadline))
+          .foregroundStyle(theme.pageSecondaryForeground)
+          if besidePhoto { tools() }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .font(.karla(.subheadline))
-      .foregroundStyle(theme.pageSecondaryForeground)
-      .fixedSize(horizontal: false, vertical: true)
-      .frame(maxWidth: .infinity, alignment: .leading)
+      if !besidePhoto { tools() }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .onGeometryChange(for: Bool.self) { $0.size.width < 640 } action: { narrow = $0 }
@@ -345,52 +353,27 @@ struct DetailStatusRecovery: View {
 }
 
 struct DetailSpec: Identifiable {
-  struct Choice {
-    struct Option {
-      let value: String
-      let label: String
-    }
-
-    let title: String
-    let options: [Option]
-    let selection: String
-    let onSelect: (String) -> Void
-  }
-
   let title: String
   let value: String
   let caption: String?
   let accessibilityValue: String
-  /// Non-empty makes the cell a menu of inline pickers, like the status menu.
-  var choices: [Choice] = []
 
   var id: String { title }
 }
 
 /// App Store-style info row. Falls back to labeled rows at accessibility sizes.
 struct DetailSpecStrip: View {
-  @Environment(FormDrawer.self) private var formDrawer
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.theme) private var theme
 
   let specs: [DetailSpec]
-  var isDisabled = false
 
   var body: some View {
     if dynamicTypeSize >= .xxLarge {
       DetailMetadataCard {
         ForEach(specs) { spec in
           let value = [spec.value, spec.caption].compactMap { $0 }.joined(separator: ", ")
-          if spec.choices.isEmpty {
-            DetailMetadataRow(label: spec.title.capitalized, value: value)
-          } else {
-            DetailMetadataRow(label: spec.title.capitalized, combinesChildren: false) {
-              choiceMenu(spec) {
-                valueLabel(value, isEditable: true)
-                  .foregroundStyle(theme.pageAction)
-              }
-            }
-          }
+          DetailMetadataRow(label: spec.title, value: value)
         }
       }
     } else {
@@ -399,11 +382,7 @@ struct DetailSpecStrip: View {
           if index > 0 {
             Divider().frame(height: 44)
           }
-          if spec.choices.isEmpty {
-            cell(spec)
-          } else {
-            choiceMenu(spec) { cell(spec) }
-          }
+          cell(spec)
         }
       }
       .padding(.vertical, 12)
@@ -418,7 +397,7 @@ struct DetailSpecStrip: View {
       Text(spec.title)
         .font(.karla(.footnote).weight(.medium))
         .foregroundStyle(theme.pageSecondaryForeground)
-      valueLabel(spec.value, isEditable: !spec.choices.isEmpty)
+      Text(spec.value)
         .font(.karla(.headline))
         .foregroundStyle(theme.foreground)
       if let caption = spec.caption {
@@ -434,50 +413,6 @@ struct DetailSpecStrip: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(spec.title.capitalized)
     .accessibilityValue(spec.accessibilityValue)
-  }
-
-  private func valueLabel(_ value: String, isEditable: Bool) -> some View {
-    HStack(spacing: 3) {
-      Text(value)
-      if isEditable {
-        Image(systemName: "chevron.down")
-          .font(.karla(.caption2).weight(.bold))
-          .foregroundStyle(theme.pageAction)
-          .accessibilityHidden(true)
-      }
-    }
-  }
-
-  private func choiceMenu<Label: View>(
-    _ spec: DetailSpec, @ViewBuilder label: () -> Label
-  ) -> some View {
-    Menu {
-      ForEach(spec.choices, id: \.title) { choice in
-        Picker(
-          choice.title,
-          selection: Binding(
-            get: { choice.selection },
-            set: { value in
-              guard !formDrawer.isPresenting, !isDisabled else { return }
-              choice.onSelect(value)
-            }
-          )
-        ) {
-          ForEach(choice.options, id: \.value) { option in
-            Text(option.label).tag(option.value)
-          }
-        }
-        .pickerStyle(.inline)
-      }
-    } label: {
-      label()
-    }
-    .buttonStyle(.plain)
-    .disabledWhileFormPresented(formDrawer, or: isDisabled)
-    .accessibilityLabel(spec.title.capitalized)
-    .accessibilityValue(spec.accessibilityValue)
-    .accessibilityHint("Opens choices")
-    .accessibilityIdentifier("detail.spec.\(spec.title.lowercased())")
   }
 }
 

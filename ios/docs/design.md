@@ -82,10 +82,15 @@ screen backgrounds. The Shelf redesign (Option B in
   Kit and book details separate the source link from the company or
   publisher website. Keep the credit visible offline. Show Mystery book
   near the title when enabled.
+- **About sections.** Separate sections with a thin rule. Keep facts compact.
+  Edit opens the same form as the toolbar. Keep status, progress dates and
+  colors in reach. On a wide iPad, put kit specs or page tools beside the art.
+  Show the year on dates outside the current year. Preview four colors.
+  View all opens the full key. Copy always includes every color.
 - **Kit albums.** Show the count and a Manage action. At capacity, show
   Album full and explain how to free a spot. Keep a selected replacement
-  available while the user manages space. Leave the start or finish date
-  for the current status near the kit specifications.
+  available while the user manages space. Keep both date shortcuts near
+  status for kits in progress, on hold or completed. Always show saved dates.
 - **Saved notes.** Put notes about a kit above its journal and notes about a
   book above its pages. Show more expands a long note. Edit notes opens
   the regular editor with the notes field first.

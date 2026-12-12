@@ -73,6 +73,7 @@ private struct LibraryItemDetailScreen: View {
         DiamondProjectDetailView(
           project: project,
           model: model,
+          onEdit: { presentEditor() },
           onEditNotes: { presentEditor(notesFirst: true) },
           logEditor: $logEditor,
           onCollectionChanged: onCollectionChanged
@@ -91,6 +92,7 @@ private struct LibraryItemDetailScreen: View {
         ColoringPageDetailView(
           page: page,
           model: model,
+          onEdit: { presentEditor() },
           logEditor: $logEditor,
           showingMediumPicker: $showingMediumPicker,
           fromBook: fromBook, turnPage: turnPage,

@@ -77,7 +77,15 @@ enum DetailDateOnly {
     return formatter.string(from: date)
   }
 
-  /// "Sep 3", for the spec strip.
+  static func summary(_ value: String?, today: Date) -> String? {
+    guard let value else { return nil }
+    if value.prefix(4) == string(from: today, timeZone: .gmt).prefix(4) {
+      return monthDay(value, timeZone: .gmt)
+    }
+    return formatted(value, timeZone: .gmt)
+  }
+
+  /// "Sep 3", for compact dates.
   static func monthDay(
     _ value: String,
     locale: Locale = .current,

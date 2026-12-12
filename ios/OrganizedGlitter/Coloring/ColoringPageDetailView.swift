@@ -11,6 +11,7 @@ struct ColoringPageDetailView: View {
 
   let page: ColoringPageRecord
   let model: LibraryItemDetailModel
+  let onEdit: () -> Void
   @Binding var logEditor: LibraryItemDetailModel?
   @Binding var showingMediumPicker: Bool
   let fromBook: Bool
@@ -23,13 +24,15 @@ struct ColoringPageDetailView: View {
   @State private var mediumPicker: MediumPickerModel
 
   init(
-    page: ColoringPageRecord, model: LibraryItemDetailModel, logEditor: Binding<LibraryItemDetailModel?>,
+    page: ColoringPageRecord, model: LibraryItemDetailModel, onEdit: @escaping () -> Void,
+    logEditor: Binding<LibraryItemDetailModel?>,
     showingMediumPicker: Binding<Bool>,
     fromBook: Bool, turnPage: @escaping (ColoringPageRecord) -> Void,
     onCollectionChanged: @escaping @MainActor @Sendable () async -> Void
   ) {
     self.page = page
     self.model = model
+    self.onEdit = onEdit
     _logEditor = logEditor
     _showingMediumPicker = showingMediumPicker
     self.fromBook = fromBook
@@ -69,9 +72,7 @@ struct ColoringPageDetailView: View {
   }
 
   var body: some View {
-    let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
-    let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
-    let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
+    let toolsFollowPicker = showingMediumPicker || (mystery.isMystery && !mystery.isRevealed)
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 18) {
@@ -117,6 +118,9 @@ struct ColoringPageDetailView: View {
                 .accessibilityIdentifier("detail.page.showPhotos")
               }
             }
+          } tools: {
+            pageDates
+            if !toolsFollowPicker { pageTools }
           }
           if let undo = model.pageStatusUndo {
             PageStatusUndoButton(
@@ -147,14 +151,7 @@ struct ColoringPageDetailView: View {
             MediumPickerInline(picker: mediumPicker) { showingMediumPicker = false }
               .id("coloring-page-mediums")
           }
-          DetailMetadataCard {
-            if !showingMediumPicker {
-              mediumSummary
-              Divider()
-            }
-            ColoringPageColorsSummary(keys: colorKeys, reference: colorReference) { showsColors = true }
-              .padding(.vertical, 6)
-          }
+          if toolsFollowPicker { pageTools }
 
           VStack(alignment: .leading, spacing: 12) {
             photoHeader
@@ -278,42 +275,14 @@ struct ColoringPageDetailView: View {
               }
             }
           }
+          .detailSectionBreak()
           .id("page-photo-gallery")
 
           ProgressNotesSection(
             model: model, onCollectionChanged: onCollectionChanged,
             logEditor: $logEditor,
             onReveal: { proxy.scrollTo($0, anchor: .center) })
-
-          VStack(alignment: .leading, spacing: 12) {
-            Text("Page details")
-              .font(.karla(.title3).weight(.semibold))
-              .foregroundStyle(theme.foreground)
-              .accessibilityAddTraits(.isHeader)
-            DetailMetadataCard {
-              DetailDateRow(
-                label: "Started",
-                value: page.startedAt,
-                isDisabled: model.isMutating || model.unresolvedWriteState != nil || hasMediumRecovery,
-                maximumDate: min(completedDate ?? today, today)
-              ) { date in
-                saveDetailChange(
-                  { await model.setDate("started_at", to: date) },
-                  onCollectionChanged: onCollectionChanged)
-              }
-              DetailDateRow(
-                label: "Completed",
-                value: page.completedAt,
-                isDisabled: model.isMutating || model.unresolvedWriteState != nil || hasMediumRecovery,
-                minimumDate: startedDate,
-                maximumDate: today
-              ) { date in
-                saveDetailChange(
-                  { await model.setDate("completed_at", to: date) },
-                  onCollectionChanged: onCollectionChanged)
-              }
-            }
-          }
+            .detailSectionBreak()
 
           DetailLoadError(model: model)
         }
@@ -580,21 +549,62 @@ struct ColoringPageDetailView: View {
     )
   }
 
+  @ViewBuilder private var pageDates: some View {
+    let status = PageStatus(rawValue: page.status)
+    let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
+    if startedDate != nil || status == .inProgress || status == .onHold {
+      DetailDateRow(
+        label: "Started",
+        value: page.startedAt, today: today,
+        isDisabled: model.isMutating || model.unresolvedWriteState != nil || hasMediumRecovery,
+        maximumDate: min(completedDate ?? today, today)
+      ) { date in
+        saveDetailChange(
+          { await model.setDate("started_at", to: date) },
+          onCollectionChanged: onCollectionChanged)
+      }
+    }
+    if completedDate != nil || status == .completed {
+      DetailDateRow(
+        label: "Completed",
+        value: page.completedAt, today: today,
+        isDisabled: model.isMutating || model.unresolvedWriteState != nil || hasMediumRecovery,
+        minimumDate: startedDate,
+        maximumDate: today
+      ) { date in
+        saveDetailChange(
+          { await model.setDate("completed_at", to: date) },
+          onCollectionChanged: onCollectionChanged)
+      }
+    }
+  }
+
+  private var pageTools: some View {
+    DetailAboutSection(item: "page", isDisabled: model.isMutating || hasMediumRecovery, edit: onEdit) {
+      if !showingMediumPicker {
+        mediumSummary
+        Divider()
+      }
+      ColoringPageColorsSummary(keys: colorKeys, reference: colorReference) { showsColors = true }
+        .padding(.vertical, 6)
+    }
+  }
+
   private var mediumSummary: some View {
     let isEmpty = page.selectedMediumIDs.isEmpty
-    let action = hasMediumRecovery ? "Review" : isEmpty ? "Add" : "Edit"
+    let action = hasMediumRecovery ? "Review" : isEmpty ? "Add" : "Choose"
     return VStack(alignment: .leading, spacing: 4) {
       PageToolRow(title: "Coloring mediums", icon: "pencil.tip", action: action, identifier: "detail.page.mediums") {
         showingMediumPicker = true
       }
       .disabled((!connectionAvailable && !hasMediumRecovery) || model.isMutating
         || model.unresolvedWriteState != nil || pendingPhoto != nil || isPreparingPhoto)
-      if !isEmpty {
-        Text(MediumNames.summary(ids: page.selectedMediumIDs, options: page.expand?.mediums ?? []))
-          .font(.karla(.subheadline))
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityIdentifier("detail.page.mediumNames")
-      }
+      Text(MediumNames.summary(ids: page.selectedMediumIDs, options: page.expand?.mediums ?? []))
+        .font(.karla(.subheadline))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("detail.page.mediumNames")
       if !hasMediumRecovery { NeedsConnectionHint() }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
