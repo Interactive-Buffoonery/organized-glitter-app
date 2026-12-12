@@ -49,6 +49,26 @@ The application does not own backend schema or server behavior. Those remain in
 
 See [the offline library contract](offline-library.md) for rollout and tests.
 
+## Kit photos and backups
+
+A kit can have a cover and up to 20 separate album photos. Cover and album
+changes run online through `LibrarySession`. Read the current files and revision
+before submitting one partial update with `X-OG-Expected-Revision`. Check the
+cover against the one the editor opened, including on retry. A new cover
+moves the old one into the album. Making an album photo the cover frees a
+slot for the old cover, so this swap works even at capacity. If a change
+would exceed capacity or the previous cover cannot be retained, keep the
+original photos and let the user decide what to remove.
+
+An export with album photos uses archive schema 5. It keeps album paths in
+order and the cover in its own field. Archives without album photos still
+use schema 4 with color keys or schema 2 otherwise. Check album support
+before creating missing projects on restore, verify the saved photo count,
+and report an unconfirmed result if recovery cannot verify it. Never append
+photos on a retry to an already matched project. Changing the limit requires
+coordinating the PocketBase file field, request sizes, web and native clients,
+and both archive readers.
+
 ## Randomizer history
 
 The Classic Randomizer selects from a frozen, account-owned library pool with
