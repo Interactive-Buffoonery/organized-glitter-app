@@ -205,10 +205,13 @@ final class BulkPhotoImportModel {
     }
 
     do {
-      try await library.writeBulkPhoto(photo, type: type, id: id, date: row.date, note: row.note)
+      try await library.writeBulkPhoto(
+        photo, type: type, id: id, date: row.date, note: row.note, overwrite: row.overwrite)
       return (.imported, false)
+    } catch let error as CoverAlbumError {
+      return (.failed(error.message), false)
     } catch let error as APIError {
-      if error == .unauthenticated || (type == .pagePhoto && error == .forbidden) {
+      if error == .unauthenticated || ((type == .pagePhoto || type == .projectCover) && error == .forbidden) {
         rows[index].outcome = .failed(message(for: error))
         throw error
       }
@@ -281,7 +284,8 @@ extension LibrarySession {
   }
 
   func writeBulkPhoto(
-    _ photo: ProcessedDetailPhoto, type: BulkPhotoTargetType, id: String, date: String, note: String
+    _ photo: ProcessedDetailPhoto, type: BulkPhotoTargetType, id: String, date: String, note: String,
+    overwrite: Bool = false
   ) async throws {
     let field: String
     switch type {
@@ -299,7 +303,7 @@ extension LibrarySession {
     ])
     switch type {
     case .projectCover:
-      let _: DiamondProjectRecord = try await update(collection: "projects", id: id, multipart: form)
+      _ = try await saveCoverAlbum(projectID: id, .replaceCover(photo), expectedCover: overwrite ? nil : "")
     case .projectNote:
       let _: DiamondProgressNoteRecord = try await create(collection: "progress_notes", multipart: form)
     case .bookCover:

@@ -908,21 +908,30 @@ actor PocketBaseClient {
   }
 
   /// Reads the cover and album online; the mobile snapshot does not carry the album.
-  func coverAlbum(projectID: String) async throws -> CoverAlbumState {
-    try await request(
-      path: "/api/collections/projects/records/\(projectID)",
-      queryItems: [URLQueryItem(name: "fields", value: "id,image,album,revision")])
+  func coverAlbum(projectID: String, userID: String) async throws -> CoverAlbumState {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    let generation = sessionGeneration
+    let result: CoverAlbumSave = try await get(collection: "projects", id: projectID)
+    guard sessionGeneration == generation else { throw APIError.cancelled }
+    guard result.project.id == projectID, result.project.user == userID else { throw APIError.forbidden }
+    return result.state
   }
 
-  /// Applies a cover or album change only if nobody saved the project since `revision`.
-  func updateCoverAlbum<Record: Decodable & Sendable>(
-    projectID: String, update: CoverAlbumUpdate, revision: Int
-  ) async throws -> Record {
-    try await requestEncoded(
+  /// Applies a cover or album change only if nobody saved the project since 'revision'.
+  func updateCoverAlbum(
+    projectID: String, userID: String, update: CoverAlbumUpdate, revision: Int
+  ) async throws -> CoverAlbumSave {
+    guard isAuthenticated(as: userID) else { throw APIError.cancelled }
+    let generation = sessionGeneration
+    let saved: CoverAlbumSave = try await requestEncoded(
       path: "/api/collections/projects/records/\(projectID)",
+      queryItems: [URLQueryItem(name: "expand", value: "company,artist")],
       method: "PATCH",
       body: try PocketBaseRequestBody(multipart: update.form()),
       headers: ["X-OG-Expected-Revision": String(revision)])
+    guard sessionGeneration == generation else { throw APIError.cancelled }
+    guard saved.project.id == projectID, saved.project.user == userID else { throw APIError.forbidden }
+    return saved
   }
 
   func delete(collection: String, id: String) async throws {

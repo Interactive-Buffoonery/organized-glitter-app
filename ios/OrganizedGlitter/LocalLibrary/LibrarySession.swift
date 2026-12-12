@@ -1075,7 +1075,7 @@ final class LibrarySession {
   func coverAlbum(projectID: String) async throws -> CoverAlbumState {
     try checkActive()
     do {
-      let state = try await client.coverAlbum(projectID: projectID)
+      let state = try await client.coverAlbum(projectID: projectID, userID: userID)
       try checkActive()
       return state
     } catch {
@@ -1086,26 +1086,39 @@ final class LibrarySession {
   }
 
   /// Online-only. Reads the latest cover and album, then saves one revision-guarded update.
-  func updateCoverAlbum(projectID: String, _ command: CoverAlbumCommand) async throws -> CoverAlbumState {
-    var beganWrite = false
-    defer { if beganWrite { endOnlineWrite() } }
-    var reserved: Set<LocalRecordKey> = []
+  func updateCoverAlbum(
+    projectID: String, _ command: CoverAlbumCommand, expectedCover: String? = nil
+  ) async throws -> CoverAlbumState {
+    do {
+      return try await saveCoverAlbum(projectID: projectID, command, expectedCover: expectedCover)
+    } catch {
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
+  }
+
+  // The batch importer handles authentication after releasing its outer write.
+  func saveCoverAlbum(
+    projectID: String, _ command: CoverAlbumCommand, expectedCover: String?
+  ) async throws -> CoverAlbumState {
+    try await beginOnlineWrite()
+    defer { endOnlineWrite() }
+    let reserved = try await reserveOnlineRecord(collection: "projects", id: projectID)
     defer { onlineRecords.subtract(reserved) }
     let saved: CoverAlbumSave
     do {
-      guard await client.isAuthenticated(as: userID) else { throw APIError.cancelled }
-      try await beginOnlineWrite()
-      beganWrite = true
-      reserved = try await reserveOnlineRecord(collection: "projects", id: projectID)
-      let current = try await client.coverAlbum(projectID: projectID)
-      let token = try await client.fileToken()
+      let current = try await client.coverAlbum(projectID: projectID, userID: userID)
+      if let expectedCover, current.image != expectedCover { throw APIError.conflict }
       let client = client
       let update = try await command.update(current: current) { name in
-        try await client.fileData(
+        let token = try await client.fileToken()
+        return try await client.fileData(
           at: client.fileURL(collection: "projects", recordID: projectID, filename: name, token: token),
           maximumByteCount: 10_485_760)
       }
-      saved = try await client.updateCoverAlbum(projectID: projectID, update: update, revision: current.revision)
+      try checkWritable()
+      saved = try await client.updateCoverAlbum(
+        projectID: projectID, userID: userID, update: update, revision: current.revision)
     } catch {
       let operation: AnalyticsOperation = switch command {
       case .replaceCover, .addPhoto: .addPhoto
@@ -1113,7 +1126,6 @@ final class LibrarySession {
       case .deletePhoto, .removeCover: .deletePhoto
       }
       captureOnlineFailure(error, operation: operation, collection: "projects")
-      await recoverHistoryAuthentication(after: error)
       throw error
     }
     try checkActive()

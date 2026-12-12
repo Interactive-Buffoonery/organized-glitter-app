@@ -26,6 +26,14 @@ struct CoverAlbumState: Decodable, Equatable, Sendable {
   }
 }
 
+enum CoverAlbumError: Error, Equatable {
+  case full
+
+  var message: String {
+    "This album is full. Remove a photo before adding another."
+  }
+}
+
 enum CoverAlbumCommand: Equatable, Sendable {
   case replaceCover(ProcessedDetailPhoto)
   case setCover(String)
@@ -57,11 +65,11 @@ enum CoverAlbumCommand: Equatable, Sendable {
       return CoverAlbumUpdate(removed: [name])
     case .addPhoto(let photo):
       guard let album = current.album else { throw APIError.conflict }
-      return Self.append(
-        PocketBaseMultipartFile(
-          fieldName: "album+", fileName: photo.fileName, contentType: photo.contentType, data: photo.data),
-        to: album)
+      guard album.count < Self.albumLimit else { throw CoverAlbumError.full }
+      return CoverAlbumUpdate(added: [PocketBaseMultipartFile(
+        fieldName: "album+", fileName: photo.fileName, contentType: photo.contentType, data: photo.data)])
     case .removeCover(let keepInAlbum):
+      if keepInAlbum && current.album == nil { throw APIError.conflict }
       var update = keepInAlbum ? try await Self.archive(current, fetch: fetch) : CoverAlbumUpdate()
       update.clearsCover = true
       return update
@@ -76,15 +84,8 @@ enum CoverAlbumCommand: Equatable, Sendable {
     guard let album = current.album, !current.image.isEmpty else {
       return CoverAlbumUpdate(removed: removing)
     }
-    return append(try await file("album+", current.image, fetch: fetch), to: album, removing: removing)
-  }
-
-  private static func append(
-    _ file: PocketBaseMultipartFile, to album: [String], removing: [String] = []
-  ) -> CoverAlbumUpdate {
-    let kept = album.filter { !removing.contains($0) }
-    let overflow = max(0, kept.count - albumLimit + 1)
-    return CoverAlbumUpdate(added: [file], removed: removing + kept.prefix(overflow))
+    guard album.filter({ !removing.contains($0) }).count < albumLimit else { throw CoverAlbumError.full }
+    return CoverAlbumUpdate(added: [try await file("album+", current.image, fetch: fetch)], removed: removing)
   }
 
   private static func file(

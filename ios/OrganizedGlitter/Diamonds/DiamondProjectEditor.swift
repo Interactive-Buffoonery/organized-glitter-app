@@ -116,7 +116,9 @@ struct DiamondProjectEditor: View {
   @Environment(\.protectedFiles) private var protectedFiles
   @State private var draft: DiamondProjectDraft
   @State private var coverChange: CoverChange = .unchanged
-  @State private var hasAlbum = false
+  @State private var album: [String]?
+  @State private var showsFullAlert = false
+  @State private var managesAlbum = false
   @State private var keepsRemovedCover = false
   @State private var triedTagIDs: Set<String> = []
   @State private var confirmedTagIDs: Set<String>
@@ -167,7 +169,15 @@ struct DiamondProjectEditor: View {
             currentCoverURL: currentCoverURL,
             placeholderSystemImage: "photo",
             accessibilityNoun: "Project photo", change: $coverChange,
-            keepsRemovedCover: hasAlbum ? $keepsRemovedCover : nil)
+            keepsRemovedCover: project == nil ? nil : $keepsRemovedCover,
+            albumFull: (album?.count ?? 0) >= CoverAlbumCommand.albumLimit)
+
+          if let album, album.count >= CoverAlbumCommand.albumLimit, currentCoverURL != nil {
+            Section {
+              Label("Album full. Make room to keep your current cover.", systemImage: "exclamationmark.circle")
+              Button("Manage album") { managesAlbum = true }
+            }
+          }
 
           Section("Project") {
             TextField("Title", text: $draft.title)
@@ -246,7 +256,35 @@ struct DiamondProjectEditor: View {
       .accessibilityIdentifier("editor.project.form")
       .task {
         guard let project else { return }
-        hasAlbum = (try? await library.coverAlbum(projectID: project.id))?.album != nil
+        album = try? await library.coverAlbum(projectID: project.id).album
+      }
+      .alert("Album full", isPresented: $showsFullAlert) {
+        Button("Manage album") { managesAlbum = true }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("All 20 photos are safe. Remove one from the album to make room for the current cover, then save again.")
+      }
+      .sheet(isPresented: $managesAlbum) {
+        if let target = savedRecord ?? project {
+          NavigationStack {
+            ScrollView {
+              CoverAlbumSection(projectID: target.id, library: library, album: $album, managingSpace: true)
+                .padding(20)
+            }
+            .background { theme.themedBackground.ignoresSafeArea() }
+            .navigationTitle("Manage photos")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { managesAlbum = false }
+              }
+            }
+            .task {
+              if let state = try? await library.coverAlbum(projectID: target.id) { album = state.album }
+            }
+          }
+          .presentationDetents([.medium, .large])
+        }
       }
       .disabled(isSaving)
       .themedScrollBackground()
@@ -322,11 +360,12 @@ struct DiamondProjectEditor: View {
         do {
           let command: CoverAlbumCommand? = switch coverChange {
           case .replace(let photo): .replaceCover(photo)
-          case .remove: .removeCover(keepInAlbum: hasAlbum && keepsRemovedCover)
+          case .remove: .removeCover(keepInAlbum: keepsRemovedCover)
           case .unchanged: nil
           }
-          if target != nil, let command {
-            _ = try await library.updateCoverAlbum(projectID: saved.id, command)
+          if let target, let command {
+            _ = try await library.updateCoverAlbum(
+              projectID: saved.id, command, expectedCover: target.image ?? "")
             savedRecord = try library.record(collection: "projects", id: saved.id)
           } else {
             savedRecord = try await CoverUpload.apply(
@@ -334,6 +373,12 @@ struct DiamondProjectEditor: View {
               field: "image", library: library)
           }
           coverChange = .unchanged
+        } catch CoverAlbumError.full {
+          showsFullAlert = true
+          return
+        } catch APIError.conflict {
+          errorMessage = "The cover changed on another device. Reopen this project to see the latest photo."
+          return
         } catch APIError.cancelled {
           return
         } catch is CancellationError {

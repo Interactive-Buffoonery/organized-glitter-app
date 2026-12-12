@@ -11,38 +11,76 @@ struct CoverAlbumSection: View {
   let projectID: String
   let library: LibrarySession
   @Binding var album: [String]?
+  var managingSpace = false
 
   @State private var selectedItem: PhotosPickerItem?
   @State private var deletingPhoto: DetailPhoto.ID?
   @State private var isSaving = false
   @State private var errorMessage: String?
+  @State private var showsFullAlert = false
+
+  private var count: Int { album?.count ?? 0 }
+  private var isFull: Bool { count >= CoverAlbumCommand.albumLimit }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Album")
-        .font(.karla(.title3).weight(.semibold))
-        .foregroundStyle(theme.foreground)
-        .accessibilityAddTraits(.isHeader)
-      if photos.isEmpty {
-        Text("Past covers are saved here.")
+      HStack(alignment: .firstTextBaseline, spacing: 12) {
+        Text("Album")
+          .font(.karla(.title3).weight(.semibold))
+          .accessibilityAddTraits(.isHeader)
+        Spacer(minLength: 0)
+        Text("\(count) of \(CoverAlbumCommand.albumLimit) photos")
+          .font(.karla(.subheadline).monospacedDigit())
           .foregroundStyle(theme.pageSecondaryForeground)
-      } else {
+          .accessibilityIdentifier("album.capacity")
+      }
+      .foregroundStyle(theme.foreground)
+      if managingSpace {
+        ForEach(photos) { photo in
+          HStack(spacing: 12) {
+            DetailPhotoTile(photo: photo, contentMode: .fill, maxPixelDimension: 240)
+              .frame(width: 74, height: 74)
+              .photoViewerSource(photo.id, accessibilityLabel: "Open \(photo.accessibilityLabel)")
+            Text(photo.accessibilityLabel)
+              .font(.karla(.body))
+            Spacer(minLength: 0)
+            Button("Delete", systemImage: "trash", role: .destructive) { deletingPhoto = photo.id }
+              .labelStyle(.iconOnly)
+              .frame(minWidth: 44, minHeight: 44)
+              .accessibilityLabel("Delete \(photo.accessibilityLabel)")
+              .disabled(!isEnabled)
+          }
+        }
+      } else if !photos.isEmpty {
         DetailPhotoGallery(photos: photos, actions: actions(delete: { deletingPhoto = $0 }))
       }
-      PhotosPicker(selection: $selectedItem, matching: .images) {
-        Label("Add photo to album", systemImage: "plus")
-          .frame(minHeight: 44)
-          .foregroundStyle(theme.primary)
+      if isFull {
+        Label(CoverAlbumError.full.message, systemImage: "exclamationmark.circle")
+          .font(.karla(.subheadline).weight(.medium))
+          .foregroundStyle(theme.foreground)
+          .fixedSize(horizontal: false, vertical: true)
+      } else if !managingSpace {
+        PhotosPicker(selection: $selectedItem, matching: .images) {
+          Label("Add photo to album", systemImage: "plus")
+            .frame(minHeight: 44)
+            .foregroundStyle(theme.primary)
+        }
+        .disabled(!isEnabled)
       }
-      .disabled(!isEnabled)
       if isSaving { ProgressView() }
       if let errorMessage { AccessibleErrorLabel(message: errorMessage) }
     }
     .photoViewer(
       photos, library: library, surface: .projectCover,
-      actions: actions(delete: { run(.deletePhoto($0), done: "Photo deleted") }))
+      actions: managingSpace ? nil : actions(delete: { run(.deletePhoto($0), done: "Photo deleted") }))
     .photoDeleteConfirmation($deletingPhoto, isEnabled: isEnabled) { name in
       run(.deletePhoto(name), done: "Photo deleted")
+    }
+    .interactiveDismissDisabled(isSaving)
+    .alert("Album full", isPresented: $showsFullAlert) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(CoverAlbumError.full.message)
     }
     .task(id: selectedItem) {
       guard let item = selectedItem else { return }
@@ -58,12 +96,11 @@ struct CoverAlbumSection: View {
 
   private var photos: [DetailPhoto] {
     // Newest first, like the web viewer after the cover.
-    (album ?? []).reversed().compactMap { name in
+    (album ?? []).reversed().enumerated().compactMap { index, name in
       guard let url = protectedFiles?.url(collection: "projects", recordID: projectID, filename: name)
       else { return nil }
       return DetailPhoto(
-        id: name, url: url, fullSizeURL: url, accessibilityLabel: "Previous cover",
-        caption: "Previous cover")
+        id: name, url: url, fullSizeURL: url, accessibilityLabel: "Album photo \(index + 1) of \(count)")
     }
   }
 
@@ -80,6 +117,10 @@ struct CoverAlbumSection: View {
     Task { await apply(command, done: done) }
   }
 
+  private func reload() async {
+    if let state = try? await library.coverAlbum(projectID: projectID) { album = state.album }
+  }
+
   private func apply(_ command: CoverAlbumCommand, done: String) async {
     guard !isSaving else { return }
     isSaving = true
@@ -88,6 +129,12 @@ struct CoverAlbumSection: View {
     do {
       album = try await library.updateCoverAlbum(projectID: projectID, command).album
       AccessibilityNotification.Announcement(done).post()
+    } catch CoverAlbumError.full {
+      showsFullAlert = true
+      await reload()
+    } catch APIError.conflict {
+      await reload()
+      errorMessage = "The album changed. Check the photos and try again."
     } catch APIError.cancelled {
       return
     } catch is CancellationError {

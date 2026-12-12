@@ -4,6 +4,13 @@ import Testing
 @testable import OrganizedGlitter
 
 struct CoverAlbumTests {
+  @Test func keepingACoverRequiresAnAlbumBeforeClearingIt() async throws {
+    await #expect(throws: APIError.conflict) {
+      try await CoverAlbumCommand.removeCover(keepInAlbum: true)
+        .update(current: state(album: nil), fetch: fetch)
+    }
+  }
+
   private let photo = ProcessedDetailPhoto(data: Data([9]), fileName: "new.jpg", contentType: "image/jpeg")
 
   private func fetch(_ name: String) async throws -> Data {
@@ -59,19 +66,18 @@ struct CoverAlbumTests {
     }
   }
 
-  @Test func fullAlbumDropsOldestPhotoOnReplace() async throws {
+  @Test func fullAlbumPreservesEveryPhotoWhenReplacingCover() async throws {
     let album = (1...20).map { "p\($0).jpg" }
-    let update = try await CoverAlbumCommand.replaceCover(photo).update(current: state(album: album), fetch: fetch)
-    #expect(update.removed == ["p1.jpg"])
-    #expect(update.added.map(\.fileName) == ["cover.png"])
+    await #expect(throws: CoverAlbumError.full) {
+      try await CoverAlbumCommand.replaceCover(photo).update(current: state(album: album), fetch: fetch)
+    }
   }
 
-  @Test func fullAlbumDropsOldestPhotoOnAdd() async throws {
+  @Test func fullAlbumPreservesEveryPhotoWhenAdding() async throws {
     let album = (1...20).map { "p\($0).jpg" }
-    let update = try await CoverAlbumCommand.addPhoto(photo).update(current: state(album: album), fetch: fetch)
-    #expect(update.cover == nil)
-    #expect(update.removed == ["p1.jpg"])
-    #expect(update.added == [PocketBaseMultipartFile(fieldName: "album+", fileName: "new.jpg", contentType: "image/jpeg", data: Data([9]))])
+    await #expect(throws: CoverAlbumError.full) {
+      try await CoverAlbumCommand.addPhoto(photo).update(current: state(album: album), fetch: fetch)
+    }
   }
 
   @Test func settingCoverInFullAlbumDropsNothingElse() async throws {

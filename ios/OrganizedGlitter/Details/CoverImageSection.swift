@@ -11,6 +11,7 @@ struct CoverImageSection: View {
   @Binding var change: CoverChange
   /// When set, removing a saved cover asks whether to keep it in the album.
   var keepsRemovedCover: Binding<Bool>?
+  var albumFull = false
 
   @State private var isConfirmingRemoval = false
   @State private var isTakingPhoto = false
@@ -101,11 +102,13 @@ struct CoverImageSection: View {
         .foregroundStyle(theme.destructive)
         .accessibilityLabel("Remove \(accessibilityNoun)")
         .confirmationDialog("Remove cover photo?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
-          Button("Keep in album") { remove(keeping: true) }
+          Button("Keep in album") { remove(keeping: true) }.disabled(albumFull)
           Button("Delete photo", role: .destructive) { remove(keeping: false) }
           Button("Cancel", role: .cancel) {}
         } message: {
-          Text("You can keep it in this kit\u{2019}s album or delete it for good.")
+          Text(albumFull
+            ? "The album is full. Make room first to keep this cover, or delete it permanently."
+            : "You can keep it in this kit’s album or delete it for good.")
         }
       }
       if isProcessing { ProgressView("Preparing photo") }
