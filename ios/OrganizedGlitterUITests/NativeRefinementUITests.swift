@@ -281,7 +281,9 @@ final class NativeRefinementUITests: XCTestCase {
     keep.tap()
     XCTAssertEqual(caption.value as? String, "Working on the petals")
     editor.buttons["Cancel"].tap()
-    app.alerts.buttons["Discard changes"].tap()
+    let discard = app.alerts.buttons["Discard changes"]
+    guard discard.waitForExistence(timeout: 5) else { return XCTFail("Missing discard confirmation") }
+    discard.tap()
     XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
   }
 
@@ -301,7 +303,9 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertEqual(title.value as? String, "My unfinished kit")
 
     editor.buttons["Cancel"].tap()
-    app.alerts.buttons["Discard changes"].tap()
+    let discard = app.alerts.buttons["Discard changes"]
+    guard discard.waitForExistence(timeout: 5) else { return XCTFail("Missing discard confirmation") }
+    discard.tap()
     XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
     XCTAssertEqual(button("detail.title", in: app).label, "Summer Garden Blooms")
   }
