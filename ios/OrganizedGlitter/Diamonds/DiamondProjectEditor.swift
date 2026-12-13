@@ -131,8 +131,7 @@ struct DiamondProjectEditor: View {
   @State private var confirmsReplacement = false
   @State private var managesAlbum = false
   @State private var keepsRemovedCover = false
-  @State private var triedTagIDs: Set<String> = []
-  @State private var confirmedTagIDs: Set<String>
+  @State private var tagEdits: TagEdits
   @State private var savedRecord: DiamondProjectRecord?
   @State private var savedDraft: DiamondProjectDraft?
   @State private var isSaving = false
@@ -153,13 +152,13 @@ struct DiamondProjectEditor: View {
     let initialDraft = DiamondProjectDraft(project: project)
     baseline = initialDraft
     _draft = State(initialValue: initialDraft)
-    _confirmedTagIDs = State(initialValue: initialDraft.tagIDs)
+    _tagEdits = State(initialValue: TagEdits(initialDraft.tagIDs))
   }
 
   private var hasUnsavedChanges: Bool {
     var saved = savedDraft ?? baseline
-    saved.tagIDs = confirmedTagIDs
-    return draft != saved || coverChange != .unchanged || preparingCover
+    saved.tagIDs = draft.tagIDs
+    return draft != saved || tagEdits.hasChanges(draft.tagIDs) || coverChange != .unchanged || preparingCover
   }
 
   private var currentCoverURL: URL? {
@@ -370,15 +369,8 @@ struct DiamondProjectEditor: View {
       draft.status = saved.status
       savedDraft = draft
       do {
-        if submittedDraft.tagIDs != confirmedTagIDs {
-          let submittedTags = submittedDraft.tagIDs
-          let previousTags = baseline.tagIDs.union(triedTagIDs)
-          triedTagIDs.formUnion(submittedTags)
-          try await TagLinks.sync(
-            kind: .diamondTag, recordID: saved.id,
-            from: previousTags, to: submittedTags, library: library)
-          confirmedTagIDs = submittedTags
-        }
+        try await tagEdits.save(
+          submittedDraft.tagIDs, kind: .diamondTag, recordID: saved.id, library: library)
       } catch APIError.cancelled {
         return
       } catch is CancellationError {

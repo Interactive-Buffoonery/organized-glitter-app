@@ -103,13 +103,12 @@ struct ColoringBookEditor: View {
 
   @State private var coverChange: CoverChange = .unchanged
   @State private var preparingCover = false
-  @State private var triedTagIDs: Set<String> = []
-  @State private var confirmedTagIDs: Set<String>
+  @State private var tagEdits: TagEdits
   @State private var savedBook: ColoringBookRecord?
 
   private var hasUnsavedChanges: Bool {
     (savedBook == nil && draft != baseline)
-      || draft.tags != confirmedTagIDs || coverChange != .unchanged || preparingCover
+      || tagEdits.hasChanges(draft.tags) || coverChange != .unchanged || preparingCover
   }
 
   private var currentCoverURL: URL? {
@@ -134,7 +133,7 @@ struct ColoringBookEditor: View {
     let initialDraft = ColoringBookDraft(book: book)
     _baseline = State(initialValue: initialDraft)
     _draft = State(initialValue: initialDraft)
-    _confirmedTagIDs = State(initialValue: initialDraft.tags)
+    _tagEdits = State(initialValue: TagEdits(initialDraft.tags))
   }
 
   private var notesSection: some View {
@@ -284,8 +283,7 @@ struct ColoringBookEditor: View {
             reviewed = latest
             if savedBook != nil { savedBook = latest.book }
             baseline = ColoringBookDraft(book: latest.book)
-            confirmedTagIDs = baseline.tags
-            triedTagIDs.removeAll()
+            tagEdits = TagEdits(baseline.tags)
             draft = proposal
           }
         }
@@ -340,15 +338,8 @@ struct ColoringBookEditor: View {
       savedBook = saved
       draft.status = saved.status
       do {
-        if draft.tags != confirmedTagIDs {
-          let submittedTags = draft.tags
-          let previousTags = baseline.tags.union(triedTagIDs)
-          triedTagIDs.formUnion(submittedTags)
-          try await TagLinks.sync(
-            kind: .coloringTag, recordID: saved.id,
-            from: previousTags, to: submittedTags, library: library)
-          confirmedTagIDs = submittedTags
-        }
+        try await tagEdits.save(
+          draft.tags, kind: .coloringTag, recordID: saved.id, library: library)
       } catch APIError.cancelled {
         return
       } catch is CancellationError {
