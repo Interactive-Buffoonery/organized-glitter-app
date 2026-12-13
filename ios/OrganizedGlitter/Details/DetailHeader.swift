@@ -438,13 +438,15 @@ struct DetailInlineTitle: View {
       TextField(label, text: $draft, prompt: Text(placeholder.nonEmpty ?? label))
         .font(.karla(.title2).bold())
         .foregroundStyle(theme.foreground)
-        .disabledWhileFormPresented(
-          formDrawer, or: model.isMutating || model.unresolvedWriteState != nil)
+        .disabled(isInterrupted)
         .focused($isFocused)
         .submitLabel(.done)
         .onSubmit(commit)
         .onChange(of: isFocused) { _, focused in
           if !focused { commit() }
+        }
+        .onChange(of: isInterrupted) { _, interrupted in
+          if !interrupted { isFocused = true }
         }
         .onAppear { isFocused = true }
         .padding(.horizontal, 12)
@@ -471,8 +473,7 @@ struct DetailInlineTitle: View {
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
-      .disabledWhileFormPresented(
-        formDrawer, or: model.isMutating || model.unresolvedWriteState != nil)
+      .disabled(isInterrupted)
       .accessibilityLabel(value.nonEmpty ?? placeholder)
       .accessibilityHint("Double-tap to change the \(label.lowercased())")
       .accessibilityAddTraits(.isHeader)
@@ -480,10 +481,13 @@ struct DetailInlineTitle: View {
     }
   }
 
+  private var isInterrupted: Bool {
+    formDrawer.isPresenting || model.isMutating || model.unresolvedWriteState != nil
+  }
+
   private func commit() {
-    guard model.isEditingTitle, !formDrawer.isPresenting else { return }
+    guard model.isEditingTitle, !isInterrupted else { return }
     model.isEditingTitle = false
-    guard !model.isMutating, model.unresolvedWriteState == nil else { return }
     let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed != value, allowsEmpty || !trimmed.isEmpty else { return }
     saveDetailChange(

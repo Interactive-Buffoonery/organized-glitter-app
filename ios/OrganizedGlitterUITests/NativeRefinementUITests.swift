@@ -907,6 +907,78 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(kept.contains(" Kept"), kept)
   }
 
+  func testPageTitleDraftSurvivesLogProgress() {
+    assertPageTitleDraftSurvives { app in
+      button("detail.logProgress", in: app).tap()
+      let editor = app.navigationBars["Log progress"]
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      editor.buttons["Cancel"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    }
+  }
+
+  func testPageTitleDraftSurvivesEdit() {
+    assertPageTitleDraftSurvives { app in
+      button("detail.edit", in: app).tap()
+      let editor = app.navigationBars["Edit Page"]
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      editor.buttons["Cancel"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    }
+  }
+
+  func testPageTitleDraftSurvivesStatusChange() {
+    assertPageTitleDraftSurvives(fromNotes: true) { app in
+      button("detail.status", in: app).tap()
+      app.tapPresentedMenuChoice("On hold")
+      XCTAssertTrue(button("detail.page.undoStatus", in: app).waitForExistence(timeout: 8))
+    }
+  }
+
+  private func assertPageTitleDraftSurvives(
+    fromNotes: Bool = false, _ interrupt: (XCUIApplication) -> Void
+  ) {
+    let app = launchFixture()
+    if fromNotes {
+      XCTAssertTrue(app.buttons["account.open"].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.openNotes())
+      let entry = button("notes.entry.design-page-note-1", in: app)
+      XCTAssertTrue(entry.waitForExistence(timeout: 5))
+      entry.tap()
+      XCTAssertTrue(element("detail.page", in: app).waitForExistence(timeout: 5))
+    } else {
+      openFirstDesignPage(in: app)
+    }
+    let title = button("detail.title", in: app)
+    makeHittable(title, in: app)
+    title.tap()
+    let draft = app.textFields["detail.title.field"]
+    XCTAssertTrue(draft.waitForExistence(timeout: 5))
+    draft.typeText(" Kept")
+    interrupt(app)
+    XCTAssertTrue(draft.waitForExistence(timeout: 5))
+    XCTAssertEqual(draft.value as? String, "Passionflowers Kept")
+    draft.typeText("\n")
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    XCTAssertEqual(title.label, "Passionflowers Kept")
+    if fromNotes {
+      let book = button("detail.page.book", in: app)
+      makeHittable(book, in: app)
+      XCTAssertTrue(book.isEnabled)
+      book.tap()
+      XCTAssertTrue(element("detail.book", in: app).waitForExistence(timeout: 5))
+      return
+    }
+    let next = button("detail.page.next", in: app)
+    makeHittable(next, in: app)
+    XCTAssertTrue(next.isEnabled)
+    next.tap()
+    let nextTitle = app.buttons.matching(
+      NSPredicate(format: "identifier == %@ AND label == %@", "detail.title", "Garden Lady")
+    ).firstMatch
+    XCTAssertTrue(nextTitle.waitForExistence(timeout: 5))
+  }
+
   func testPagePhotoViewerPromotesAndDeletesAnAttachment() throws {
     let app = XCUIApplication()
     app.launchArguments = ["-ui-testing-authenticated", "-overview-fixture", "design", "-fixture-page-photo-actions"]
