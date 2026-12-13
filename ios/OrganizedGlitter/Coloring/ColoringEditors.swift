@@ -104,6 +104,8 @@ struct ColoringBookEditor: View {
   @State private var coverChange: CoverChange = .unchanged
   @State private var preparingCover = false
   @State private var tagEdits: TagEdits
+  @State private var selectedPublisher: NamedRelationRecord?
+  @State private var selectedIllustrator: NamedRelationRecord?
   @State private var savedBook: ColoringBookRecord?
 
   private var hasUnsavedChanges: Bool {
@@ -181,14 +183,16 @@ struct ColoringBookEditor: View {
               userID: userID,
               kind: .publisher,
               initialName: (reviewed?.book ?? book)?.expand?.publisher?.name,
-              selection: $draft.publisher
+              selection: $draft.publisher,
+              onSelect: { selectedPublisher = $0 }
             )
             ListPicker(
               library: library,
               userID: userID,
               kind: .illustrator,
               initialName: (reviewed?.book ?? book)?.expand?.illustrator?.name,
-              selection: $draft.illustrator
+              selection: $draft.illustrator,
+              onSelect: { selectedIllustrator = $0 }
             )
             TagPicker(library: library, userID: userID, kind: .coloringTag, selection: $draft.tags)
           }
@@ -278,6 +282,7 @@ struct ColoringBookEditor: View {
         if let target = savedBook ?? book {
           BookChangeReviewSheet(
             library: library, bookID: target.id,
+            publisher: selectedPublisher, illustrator: selectedIllustrator,
             original: savedBook == nil ? baseline : draft, draft: draft, coverChange: coverChange
           ) { latest, proposal in
             reviewed = latest

@@ -9,6 +9,7 @@ struct ListPicker: View {
   let kind: ListKind
   let initialName: String?
   @Binding var selection: String
+  var onSelect: ((NamedRelationRecord?) -> Void)? = nil
 
   // Options live here (not in the pushed list) so the row can show the picked
   // name after the list pops, including a record created moments ago.
@@ -22,7 +23,10 @@ struct ListPicker: View {
         kind: kind,
         selection: Binding(
           get: { selection.isEmpty ? [] : [selection] },
-          set: { selection = $0.first ?? "" }
+          set: { ids in
+            selection = ids.first ?? ""
+            onSelect?(options?.first { ids.contains($0.id) })
+          }
         ),
         multiple: false,
         options: $options

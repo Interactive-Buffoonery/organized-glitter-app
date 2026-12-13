@@ -13,7 +13,8 @@ struct BookDraftReview {
 
   init(
     original: ColoringBookDraft, draft: ColoringBookDraft,
-    latest: ColoringBookRecord, accountItems: [LibraryItem]
+    latest: ColoringBookRecord, accountItems: [LibraryItem],
+    publisher: NamedRelationRecord? = nil, illustrator: NamedRelationRecord? = nil
   ) {
     let saved = ColoringBookDraft(book: latest)
     var result = saved
@@ -43,8 +44,14 @@ struct BookDraftReview {
     carry(\.series, "Series") { $0 }
     carry(\.status, "Status") { display.text(.string($0), field: "status") }
     carry(\.isMystery, "Mystery book") { $0 ? "Yes" : "No" }
-    carry(\.publisher, "Publisher") { display.text(.string($0), field: "publisher") }
-    carry(\.illustrator, "Illustrator") { display.text(.string($0), field: "illustrator") }
+    carry(\.publisher, "Publisher") { id in
+      if let publisher, publisher.id == id { return publisher.name }
+      return display.text(.string(id), field: "publisher")
+    }
+    carry(\.illustrator, "Illustrator") { id in
+      if let illustrator, illustrator.id == id { return illustrator.name }
+      return display.text(.string(id), field: "illustrator")
+    }
     carry(\.isbn, "ISBN") { $0 }
     carry(\.bookFormat, "Format") { $0 == "pdf" ? "PDF" : $0.replacingOccurrences(of: "_", with: " ").capitalized }
     carry(\.edition, "Edition") { $0 }
