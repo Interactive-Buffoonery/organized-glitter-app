@@ -368,6 +368,41 @@ struct AppModelTests {
     try store.clear()
   }
 
+  @Test
+  func accountWithoutAPaletteDoesNotInheritThePreviousChoice() async throws {
+    let suiteName = "AppModelTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let theme = ThemeStore(defaults: defaults)
+    theme.flavor = .dark
+    theme.palette = .lilacDusk
+
+    let store = KeychainSessionStore(service: "palette.\(UUID().uuidString)")
+    defer { try? store.clear() }
+    try store.save(AuthenticatedSession(token: "test-token", user: .preview))
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MochaUserURLProtocol.self]
+    let client = PocketBaseClient(
+      baseURL: URL(string: "https://example.test")!, sessionStore: store,
+      urlSession: URLSession(configuration: configuration)
+    )
+    let model = AppModel(client: client, sessionStore: store, themeStore: theme)
+    while model.phase == .restoring { await Task.yield() }
+    guard case .signedIn(let user) = model.phase else {
+      Issue.record("Expected a restored account")
+      return
+    }
+    #expect(user.themePalette == nil)
+    #expect(theme.palette == .raspberrySunrise)
+
+    for (value, expected) in [("lilac-dusk", ThemePalette.lilacDusk), ("", .raspberrySunrise)] {
+      let data = Data(#"{"id":"\#(user.id)","theme_palette":"\#(value)"}"#.utf8)
+      model.replaceSignedInUser(try JSONDecoder().decode(UserRecord.self, from: data))
+      #expect(theme.palette == expected)
+      #expect(theme.flavor == .dark)
+    }
+  }
+
   /// The account still carries the web app's Catppuccin preference; iOS no
   /// longer has those flavors, so the retired value must be ignored and the
   /// device preference kept.
