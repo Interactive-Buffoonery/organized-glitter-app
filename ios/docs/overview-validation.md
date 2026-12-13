@@ -5,8 +5,8 @@ Date: 2026-09-07. Starting checkout: clean `chore/native-ui-cleanup` at
 
 Design reference: `Interactive-Buffoonery/organized-glitter` revision
 `0135e6d3caa73ea01224bda27c8e0abbb954fd19`, including the studio README,
-current client source, and its linked standalone refinement. ADR 0001 retains
-control of native palette/background values. See [design.md](design.md).
+client source at the time, and its linked standalone refinement. This check
+used the colors in ADR 0001. See the [current design rules](../../DESIGN.md).
 
 ## Results
 

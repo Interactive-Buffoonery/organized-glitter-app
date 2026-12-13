@@ -135,7 +135,7 @@ layouts, Dynamic Type, and accessibility, and attach relevant screenshots.
 - Feature folders own their views and local state.
 - `ios/OrganizedGlitter/Design` owns the native theme and reusable visual pieces.
 - `ios/docs/architecture.md` documents data handling and release gates.
-- `ios/docs/design.md` documents the Berry Cream design system.
+- Start with [DESIGN.md](DESIGN.md) for the iPhone and iPad design rules.
 - Cross-platform audits and roadmap planning live in Sarah’s Obsidian vault.
   [Planning references](ios/docs/audits/web-dev-feature-parity.md) preserve the
   former document paths and point to the current comparison.
