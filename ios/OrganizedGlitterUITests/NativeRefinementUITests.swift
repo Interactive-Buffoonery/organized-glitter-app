@@ -872,6 +872,41 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertFalse(remove.exists)
   }
 
+  func testKitNoteLocksCaptionAndDateWhileSaving() {
+    let app = launchFixture(arguments: ["-fixture-note-save-rejected-slowly"])
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    assertNoteLocksWhileSaving("design-note-1", in: app)
+  }
+
+  func testPageNoteLocksCaptionAndDateWhileSaving() {
+    let app = launchFixture(arguments: ["-fixture-note-save-rejected-slowly"])
+    openFirstDesignPage(in: app)
+    assertNoteLocksWhileSaving("design-page-note-1", in: app)
+  }
+
+  private func assertNoteLocksWhileSaving(_ id: String, in app: XCUIApplication) {
+    let actions = button("progressNote.actions.\(id)", in: app)
+    makeHittable(actions, in: app)
+    actions.tap()
+    let edit = app.buttons["Edit note"]
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    let caption = element("progressNote.captionEditor", in: app)
+    XCTAssertTrue(caption.waitForExistence(timeout: 5))
+    caption.tap()
+    caption.typeText(" Kept")
+    button("progressNote.save", in: app).tap()
+    let date = element("progressNote.dateEditor", in: app)
+    XCTAssertTrue(app.buttons["Saving…"].waitForExistence(timeout: 2))
+    XCTAssertFalse(caption.isEnabled)
+    XCTAssertFalse(date.isEnabled)
+    XCTAssertTrue(app.buttons["Saving…"].waitForNonExistence(timeout: 10))
+    XCTAssertTrue(caption.isEnabled)
+    let kept = caption.value as? String ?? ""
+    XCTAssertTrue(kept.contains(" Kept"), kept)
+  }
+
   func testPagePhotoViewerPromotesAndDeletesAnAttachment() throws {
     let app = XCUIApplication()
     app.launchArguments = ["-ui-testing-authenticated", "-overview-fixture", "design", "-fixture-page-photo-actions"]

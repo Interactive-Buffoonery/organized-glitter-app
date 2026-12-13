@@ -191,6 +191,15 @@
         respond(object: ["message": "Fictional service failure"], status: 503)
         return
       }
+      if request.httpMethod == "PATCH",
+        ["progress_notes", "coloring_page_progress_notes"].contains(collection),
+        ProcessInfo.processInfo.arguments.contains("-fixture-note-save-rejected-slowly")
+      {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 4) {
+          self.respond(object: ["message": "Fictional rejection"], status: 400)
+        }
+        return
+      }
       let response = Self.store.response(for: request, scenario: scenario)
       respond(object: response.object, status: response.status)
     }

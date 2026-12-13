@@ -196,9 +196,13 @@ struct ProgressNoteEntry: View {
   @ViewBuilder
   private var caption: some View {
     if isEditing {
-      DatePicker("Date", selection: draftDate, displayedComponents: .date)
-        .environment(\.calendar, Calendar(identifier: .gregorian))
-      FormattedNoteField(title: "Caption", text: $draftContent, identifier: "progressNote.captionEditor")
+      Group {
+        DatePicker("Date", selection: draftDate, displayedComponents: .date)
+          .environment(\.calendar, Calendar(identifier: .gregorian))
+          .accessibilityIdentifier("progressNote.dateEditor")
+        FormattedNoteField(title: "Caption", text: $draftContent, identifier: "progressNote.captionEditor")
+      }
+      .disabled(isSaving)
       HStack {
         Button("Cancel") { editingNote = nil; errorMessage = nil }
           .disabled(isSaving)
