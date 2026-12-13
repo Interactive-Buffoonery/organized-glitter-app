@@ -554,7 +554,7 @@ struct ColoringPageDetailView: View {
     let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
     let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
     let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
-    if startedDate != nil || status == .inProgress || status == .onHold {
+    if startedDate != nil || completedDate != nil || status == .completed || status == .inProgress || status == .onHold {
       DetailDateRow(
         label: "Started",
         value: page.startedAt, today: today,
