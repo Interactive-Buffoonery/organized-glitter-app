@@ -84,6 +84,25 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["Page 25"].waitForExistence(timeout: 5))
   }
 
+  func testCompletingAPageInTheFilteredGridKeepsItInView() {
+    let app = launchFixture(scenario: "many-pages")
+    openLibrary(app)
+    selectCraft("Coloring", in: app)
+    openCard(named: "Smithsonian Libraries Coloring Pages, Volume 2", in: app)
+    let filters = app.segmentedControls["detail.book.filter"]
+    let inProgress = filters.buttons["In progress"]
+    guard inProgress.waitForExistence(timeout: 5) else { return XCTFail("Missing page filters") }
+    inProgress.tap()
+    XCTAssertTrue(element("detail.book.page.design-page-1", in: app).waitForNonExistence(timeout: 5))
+    let status = button("detail.book.pageStatus.26", in: app)
+    makeHittable(status, in: app)
+    status.tap()
+    app.tapPresentedMenuChoice("Completed")
+    XCTAssertTrue(filters.buttons["All"].wait(for: \.isSelected, toEqual: true, timeout: 8))
+    XCTAssertTrue(status.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(status.value as? String, "Completed")
+  }
+
   func testReturningToABookKeepsTheNewlyCompletedPageInView() throws {
     let app = launchFixture(scenario: "many-pages")
     openLibrary(app)
