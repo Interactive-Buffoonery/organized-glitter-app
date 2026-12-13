@@ -592,6 +592,7 @@ struct ProgressNoteEditor: View {
   @State private var processedPhoto: ProcessedDetailPhoto?
   @State private var previewImage: UIImage?
   @State private var isPreparingPhoto = false
+  @FocusState private var isEditingCaption: Bool
   @State private var isSubmitting = false
   @State private var photoErrorMessage: String?
 
@@ -628,6 +629,7 @@ struct ProgressNoteEditor: View {
                 }
               }
             FormattedNoteField(title: "Caption (optional)", text: $content)
+              .focused($isEditingCaption)
             Text("Add a photo, a caption, or both.")
               .font(.karla(.footnote))
               .foregroundStyle(theme.pageSecondaryForeground)
@@ -711,6 +713,7 @@ struct ProgressNoteEditor: View {
             .accessibilityIdentifier("detail.progress.noteReview")
           case nil:
             Button(model.noteMutationErrorMessage == nil ? "Add" : "Try again") {
+              isEditingCaption = false
               Task { await submit() }
             }
             .disabled(!canSubmit || isPreparingPhoto || isSaving)
