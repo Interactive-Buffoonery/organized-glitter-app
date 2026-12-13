@@ -107,7 +107,6 @@ final class LibraryItemDetailModel {
   private var bookPagesPage = 0
   private var bookPagesTotalPages = 0
   private var progressNotesPage = 0
-  private var progressNotesTotalPages = 0
   private var generation = 0
   private(set) var unresolvedPhotoAction = false
   private(set) var unresolvedPagePhotoUpload = false
@@ -158,7 +157,6 @@ final class LibraryItemDetailModel {
         }
         pageLocation = BookPageLocation(page: page, items: library.items, userID: userID)
         pageProgressNotes(pageID: page.id, pagesToShow: max(progressNotesPage, 1))
-        editingNoteIDs.formIntersection(progressNotes.map(\.recordID))
       }
       return true
     } catch APIError.cancelled {
@@ -218,10 +216,12 @@ final class LibraryItemDetailModel {
   }
 
   private func showProgressNotes(_ matching: [ProgressNoteItem], pagesToShow: Int) {
+    editingNoteIDs.formIntersection(matching.map(\.recordID))
+    let lastOpenIndex = matching.lastIndex { editingNoteIDs.contains($0.recordID) } ?? -1
+    let shown = max(pagesToShow * 20, lastOpenIndex + 1)
     progressNotesPage = pagesToShow
-    progressNotesTotalPages = (matching.count + 19) / 20
-    progressNotes = Array(matching.prefix(progressNotesPage * 20))
-    canLoadMoreProgressNotes = progressNotesPage < progressNotesTotalPages
+    progressNotes = Array(matching.prefix(shown))
+    canLoadMoreProgressNotes = shown < matching.count
   }
 
   var canJumpToPage: Bool {

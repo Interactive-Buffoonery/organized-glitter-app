@@ -541,6 +541,46 @@ struct LibraryItemDetailModelTests {
     try await library.close(removingData: false)
   }
 
+  @Test(arguments: [false, true])
+  func refreshKeepsAnOpenNoteThatSlipsPastTheFirstPage(onPage: Bool) async throws {
+    let library = try localFeatureLibrary()
+    let book = featureBook("book", title: "Quiet Pages")
+    let page = featurePage("page", book: book.id, number: 1)
+    let project = featureProject("project", title: "Moon Garden")
+    let item: LibraryItem = onPage ? .page(page) : .diamond(project)
+    if onPage { try await library.store.ingest(.book(book), scope: library.scope) }
+    try await library.store.ingest(item, scope: library.scope)
+    func addNote(_ day: Int) async throws {
+      let date = String(format: "2026-09-%02d", day)
+      if onPage {
+        try await library.store.ingestNote(
+          ColoringProgressNoteRecord(
+            id: "note-\(day)", user: library.userID, page: page.id, content: "Leaves",
+            date: date, image: nil, created: date, updated: date, expand: nil),
+          scope: library.scope)
+      } else {
+        try await library.store.ingestNote(
+          DiamondProgressNoteRecord(
+            id: "note-\(day)", project: project.id, content: "Leaves", date: date,
+            image: nil, created: date, updated: date, expand: nil),
+          scope: library.scope)
+      }
+    }
+    for day in 1...20 { try await addNote(day) }
+    let model = LibraryItemDetailModel(item: item, library: library)
+    #expect(await model.load())
+    #expect(model.progressNotes.last?.recordID == "note-1")
+    model.editingNoteIDs.insert("note-1")
+
+    try await addNote(21)
+    #expect(await model.load())
+
+    #expect(model.progressNotes.map(\.recordID) == (1...21).reversed().map { "note-\($0)" })
+    #expect(model.editingNoteIDs == ["note-1"])
+    #expect(!model.canLoadMoreProgressNotes)
+    try await library.close(removingData: false)
+  }
+
   @Test func bookGridUsesProgressOnlyForRevealedPagesWithoutArtwork() async throws {
     let library = try localFeatureLibrary()
     var book = featureBook("book", title: "Mystery garden")
