@@ -236,10 +236,10 @@ private struct EditorDismissAttempt: UIViewControllerRepresentable {
         editor !== editor.window?.rootViewController?.viewIfLoaded
       else { return }
       stopObservingEscape()
-      guard editor.responds(to: NSSelectorFromString("accessibilityPerformEscapeBlock")),
-        editor.responds(to: NSSelectorFromString("setAccessibilityPerformEscapeBlock:")),
-        editor.accessibilityPerformEscapeBlock == nil
-      else { return }
+      // On iOS 26 the hosting view can expose the setter without the getter.
+      guard editor.responds(to: NSSelectorFromString("setAccessibilityPerformEscapeBlock:")) else { return }
+      if editor.responds(to: NSSelectorFromString("accessibilityPerformEscapeBlock")),
+        editor.accessibilityPerformEscapeBlock != nil { return }
       escapeHost = editor
       editor.accessibilityPerformEscapeBlock = { [weak self] in
         guard let self, viewIfLoaded?.window != nil, presentedViewController == nil else { return false }
