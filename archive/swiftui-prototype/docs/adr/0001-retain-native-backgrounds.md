@@ -1,6 +1,6 @@
 # ADR 0001: Retain the native palette and backgrounds
 
-Status: Historical. The [current design rules](../../../DESIGN.md) supersede
+Status: Historical. The [current design rules](../../../../DESIGN.md) supersede
 the color choices below. Keep the shared `Theme.themedBackground` entry point.
 
 This decision records the backgrounds used during the original rebuild.

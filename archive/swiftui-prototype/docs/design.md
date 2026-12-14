@@ -1,6 +1,6 @@
 # iOS design and implementation notes
 
-Start with the [design rules for iPhone and iPad](../../DESIGN.md).
+Start with the [design rules for iPhone and iPad](../../../DESIGN.md).
 This file covers the SwiftUI layouts, colors and type in the app. The
 [planned palette update](#planned-palette-update) describes what will change.
 [ADR 0001](adr/0001-retain-native-backgrounds.md) records the earlier choice
@@ -170,7 +170,7 @@ branch `design/ios-mockup-studio`, revision
   named by the README, including its compact actions and Notes refinements.
 
 Those previews record earlier layout experiments. Use the
-[current background rules](../../DESIGN.md#the-top-of-the-screen) when building
+[current background rules](../../../DESIGN.md#the-top-of-the-screen) when building
 a screen. The prototypes simulated saving, Notes and sharing.
 
 ## Historical native refinement
@@ -336,7 +336,7 @@ In `LibraryView`, keep the title and filters clear at the top. In
 background behind the toolbar. Let pinned rows use translucent material
 when content scrolls behind them and return to clear at the top. Check
 both directions at compact and regular widths, including with an editor
-open. See the [screen examples](../../DESIGN.md#the-top-of-the-screen).
+open. See the [screen examples](../../../DESIGN.md#the-top-of-the-screen).
 
 Light backgrounds run from top to bottom.
 

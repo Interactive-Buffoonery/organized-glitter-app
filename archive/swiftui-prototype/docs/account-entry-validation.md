@@ -17,7 +17,7 @@ Adopted against `Interactive-Buffoonery/organized-glitter` branch
   [screenshots/account-entry/references/](screenshots/account-entry/references/)
 
 This check used the backgrounds in ADR 0001. See the
-[current design rules](../../DESIGN.md). The studio used a sample splash
+[current design rules](../../../DESIGN.md). The studio used a sample splash
 gradient and simulated OAuth success.
 
 Backend auth ADR
@@ -31,11 +31,9 @@ Supplied design images in the mockup studio `references/` folder are Wishlist
 and Notes inspiration, not splash/welcome. Account-entry visual decisions use
 the studio QA HTML mockups plus native simulator captures.
 
-The App Store / home-screen icon was regenerated from
-`Interactive-Buffoonery/organized-glitter` `dev` at
-`b3b422a68f28d74388b487bc5134f75a01d61787` using `docs/icons/app-icon.html`
-(square 1024 export). See
-[references/app-icon-1024.png](screenshots/account-entry/references/app-icon-1024.png).
+The [current app icon](../OrganizedGlitter/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png)
+comes from the iOS asset catalog. See [app icon artwork and exports](app-icon.md)
+for the approved source and regeneration steps.
 
 ## Entry flow map
 

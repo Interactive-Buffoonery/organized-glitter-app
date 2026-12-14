@@ -2,7 +2,7 @@
 
 This review used `design-previews/native-refinement/`, five destinations
 and the original Berry Cream background. The status vocabulary and record
-ownership still apply. See the [current design rules](../../DESIGN.md) for
+ownership still apply. See the [current design rules](../../../DESIGN.md) for
 navigation and appearance.
 
 ## Visual acceptance
@@ -73,7 +73,7 @@ inspection, and Dynamic Type captures do not substitute for that pass.
 
 Run `./ios/script/pre-pr.sh` from the repo root; it regenerates the Xcode project
 and runs unit tests on an iPhone plus fixture UI tests on both iPhone and iPad.
-See [the local test guide](../../README.md#tests) for choosing simulators and saved results.
+See [the local test guide](../README.md#tests) for choosing simulators and saved results.
 
 Capture tests accept `TEST_RUNNER_SCREENSHOT_DIR`; the six-screen test also
 accepts `TEST_RUNNER_SCREENSHOT_ORIENTATION=landscape`. Accessibility detail

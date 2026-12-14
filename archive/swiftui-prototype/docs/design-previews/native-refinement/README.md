@@ -3,7 +3,7 @@
 Sarah approved `approved-light.png` and `approved-dark.png` on 2026-09-19.
 These supersede the historical D layout for the six migrated working screens.
 They show the original Berry Cream background and tab layout. Follow the
-[current design rules](../../../../DESIGN.md) for colors and navigation.
+[current design rules](../../../../../DESIGN.md) for colors and navigation.
 Keep system tab behavior, actual model values and existing web semantics
 when a preview differs from the app.
 

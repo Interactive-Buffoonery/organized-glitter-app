@@ -8,3 +8,10 @@ xcuserdata/
 .swiftpm/
 .xcodebuildmcp/
 *.local.xcconfig
+node_modules/
+www/
+.tmp/
+.env
+.env.*
+__pycache__/
+!scripts/build/

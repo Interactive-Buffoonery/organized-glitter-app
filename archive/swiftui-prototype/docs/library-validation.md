@@ -7,7 +7,7 @@ commit, push, or PR was created.
 Design reference: `Interactive-Buffoonery/organized-glitter` revision
 `0135e6d3caa73ea01224bda27c8e0abbb954fd19`, including the studio README,
 client source at the time, and its linked standalone refinement. This check
-used the colors in ADR 0001. See the [current design rules](../../DESIGN.md).
+used the colors in ADR 0001. See the [current design rules](../../../DESIGN.md).
 
 This record is for the Library presentation and Wishlist handoff work. It does
 not replace [Overview validation](overview-validation.md).

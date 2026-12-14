@@ -1,0 +1,6 @@
+{
+  "appId": "com.interactivebuffoonery.ogpreview",
+  "appName": "Glitter Preview",
+  "webDir": "www",
+  "ios": { "contentInset": "never", "allowsLinkPreview": false }
+}

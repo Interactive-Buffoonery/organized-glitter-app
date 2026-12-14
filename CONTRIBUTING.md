@@ -6,29 +6,33 @@ Thanks for helping with Organized Glitter!
 
 - Check the open issues and pull requests for existing work.
 - Open an issue before starting a large feature or structural change.
-- Read `README.md`, `ios/docs/architecture.md`, and `BRAND.md`.
+- Read `README.md`, `archive/swiftui-prototype/docs/architecture.md`, and `BRAND.md`.
 - Keep backend work in the backend repository. Don’t copy PocketBase schema,
   hooks, migrations, collection rules, or production operations here.
 - Small, focused pull requests are much easier to review than a branch that changes several unrelated things.
 
 ## Build and test
 
+Target `dev`. For Capacitor, follow the [iOS build guide](ios/README.md). For Electron, follow the [desktop guide](desktop/README.md) and run its tests.
+
+### Archived SwiftUI client
+
 Generate the project:
 
 ```sh
-cd ios
+cd archive/swiftui-prototype
 xcodegen generate
 ```
 
 Before opening a pull request, run the local preflight check:
 
 ```sh
-./ios/script/pre-pr.sh
+./archive/swiftui-prototype/script/pre-pr.sh
 ```
 
 This checks the diff, regenerates the Xcode project, then runs unit tests on
 an iPhone and fixture UI tests on both iPhone and iPad simulators running iOS 26.
-See [the local test guide](README.md#tests) for choosing simulators, saved
+See [the local test guide](archive/swiftui-prototype/README.md#tests) for choosing simulators, saved
 results, and opt-in checks.
 
 The app supports iOS and iPadOS 26.0 and newer. Routine development uses iOS
@@ -52,7 +56,7 @@ customer data.
   record cache.
 - Match the existing indentation and formatting.
 
-If `ios/project.yml` changes, run `xcodegen generate` from `ios/` and include the generated
+If `archive/swiftui-prototype/project.yml` changes, run `xcodegen generate` from `archive/swiftui-prototype/` and include the generated
 Xcode project changes in the same pull request.
 
 ## Privacy and security

@@ -10,7 +10,7 @@ after iOS 26 require availability checks.
 - `OrganizedGlitter/LocalLibrary` owns durable records, queued edits, and sync.
 - Feature folders own their views and feature-local state.
 - `OrganizedGlitter/Design` owns native styling. See the
-  [design rules](../../DESIGN.md) and [SwiftUI details](design.md).
+  [design rules](../../../DESIGN.md) and [SwiftUI details](design.md).
 - The mobile snapshot includes company and publisher names. The detail
   screen reads an optional website from the matching account's list entry
   online. It verifies the ID, owner and name before displaying a link.

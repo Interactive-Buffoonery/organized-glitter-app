@@ -2,9 +2,9 @@
 
 ## Product
 
-Organized Glitter is a new native app being prepared for the App Store. Each user’s
+Active shells are Capacitor in ios/ and Electron in desktop/. Shared React code lives in organized-glitter-web. Target dev with feature PRs. See ios/README.md and scripts/README.md for builds. The SwiftData, LibrarySession, XcodeGen and backend contract instructions below apply to the SwiftUI archive only. Each user’s
 craft-project library and files are private. Read `README.md` and
-`ios/docs/architecture.md` before changing application structure or backend behavior.
+`archive/swiftui-prototype/docs/architecture.md` before changing application structure or backend behavior.
 
 ## Hard rules
 
@@ -34,14 +34,14 @@ craft-project library and files are private. Read `README.md` and
   this repository.
 - Backend changes must land in `Interactive-Buffoonery/organized-glitter-web` first
   and remain compatible with the web application and older iOS releases.
-- Do not edit `ios/BackendContract.json` until the referenced backend revision has
+- Do not edit `archive/swiftui-prototype/BackendContract.json` until the referenced backend revision has
   been verified.
 
 ## Commands
 
-- Regenerate the Xcode project: `cd ios && xcodegen generate`
+- Regenerate the Xcode project: `cd archive/swiftui-prototype && xcodegen generate`
 - Build: use XcodeBuildMCP, or
-  `cd ios && xcodebuild -project OrganizedGlitter.xcodeproj -scheme OrganizedGlitter -destination 'platform=iOS Simulator,name=iPhone 17' build`
+  `cd archive/swiftui-prototype && xcodebuild -project OrganizedGlitter.xcodeproj -scheme OrganizedGlitter -destination 'platform=iOS Simulator,name=iPhone 17' build`
 - Test: use XcodeBuildMCP, or the matching `xcodebuild test` command.
 
 ## Swift
