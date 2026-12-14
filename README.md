@@ -4,7 +4,7 @@ Organized Glitter is a tracking app for diamond painting and coloring. This
 repository contains the source code for its native apps. 
 
 The SwiftUI client for iPhone and iPad
-lives in `ios/`. Other platforms may be added alongside it in the future.
+lives in `ios/`. The local [Electron desktop prototype](desktop/README.md) lives in `desktop/` and uses the React interface from organized-glitter-web.
 
 At this time, this project is very, very much a work in progress. This README will be updated as the app progresses. You can access the web version of the app at [https://organizedglitter.app](https://organizedglitter.app), and you can find updates on the progress of both the web and mobile apps at [https://organizedglitter.app/updates/](https://organizedglitter.app/updates/).
 
