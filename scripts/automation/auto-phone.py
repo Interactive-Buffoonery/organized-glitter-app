@@ -65,7 +65,7 @@ def stamp(target):
 
 
 def build(target):
-    with tempfile.TemporaryDirectory(prefix='glitter-dev-', dir=Path.home() / 'Library/Caches') as folder, \
+    with tempfile.TemporaryDirectory(prefix='glitter-dev-', dir='/private/tmp') as folder, \
             (QUEUE / 'build.log').open('w') as log:
         def run(*args, **kwargs):
             subprocess.run(args, check=True, stdout=log, stderr=subprocess.STDOUT, **kwargs)
@@ -87,6 +87,9 @@ def verify(target):
         if output('plutil', '-extract', key, 'raw', APP / 'Info.plist') != expected:
             raise ValueError('Unexpected phone package')
     output('grep', '-qlF', ENDPOINT, *(APP / 'public/assets').glob('*.js'))
+    styles = b''.join(path.read_bytes() for path in (APP / 'public/assets').glob('*.css'))
+    if not all(selector in styles for selector in (b'.flex{', b'.items-center{', b'.sr-only{', b'.size-10{')):
+        raise ValueError('Missing layout utilities')
     if not any(stamp(target).encode() in binary.read_bytes() for binary in [APP / 'App', *APP.glob('*.debug.dylib')]):
         raise ValueError('Missing feedback build revision')
 
