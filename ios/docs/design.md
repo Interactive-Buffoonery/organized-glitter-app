@@ -1,19 +1,23 @@
-# Design system — "Berry Cream"
+# iOS design and implementation notes
 
-The iOS app uses the native Berry Cream palette in light and dark appearances.
-[ADR 0001](adr/0001-retain-native-backgrounds.md) controls the palette and
-screen backgrounds. The Shelf redesign (Option B in
-[redesign-options.html](mockups/redesign-options.html), audit in
-[redesign-audit.md](mockups/redesign-audit.md)) is the current direction.
+Start with the [design rules for iPhone and iPad](../../DESIGN.md).
+This file covers the SwiftUI layouts, colors and type in the app. The
+[planned palette update](#planned-palette-update) describes what will change.
+[ADR 0001](adr/0001-retain-native-backgrounds.md) records the earlier choice
+of backgrounds.
+
+The Shelf layout follows Option B in the [layout previews](mockups/redesign-options.html)
+and the [design audit](mockups/redesign-audit.md).
 
 ## Shelf
 
 - **Shell.** Home, Library, Notes, and an ordinary labeled Search tab in the native
   tab bar. Search uses `.searchable`.
-  Account opens from the Home toolbar avatar. Create is the toolbar `+`
-  `CreateMenu` on Home and Library.
-  Library’s More menu opens Stats, the library Randomizer page, and the separate
-  section-number tool. None of these has a tab. Completed library picks save to
+  Open Account from the Home toolbar avatar or directly from the iPad sidebar.
+  Create is the toolbar `+` `CreateMenu` on Home and Library.
+  Randomizer opens from the Library toolbar on iPhone and beside the craft
+  heading on iPad. Library’s More menu still opens Stats, Randomizer, and the
+  separate section-number tool. None of these has a tab. Completed library picks save to
   shared online spin history; section numbers are unsaved. Offline picks remain
   usable without queuing history writes. Stats opens on the current year.
   Choose All time or a year, filter by craft and browse the finishes behind
@@ -81,7 +85,9 @@ screen backgrounds. The Shelf redesign (Option B in
   on compact screens and beside it on wide screens. Put captions directly
   under their photos and text-only notes on the page, separated by thin rules.
   Offer Show more after six lines for text-only entries over 280 characters.
-  Keep photo captions visible in full.
+  Keep photo captions visible in full. Use a single background behind the
+  caption and its photo, including any gaps beside a tall image. Show a
+  photo without a caption on its own. Use Undated for unreadable dates.
   Show a known width or height even if the other measurement is missing.
   Keep the color count visible when the diamond count is unknown.
   Kit and book details separate the source link from the company or
@@ -132,8 +138,9 @@ screen backgrounds. The Shelf redesign (Option B in
 - **Covers.** `CoverArtwork` fills a 4:5 frame for gallery and book covers.
   `GeneratedCover` gives records without art a Berry Cream gradient seeded
   by record ID, the title in Caveat and a craft glyph.
-- **Titles.** One Caveat large title per screen through
-  `UINavigationBarAppearance`. No in-content page headers.
+- **Titles.** Use one visible Caveat large title per screen. Prefer
+  `UINavigationBarAppearance`. Use the in-content heading described above
+  when iPadOS hides the navigation title.
 - **Statuses.** `DiamondStatus`, `BookStatus`, and `PageStatus` carry the label
   and SF Symbol for every select value on the backend.
 
@@ -162,11 +169,9 @@ branch `design/ios-mockup-studio`, revision
 - `docs/design-previews/organized-glitter-ios.html`, the standalone refinement
   named by the README, including its compact actions and Notes refinements.
 
-That historical preview is D-only. A–C comparisons and the successive treatments
-in `STYLE.md` are historical experiments. Neither the studio's diagonal
-background nor the standalone's flat ordinary screens supersedes ADR 0001.
-Prototype saving, Notes, sharing, and other simulated actions are not native
-implementation contracts.
+Those previews record earlier layout experiments. Use the
+[current background rules](../../DESIGN.md#the-top-of-the-screen) when building
+a screen. The prototypes simulated saving, Notes and sharing.
 
 ## Historical native refinement
 
@@ -202,7 +207,7 @@ returning to the same craft's Wishlist clears search and reloads the
 unsearched listing without `apply` starting a second competing load.
 
 The earlier Overview reused `PageHeader` and `SectionHeader`, `QuietActionStyle`
-and `ActiveProjectRow`, and uses the quiet presentation of `StatusBadge`.
+and `ActiveProjectRow` with the quiet presentation of `StatusBadge`.
 Rows show uncropped project artwork or the first nonempty page photo through
 `PocketBaseClient.fileURL`; missing and failed images have a neutral fallback.
 Artwork is record-driven and replaceable. `pageSecondaryForeground` uses existing foreground text in dark mode to meet
@@ -220,12 +225,10 @@ Content has a readable maximum width on iPad while the background fills the scre
 Loading, retry, empty, refresh, and detail navigation remain available; failed
 refreshes also show an error while retaining in-memory rows.
 
-See all in progress, Wishlist, and Completed open the existing Library tab
-with the selected craft's matching filter and clear old search text. The menus
-follow enabled Library crafts. A combined Wishlist screen and native Notes feed
-are follow-up work; Overview has no placeholder Notes control. The existing
-per-craft limit of five recently updated active records remains unchanged; the
-summary uses server totals.
+See all in progress, Wishlist and Completed opened Library with the selected
+craft's filter and cleared old search text. Overview showed up to five
+recently updated active records per craft. Its summary used server totals.
+Notes has since gained its own tab.
 
 Account entry was migrated against the same studio revision while keeping
 ADR 0001 backgrounds. The system launch screen uses a solid brand
@@ -263,13 +266,36 @@ tokens) was removed with the Create tab.
 
 ## Variants
 
-The account palette controls page backgrounds independently of appearance.
-Lilac Dusk is the fallback. Raspberry Sunrise uses warmer stops. Both use
-raspberry actions in light mode and a deep navy background in dark mode.
+Account groups Theme and Background under Appearance. Today `ThemePalette`
+offers Lilac Dusk and Raspberry Sunrise. Both use raspberry actions in light
+mode and a deep navy background in dark mode. Keep the account's saved
+`theme_palette`. The app falls back to Lilac Dusk for missing or unknown
+values in the current build. The launch default below replaces that fallback
+for new installations and accounts without a saved choice.
 
 `ThemeFlavor` is `system` / `light` / `dark`. Retired Catppuccin raw values
 (from older builds or the account's `theme_preference`) fail to parse and fall
-back to the device preference — see `AppModel.applyThemePreference`.
+back to the device preference. See `AppModel.applyThemePreference`.
+
+### Planned palette update
+
+The approved set includes Berry Cream, Lilac Dusk, Raspberry Sunrise, Sorbet
+and Pool Party. The last four use three overlapping glows that fade into the
+page color within the top 43% of the screen. Berry Cream keeps its light wash
+and dark glow. The [reviewed color values](https://github.com/Interactive-Buffoonery/organized-glitter-web/blob/d32a80bd680648fae08b9f21f71092e4a18d3e2a/src/styles/palettes.css)
+differ from the current iOS values even where a name matches.
+
+Keep the iOS choice in `theme_palette`. The [web design guide](https://github.com/Interactive-Buffoonery/organized-glitter-web/blob/d32a80bd680648fae08b9f21f71092e4a18d3e2a/DESIGN.md)
+uses `web_theme_palette` for the browser. Leave that field to the web
+client. Keep saved choices intact when a palette is unavailable here.
+
+Show each preview with the same background as the full page and a sample
+of its selected color. Let the name wrap and expose the selected state
+to VoiceOver.
+
+The launch default is Raspberry Sunrise (`raspberry-sunrise`) in both Light
+and Dark. Use it when the native preference is missing or empty. The tables
+below describe the colors in the current app.
 
 ## Semantic tokens
 
@@ -299,9 +325,18 @@ Glitter identity and the app icon.
 
 ## Page background
 
-Painted behind every screen via `Theme.themedBackground`, including list
-screens through `.themedScrollBackground()`. Never leave a screen on the
-stock grouped-list grey.
+Attach `Theme.themedBackground` to the scroll view. Apply
+`.ignoresSafeArea()` to the background so the color reaches the edges while
+controls keep their safe insets. List screens use `.themedScrollBackground()`.
+Size the background to the visible window. A longer list should leave the
+gradient in the same place.
+
+In `LibraryView`, keep the title and filters clear at the top. In
+`DiamondProjectDetailView` and `ColoringPageDetailView`, continue that
+background behind the toolbar. Let pinned rows use translucent material
+when content scrolls behind them and return to clear at the top. Check
+both directions at compact and regular widths, including with an editor
+open. See the [screen examples](../../DESIGN.md#the-top-of-the-screen).
 
 Light backgrounds run from top to bottom.
 

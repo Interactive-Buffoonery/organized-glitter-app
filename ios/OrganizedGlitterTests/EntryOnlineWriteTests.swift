@@ -64,6 +64,25 @@ struct EntryOnlineWriteTests {
     #expect(body == [kind == .diamondTag ? "project" : "book": "parent", "tag": "missing"])
   }
 
+  @Test(arguments: [ListKind.diamondTag, .coloringTag])
+  func tagEditsPreserveConcurrentRemovalsEvenAfterAPartialSave(kind: ListKind) async throws {
+    let library = try await makeLibrary()
+    defer { library.pauseWrites() }
+    let edits = TagEdits(["removed-elsewhere"])
+    EntryWriteProtocol.failWrite = true
+    await #expect(throws: APIError.server) {
+      try await edits.save(["removed-elsewhere", "added"], kind: kind, recordID: "parent", library: library)
+    }
+    // The server saved the addition but its response was lost. Revert that addition and retry.
+    EntryWriteProtocol.failWrite = false
+    EntryWriteProtocol.links = #"[{"id":"accepted","tag":"added"},{"id":"theirs","tag":"from-elsewhere"}]"#
+    try await edits.save(["removed-elsewhere"], kind: kind, recordID: "parent", library: library)
+    let writes = EntryWriteProtocol.writes
+    #expect(writes.map(\.request.httpMethod) == ["POST", "DELETE"])
+    #expect(writes.last?.request.url?.lastPathComponent == "accepted")
+    #expect(!edits.hasChanges(["removed-elsewhere"]))
+  }
+
   @Test func failedTagSaveRetriesWithoutDuplicatingAcceptedLink() async throws {
     let library = try await makeLibrary()
     defer { library.pauseWrites() }

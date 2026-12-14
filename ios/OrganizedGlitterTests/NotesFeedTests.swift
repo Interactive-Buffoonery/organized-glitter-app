@@ -44,13 +44,17 @@ struct NotesFeedTests {
 
   @Test func aBookJournalKeepsPhotoResultsAndNewNotesWithinTheSelectedBook() throws {
     let other = featurePage("other", book: "another", number: 1, status: "in_progress")
-    let items: [LibraryItem] = [.diamond(project), .book(book), .page(page), .page(other)]
+    let otherBook = featureBook("another", title: "Another book")
+    let items: [LibraryItem] = [.diamond(project), .book(book), .page(page), .book(otherBook), .page(other)]
     let crafts = VerticalPreferences(diamondPainting: true, coloringBooks: true)
     let photo = ColoringProgressNoteRecord(
       id: "photo", user: "feature-user", page: "page", content: "Added [deep **blue**](https://example.test)",
       date: "2026-09-01", image: "blue.jpg", created: "", updated: "", expand: nil)
+    let otherPhoto = ColoringProgressNoteRecord(
+      id: "other-photo", user: "feature-user", page: other.id, content: "Shading",
+      date: "2026-09-02", image: "red.jpg", created: "", updated: "", expand: nil)
     let entries = NotesFeed.entries(items: items, diamondNotes: [],
-      coloringNotes: [photo, pageNote("text", date: "2026-09-03", created: "")])
+      coloringNotes: [photo, otherPhoto, pageNote("text", date: "2026-09-03", created: "")])
     let photos = NotesFeed.filter(
       entries, craft: .all, year: nil, verticals: crafts, source: .book("book"), photosOnly: true)
     #expect(photos.map(\.id) == ["coloring-note:photo"])

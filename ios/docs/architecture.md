@@ -9,8 +9,8 @@ after iOS 26 require availability checks.
 - `OrganizedGlitter/Networking` owns concrete PocketBase requests.
 - `OrganizedGlitter/LocalLibrary` owns durable records, queued edits, and sync.
 - Feature folders own their views and feature-local state.
-- `OrganizedGlitter/Design` owns semantic native styling. Tokens, hex values,
-  and rules are documented in `docs/design.md`.
+- `OrganizedGlitter/Design` owns native styling. See the
+  [design rules](../../DESIGN.md) and [SwiftUI details](design.md).
 - The mobile snapshot includes company and publisher names. The detail
   screen reads an optional website from the matching account's list entry
   online. It verifies the ID, owner and name before displaying a link.
@@ -257,6 +257,30 @@ builds handle only password-reset links. Adding the other two paths to the
 existing site's association file would cause those builds to intercept and
 ignore them. Keep web handoff compatible with supported releases and verify it
 with a signed build before enabling automatic opening from Mail.
+
+A compact editor owns the sheet until the person saves or dismisses it.
+Opening a second sheet at the root can drop the draft. If an account link
+arrives while editing, the editor shows a notice and the app opens the link
+when the sheet closes. A regular-width iPad inspector can stay open during
+confirmation.
+
+Before checking a tap from Mail, confirm all of the following.
+
+- The live association file lists
+  `7CNK4YPCQX.com.interactivebuffoonery.organizedglitter` with
+  `/auth/verify-email/*`.
+- The PocketBase application URL is `https://organizedglitter.app`, and the
+  verification template links to `{APP_URL}/auth/verify-email/{TOKEN}`.
+- The installed build includes native email-link support and uses the
+  canonical backend. A local `POCKETBASE_BASE_URL` override makes the sheet
+  refuse the link.
+- The device has fetched the updated association. Apple's cache can trail a
+  deployment, so reinstalling the app does not always refresh it immediately.
+
+Then use a disposable unverified account. Tap the email button in Mail with the
+app closed, running while signed out, and running while signed in to another
+account. The Verify email sheet should open each time. Confirm verification
+once, then sign in with the verified account.
 
 The native account-deletion flow uses the guarded backend contract in
 [`account-deletion/contract.md`](account-deletion/contract.md). Account settings

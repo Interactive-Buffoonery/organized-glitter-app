@@ -88,6 +88,7 @@ final class AppModel {
   private var pendingPasswordResetLink: PasswordResetLink?
   private var pendingAccountEmailLink: AccountEmailLink?
   private var isAccountSheetPresented = false
+  private var isEditorSheetPresented = false
   var hasPendingAccountEmailLink: Bool { pendingAccountEmailLink != nil }
   var accountEmailDestination: AccountEmailDestination?
   private var isConfirmingAccountEmail = false
@@ -743,14 +744,23 @@ final class AppModel {
     if !presented { routePendingAccountEmail() }
   }
 
+  func setEditorSheetPresented(_ presented: Bool) {
+    isEditorSheetPresented = presented
+    if !presented { routePendingAccountEmail() }
+  }
+
   private func routePendingAccountEmail() {
-    if library == nil { isAccountSheetPresented = false }
+    if library == nil {
+      isAccountSheetPresented = false
+      isEditorSheetPresented = false
+    }
     if cleanupBlocked || phase == .accountDeletion {
       pendingAccountEmailLink = nil
       accountEmailDestination = nil
       return
     }
-    guard phase != .restoring, !isAccountSheetPresented, let link = pendingAccountEmailLink else { return }
+    guard phase != .restoring, !isAccountSheetPresented, !isEditorSheetPresented,
+      let link = pendingAccountEmailLink else { return }
     pendingAccountEmailLink = nil
     accountEmailDestination = AccountEmailDestination(link: link)
   }
@@ -998,7 +1008,7 @@ final class AppModel {
   /// system/light/dark carry over — the web's Catppuccin flavor names don't
   /// exist on iOS and are deliberately ignored, keeping the device preference.
   /// AccountPreferencesModel writes supported theme choices back to the account.
-  /// `theme_palette` is iOS-only; unknown values keep the device palette.
+  /// A missing iOS palette starts fresh, even if another account used this device.
   private func applyThemePreference(from user: UserRecord) {
     guard let themeStore else {
       return
@@ -1006,9 +1016,7 @@ final class AppModel {
     if let flavor = user.themePreference.flatMap(ThemeFlavor.init(rawValue:)) {
       themeStore.flavor = flavor
     }
-    if let palette = user.themePalette.flatMap(ThemePalette.init(rawValue:)) {
-      themeStore.palette = palette
-    }
+    themeStore.palette = ThemePalette(storedValue: user.themePalette)
   }
 
   private func beginSessionTransition() -> Int {

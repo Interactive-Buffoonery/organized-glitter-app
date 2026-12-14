@@ -98,6 +98,7 @@ struct LocalFullSnapshot: Decodable, Sendable {
 }
 
 private struct QueuedLibraryEdit: Codable {
+  var operationID: UUID? = nil
   var base: [String: LocalJSONValue]
   var patch: [String: LocalJSONValue]
 }
@@ -523,16 +524,18 @@ actor LocalLibraryStore: ModelActor {
     } else {
       var queued = try queuedEdits(stored)
       let lifecycle = key.kind.lifecycleFields
+      let statusOperationID = key.kind == .page && patch["status"] != nil ? operationID : nil
       if let last = queued.last,
         Set(last.patch.keys).isDisjoint(with: lifecycle)
           || Set(patch.keys).isDisjoint(with: lifecycle)
       {
         let merged = QueuedLibraryEdit(
+          operationID: statusOperationID ?? last.operationID,
           base: last.base.merging(base) { first, _ in first },
           patch: last.patch.merging(patch) { _, newest in newest })
         queued[queued.count - 1] = merged
       } else {
-        queued.append(QueuedLibraryEdit(base: base, patch: patch))
+        queued.append(QueuedLibraryEdit(operationID: statusOperationID, base: base, patch: patch))
       }
       try saveQueuedEdits(queued, in: stored)
     }
@@ -639,7 +642,7 @@ actor LocalLibraryStore: ModelActor {
         conflictTransition = LocalConflictTransition(key: active.key, fieldCount: remaining.count)
       }
       promoted = LocalPendingOperation(
-        id: UUID(), key: active.key,
+        id: edit.operationID ?? UUID(), key: active.key,
         base: changedFields.isEmpty ? serverValues : edit.base, patch: remaining)
       break
     }

@@ -174,13 +174,30 @@ extension String {
     if range(of: #"<(?:a|img|video|audio|table|pre|code)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
       return self
     }
-    return projectNoteSource.nonEmpty ?? self
+    return legacyNoteMarkdown.nonEmpty ?? self
   }
 
   var projectNoteSource: String {
-    guard trimmingCharacters(in: .whitespacesAndNewlines).range(
+    if beginsWithLegacyMarkup { return legacyNoteMarkdown }
+    guard contains("</"), contains(where: \.isNewline), !contains("```"), !contains("~~~") else { return self }
+
+    // A newer paragraph can precede a legacy block. Convert only the preview.
+    let paragraphs = replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+    guard let start = paragraphs.firstIndex(where: {
+      !$0.hasPrefix("    ") && !$0.hasPrefix("\t") && $0.beginsWithLegacyMarkup
+    }) else { return self }
+    let legacy = paragraphs[start...].joined(separator: "\n\n")
+    return (paragraphs[..<start] + [legacy.legacyNoteMarkdown]).joined(separator: "\n\n")
+  }
+
+  private var beginsWithLegacyMarkup: Bool {
+    trimmingCharacters(in: .whitespacesAndNewlines).range(
       of: #"^<(?:p|div|ul|ol|h[1-6]|strong|b|em|i|blockquote|span|u|a|s|strike|del)(?:\s|>)"#,
-      options: [.regularExpression, .caseInsensitive]) != nil else { return self }
+      options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
+  private var legacyNoteMarkdown: String {
+    guard beginsWithLegacyMarkup else { return self }
     var source = self
     for (tags, marker) in [("strong|b", "**"), ("em|i", "_"), ("s|strike|del", "~~")] {
       source = source.replacingOccurrences(of: "</?(?:" + tags + ")>",

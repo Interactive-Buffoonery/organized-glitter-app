@@ -2,9 +2,10 @@
 
 Sarah approved `approved-light.png` and `approved-dark.png` on 2026-09-19.
 These supersede the historical D layout for the six migrated working screens.
-ADR 0001 still owns the Berry Cream palette/backgrounds. System tab behavior,
-actual model values, and existing web semantics take priority over generated
-image details. Preserve the five native destinations.
+They show the original Berry Cream background and tab layout. Follow the
+[current design rules](../../../../DESIGN.md) for colors and navigation.
+Keep system tab behavior, actual model values and existing web semantics
+when a preview differs from the app.
 
 References were created with the built-in imagegen tool. They show synthetic
 content and are visual guides, not executable screens or backend contracts.

@@ -174,22 +174,8 @@ struct NotesFeedView: View {
     .navigationBarTitleDisplayMode(sizeClass == .regular ? .inline : .large)
     .accessibilityIdentifier("notes.feed")
     .toolbar {
-      if years.count > 1 {
-        ToolbarItem(placement: .topBarTrailing) {
-          Menu {
-            Picker("Year", selection: Binding(
-              get: { filters.year }, set: { filters.selectYear($0) }
-            )) {
-              Text("All years").tag(Int?.none)
-              ForEach(years, id: \.self) { Text(String($0)).tag(Int?.some($0)) }
-            }
-          } label: {
-            Label(filters.year.map(String.init) ?? "All years", systemImage: "calendar")
-          }
-          .accessibilityLabel("Filter notes by year")
-          .accessibilityValue(filters.year.map(String.init) ?? "All years")
-          .accessibilityIdentifier("notes.year")
-        }
+      if years.count > 1 && sizeClass != .regular {
+        ToolbarItem(placement: .topBarTrailing) { yearPicker }
       }
       if onAddNote != nil {
         ToolbarItem(placement: .topBarTrailing) {
@@ -334,6 +320,24 @@ struct NotesFeedView: View {
     .scrollDismissesKeyboard(.immediately)
   }
 
+  private var yearPicker: some View {
+    Menu {
+      Picker("Year", selection: Binding(
+        get: { filters.year }, set: { filters.selectYear($0) }
+      )) {
+        Text("All years").tag(Int?.none)
+        ForEach(years, id: \.self) { Text(String($0)).tag(Int?.some($0)) }
+      }
+    } label: {
+      Label(filters.year.map(String.init) ?? "All years", systemImage: "calendar")
+        .frame(minHeight: sizeClass == .regular ? 44 : nil)
+        .contentShape(Rectangle())
+    }
+    .accessibilityLabel("Filter notes by year")
+    .accessibilityValue(filters.year.map(String.init) ?? "All years")
+    .accessibilityIdentifier("notes.year")
+  }
+
   @ViewBuilder
   private func controls(_ crafts: [NotesCraft]) -> some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -343,6 +347,9 @@ struct NotesFeedView: View {
         } else {
           craftPicker(crafts).pickerStyle(.segmented)
         }
+      }
+      if years.count > 1 && sizeClass == .regular {
+        yearPicker.font(.karla(.subheadline).weight(.semibold))
       }
       if let historyTitle {
         ViewThatFits(in: .horizontal) {

@@ -1,8 +1,9 @@
 # Native refinement validation
 
-The approved references are in `design-previews/native-refinement/`. They guide
-composition; the five destinations, status vocabulary, record ownership, and
-Berry Cream background contract remain authoritative.
+This review used `design-previews/native-refinement/`, five destinations
+and the original Berry Cream background. The status vocabulary and record
+ownership still apply. See the [current design rules](../../DESIGN.md) for
+navigation and appearance.
 
 ## Visual acceptance
 

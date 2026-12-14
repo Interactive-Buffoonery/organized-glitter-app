@@ -204,7 +204,9 @@ struct ColoringBookDetailView: View {
     let detail = LibraryItemDetailModel(item: .page(page), library: model.library)
     editedPage = detail
     Task {
-      if await detail.setStatus(status) { await onCollectionChanged() }
+      guard await detail.setStatus(status) else { return }
+      if model.revealBookPageIfFilteredOut(page.id) { jumpTarget = page.id }
+      await onCollectionChanged()
     }
   }
 

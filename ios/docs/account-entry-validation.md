@@ -16,9 +16,9 @@ Adopted against `Interactive-Buffoonery/organized-glitter` branch
 - Studio QA captures saved under
   [screenshots/account-entry/references/](screenshots/account-entry/references/)
 
-ADR 0001 remains authoritative for native palettes and backgrounds. The studio
-diagonal splash gradient and simulated OAuth success paths are not product
-contracts.
+This check used the backgrounds in ADR 0001. See the
+[current design rules](../../DESIGN.md). The studio used a sample splash
+gradient and simulated OAuth success.
 
 Backend auth ADR
 [`organized-glitter` ADR 0007](https://github.com/Interactive-Buffoonery/organized-glitter/blob/dev/docs/adr/0007-auth-providers-and-token-model.md)

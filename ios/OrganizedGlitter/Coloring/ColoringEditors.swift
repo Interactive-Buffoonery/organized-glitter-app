@@ -103,13 +103,14 @@ struct ColoringBookEditor: View {
 
   @State private var coverChange: CoverChange = .unchanged
   @State private var preparingCover = false
-  @State private var triedTagIDs: Set<String> = []
-  @State private var confirmedTagIDs: Set<String>
+  @State private var tagEdits: TagEdits
+  @State private var selectedPublisher: NamedRelationRecord?
+  @State private var selectedIllustrator: NamedRelationRecord?
   @State private var savedBook: ColoringBookRecord?
 
   private var hasUnsavedChanges: Bool {
     (savedBook == nil && draft != baseline)
-      || draft.tags != confirmedTagIDs || coverChange != .unchanged || preparingCover
+      || tagEdits.hasChanges(draft.tags) || coverChange != .unchanged || preparingCover
   }
 
   private var currentCoverURL: URL? {
@@ -134,7 +135,7 @@ struct ColoringBookEditor: View {
     let initialDraft = ColoringBookDraft(book: book)
     _baseline = State(initialValue: initialDraft)
     _draft = State(initialValue: initialDraft)
-    _confirmedTagIDs = State(initialValue: initialDraft.tags)
+    _tagEdits = State(initialValue: TagEdits(initialDraft.tags))
   }
 
   private var notesSection: some View {
@@ -182,14 +183,16 @@ struct ColoringBookEditor: View {
               userID: userID,
               kind: .publisher,
               initialName: (reviewed?.book ?? book)?.expand?.publisher?.name,
-              selection: $draft.publisher
+              selection: $draft.publisher,
+              onSelect: { selectedPublisher = $0 }
             )
             ListPicker(
               library: library,
               userID: userID,
               kind: .illustrator,
               initialName: (reviewed?.book ?? book)?.expand?.illustrator?.name,
-              selection: $draft.illustrator
+              selection: $draft.illustrator,
+              onSelect: { selectedIllustrator = $0 }
             )
             TagPicker(library: library, userID: userID, kind: .coloringTag, selection: $draft.tags)
           }
@@ -279,13 +282,13 @@ struct ColoringBookEditor: View {
         if let target = savedBook ?? book {
           BookChangeReviewSheet(
             library: library, bookID: target.id,
+            publisher: selectedPublisher, illustrator: selectedIllustrator,
             original: savedBook == nil ? baseline : draft, draft: draft, coverChange: coverChange
           ) { latest, proposal in
             reviewed = latest
             if savedBook != nil { savedBook = latest.book }
             baseline = ColoringBookDraft(book: latest.book)
-            confirmedTagIDs = baseline.tags
-            triedTagIDs.removeAll()
+            tagEdits = TagEdits(baseline.tags)
             draft = proposal
           }
         }
@@ -340,15 +343,8 @@ struct ColoringBookEditor: View {
       savedBook = saved
       draft.status = saved.status
       do {
-        if draft.tags != confirmedTagIDs {
-          let submittedTags = draft.tags
-          let previousTags = baseline.tags.union(triedTagIDs)
-          triedTagIDs.formUnion(submittedTags)
-          try await TagLinks.sync(
-            kind: .coloringTag, recordID: saved.id,
-            from: previousTags, to: submittedTags, library: library)
-          confirmedTagIDs = submittedTags
-        }
+        try await tagEdits.save(
+          draft.tags, kind: .coloringTag, recordID: saved.id, library: library)
       } catch APIError.cancelled {
         return
       } catch is CancellationError {
@@ -436,6 +432,7 @@ struct ColoringBookPageCountEditor: View {
           Section {
             TextField("Total pages", value: $totalPages, format: .number)
               .keyboardType(.numberPad)
+              .disabled(isSaving)
               .accessibilityIdentifier("pageCount.field")
           } header: {
             Text("Total pages")

@@ -207,7 +207,9 @@ final class OverviewUITests: XCTestCase {
     XCTAssertTrue(tile.waitForExistence(timeout: 5))
     XCTAssertTrue(tile.isHittable)
     tile.tap()
-    app.buttons["notes.entry.design-page-note-1"].tap()
+    let entry = app.buttons["notes.entry.design-page-note-1"]
+    guard entry.waitForExistence(timeout: 5) else { return XCTFail("Missing photo journal entry") }
+    entry.tap()
     XCTAssertTrue(app.descendants(matching: .any)["detail.page"].waitForExistence(timeout: 5))
   }
 

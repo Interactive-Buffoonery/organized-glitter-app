@@ -75,7 +75,7 @@ struct ColoringPageDetailView: View {
     let toolsFollowPicker = showingMediumPicker || (mystery.isMystery && !mystery.isRevealed)
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18) {
           DetailHeader(model: model, photo: coverPhoto, surface: .coloringPageCover, artworkLabel: "Page artwork") {
             if mystery.isMystery {
               mysteryTitle
@@ -562,7 +562,7 @@ struct ColoringPageDetailView: View {
     let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
     let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
     let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
-    if startedDate != nil || status == .inProgress || status == .onHold {
+    if startedDate != nil || completedDate != nil || status == .completed || status == .inProgress || status == .onHold {
       DetailDateRow(
         label: "Started",
         value: page.startedAt, today: today,

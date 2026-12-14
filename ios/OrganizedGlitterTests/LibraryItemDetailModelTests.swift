@@ -52,6 +52,44 @@ struct LibraryItemDetailModelTests {
     try await library.close(removingData: false)
   }
 
+  @Test func queuedPageCompletionCanUndoToInProgressAndKeepAnEarlierFinishDate() async throws {
+    let library = try localFeatureLibrary()
+    let scope = library.scope
+    let finishDate = "2026-08-31 00:00:00.000Z"
+    let page = featurePage("page", book: "book", number: 1, completedAt: finishDate)
+    let key = LibraryItem.page(page).localRecordKey
+    let startID = UUID()
+    let finishID = UUID()
+    try await library.store.ingest(.book(featureBook("book", title: "Garden")), scope: scope)
+    try await library.store.ingest(.page(page), scope: scope)
+    try await library.store.queueEdit(
+      scope: scope, key: key, patch: ["status": .string("in_progress")], operationID: startID)
+    try await library.store.queueEdit(
+      scope: scope, key: key, patch: ["status": .string("completed")], operationID: finishID)
+
+    let started = featurePage(
+      page.id, book: page.book, number: 1, status: "in_progress", completedAt: finishDate)
+    try await library.store.acknowledge(scope: scope, operationID: startID, record: .page(started))
+    let operation = try #require(await library.store.nextPendingOperation(scope: scope))
+    let completed = featurePage(
+      page.id, book: page.book, number: 1, status: "completed", completedAt: finishDate)
+    try await library.store.acknowledge(scope: scope, operationID: operation.id, record: .page(completed))
+    let undo = try #require(PageStatusUndo(operation: operation, record: .page(completed)))
+    #expect(undo.operationID == finishID)
+    #expect(undo.previousStatus == .inProgress)
+    #expect(undo.patch == ["status": "in_progress"])
+    let restored = try await library.store.queueEdit(
+      scope: scope, key: key, patch: undo.patch.mapValues { .string($0) },
+      expectedPageUpdate: undo.updated)
+    guard case .page(let restoredPage) = restored.item else {
+      Issue.record("Expected a restored page")
+      return
+    }
+    #expect(restoredPage.status == "in_progress")
+    #expect(restoredPage.completedAt == finishDate)
+    try await library.close(removingData: false)
+  }
+
   @Test func reopenQueuedBeforeCompletionResponseUsesOriginalBase() async throws {
     let library = try localFeatureLibrary()
     let book = featureBook("book", title: "Quiet Pages")
@@ -623,6 +661,46 @@ struct LibraryItemDetailModelTests {
     #expect(!model.canLoadMoreProgressNotes)
     #expect(await model.load())
     #expect(model.progressNotes.count == 45)
+    try await library.close(removingData: false)
+  }
+
+  @Test(arguments: [false, true])
+  func refreshKeepsAnOpenNoteThatSlipsPastTheFirstPage(onPage: Bool) async throws {
+    let library = try localFeatureLibrary()
+    let book = featureBook("book", title: "Quiet Pages")
+    let page = featurePage("page", book: book.id, number: 1)
+    let project = featureProject("project", title: "Moon Garden")
+    let item: LibraryItem = onPage ? .page(page) : .diamond(project)
+    if onPage { try await library.store.ingest(.book(book), scope: library.scope) }
+    try await library.store.ingest(item, scope: library.scope)
+    func addNote(_ day: Int) async throws {
+      let date = String(format: "2026-09-%02d", day)
+      if onPage {
+        try await library.store.ingestNote(
+          ColoringProgressNoteRecord(
+            id: "note-\(day)", user: library.userID, page: page.id, content: "Leaves",
+            date: date, image: nil, created: date, updated: date, expand: nil),
+          scope: library.scope)
+      } else {
+        try await library.store.ingestNote(
+          DiamondProgressNoteRecord(
+            id: "note-\(day)", project: project.id, content: "Leaves", date: date,
+            image: nil, created: date, updated: date, expand: nil),
+          scope: library.scope)
+      }
+    }
+    for day in 1...20 { try await addNote(day) }
+    let model = LibraryItemDetailModel(item: item, library: library)
+    #expect(await model.load())
+    #expect(model.progressNotes.last?.recordID == "note-1")
+    model.editingNoteIDs.insert("note-1")
+
+    try await addNote(21)
+    #expect(await model.load())
+
+    #expect(model.progressNotes.map(\.recordID) == (1...21).reversed().map { "note-\($0)" })
+    #expect(model.editingNoteIDs == ["note-1"])
+    #expect(!model.canLoadMoreProgressNotes)
     try await library.close(removingData: false)
   }
 

@@ -3,6 +3,8 @@ import SwiftUI
 struct BookChangeReviewSheet: View {
   let library: LibrarySession
   let bookID: String
+  var publisher: NamedRelationRecord? = nil
+  var illustrator: NamedRelationRecord? = nil
   let original: ColoringBookDraft
   let draft: ColoringBookDraft
   let coverChange: CoverChange
@@ -63,19 +65,21 @@ struct BookChangeReviewSheet: View {
   }
 
   private func review(_ book: ColoringBookRecord) -> BookDraftReview {
-    BookDraftReview(original: original, draft: draft, latest: book, accountItems: library.items)
+    BookDraftReview(
+      original: original, draft: draft, latest: book, accountItems: library.items,
+      publisher: publisher, illustrator: illustrator)
   }
 
   @ViewBuilder
   private func comparison(_ book: ColoringBookRecord) -> some View {
     let rows = review(book).differences
     Section {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(changedAgain ? "This book changed again." : "This book changed on another device.")
+      VStack(alignment: .leading, spacing: 14) {
+        Text(changedAgain ? "This book changed again." : "This book was updated while you were editing.")
           .font(.karla(.headline))
         Text(rows.isEmpty && coverChange == .unchanged
           ? "Your edits already match the saved book."
-          : "Keep editing to bring your changes into the latest version. You can review them before saving.")
+          : "Your edits are still here. Tap Keep editing to review them alongside your latest changes before you save.")
           .font(.karla(.subheadline))
           .foregroundStyle(theme.mutedForeground)
       }

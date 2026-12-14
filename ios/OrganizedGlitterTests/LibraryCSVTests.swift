@@ -117,6 +117,20 @@ struct LibraryCSVTests {
   }
 
   @Test
+  func dacOrdersKeepDistinctDatesAcrossFormats() throws {
+    let csv = """
+      Date,Products
+      2/29/24,Meadow
+      "Feb 29, 2024 23:59:00 GMT-0400",Meadow
+      1-Mar-24,Meadow
+      """
+    let imported = try ProjectCSVImport.parse(csv, source: .diamondArtClub)
+    #expect(imported.projects.map(\.datePurchased) == ["2024-02-29", "2024-03-01", "2024-03-01"])
+    let duplicates = ProjectCSVDuplicates(source: .diamondArtClub, projects: [])
+    #expect(duplicates.matchingIndices(in: imported.projects) == [2])
+  }
+
+  @Test
   func orderDatesRejectImpossibleValuesAndResolveISOOffsetInUTC() {
     #expect(LibraryCSVDate.imported("2026-01-01T00:30:00+02:00") == "2025-12-31")
     #expect(LibraryCSVDate.imported("2026-02-30T01:30:00Z") == nil)

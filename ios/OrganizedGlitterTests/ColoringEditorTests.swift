@@ -72,6 +72,19 @@ struct ColoringEditorTests {
     )
   }
 
+  @Test func reviewShowsPickedCreditsEvenWhenNoBookUsesThem() {
+    let book = makeBook()
+    let original = ColoringBookDraft(book: book)
+    var draft = original
+    draft.publisher = "unused-publisher"
+    draft.illustrator = "unused-illustrator"
+    let review = BookDraftReview(
+      original: original, draft: draft, latest: book, accountItems: [],
+      publisher: .init(id: draft.publisher, name: "Fern Press"),
+      illustrator: .init(id: draft.illustrator, name: "Aster"))
+    #expect(review.differences.map(\.proposed) == ["Fern Press", "Aster"])
+  }
+
   @Test
   func reviewingAPageCountKeepsUnrelatedChangesFromAnotherDevice() throws {
     var original = ColoringBookDraft(book: makeBook())
