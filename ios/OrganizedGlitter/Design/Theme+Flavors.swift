@@ -27,7 +27,7 @@ enum ThemeFlavor: String, CaseIterable, Identifiable, Sendable {
     }
   }
 
-  func theme(for colorScheme: ColorScheme, palette: ThemePalette = .lilacDusk) -> Theme {
+  func theme(for colorScheme: ColorScheme, palette: ThemePalette = .launchDefault) -> Theme {
     let isDark =
       switch self {
       case .system: colorScheme == .dark
@@ -39,10 +39,16 @@ enum ThemeFlavor: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// The page background, chosen independently of light and dark. Stored on the
-/// account as `theme_palette`; unknown or missing values fall back to Lilac Dusk.
+/// account as `theme_palette`. The launch default applies until a palette is chosen.
 enum ThemePalette: String, CaseIterable, Identifiable, Sendable {
   case lilacDusk = "lilac-dusk"
   case raspberrySunrise = "raspberry-sunrise"
+
+  static let launchDefault: Self = .raspberrySunrise
+
+  init(storedValue: String?) {
+    self = storedValue.flatMap(Self.init(rawValue:)) ?? .launchDefault
+  }
 
   var id: String { rawValue }
 
@@ -155,5 +161,5 @@ extension Theme {
 }
 
 extension EnvironmentValues {
-  @Entry var theme: Theme = .light
+  @Entry var theme: Theme = ThemePalette.launchDefault.light
 }

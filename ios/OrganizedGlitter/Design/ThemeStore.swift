@@ -27,7 +27,7 @@ final class ThemeStore {
     self.defaults = defaults
     let stored = defaults.string(forKey: Self.storageKey)
     flavor = stored.flatMap(ThemeFlavor.init(rawValue:)) ?? .system
-    palette = defaults.string(forKey: Self.paletteKey).flatMap(ThemePalette.init(rawValue:)) ?? .lilacDusk
+    palette = ThemePalette(storedValue: defaults.string(forKey: Self.paletteKey))
   }
 }
 

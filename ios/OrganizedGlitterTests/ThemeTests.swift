@@ -98,10 +98,10 @@ struct ThemeTests {
 
   @Test
   func systemFlavorFollowsAppearance() {
-    #expect(ThemeFlavor.system.theme(for: .light) == Theme.light)
-    #expect(ThemeFlavor.system.theme(for: .dark) == Theme.dark)
-    #expect(
-      ThemeFlavor.system.theme(for: .dark, palette: .raspberrySunrise) == Theme.raspberrySunriseDark)
+    #expect(ThemeFlavor.system.theme(for: .light) == Theme.raspberrySunriseLight)
+    #expect(ThemeFlavor.system.theme(for: .dark) == Theme.raspberrySunriseDark)
+    #expect(ThemeFlavor.system.theme(for: .light, palette: .lilacDusk) == Theme.light)
+    #expect(ThemeFlavor.system.theme(for: .dark, palette: .lilacDusk) == Theme.dark)
     #expect(
       ThemeFlavor.light.theme(for: .dark, palette: .raspberrySunrise) == Theme.raspberrySunriseLight)
     #expect(ThemeFlavor.system.preferredColorScheme == nil)
@@ -126,16 +126,18 @@ struct ThemeTests {
   }
 
   @Test
-  func storePersistsPaletteAndFallsBackToLilacDusk() throws {
+  func storePersistsPaletteAndFallsBackToRaspberrySunrise() throws {
     let suiteName = "ThemeTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suiteName))
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
-    #expect(ThemeStore(defaults: defaults).palette == .lilacDusk)
-    ThemeStore(defaults: defaults).palette = .raspberrySunrise
     #expect(ThemeStore(defaults: defaults).palette == .raspberrySunrise)
-    defaults.set("neon", forKey: "selectedThemePalette")
+    ThemeStore(defaults: defaults).palette = .lilacDusk
     #expect(ThemeStore(defaults: defaults).palette == .lilacDusk)
+    for value in ["", "neon"] {
+      defaults.set(value, forKey: "selectedThemePalette")
+      #expect(ThemeStore(defaults: defaults).palette == .raspberrySunrise)
+    }
   }
 
   /// Covers both genuinely unknown values and the retired Catppuccin flavor

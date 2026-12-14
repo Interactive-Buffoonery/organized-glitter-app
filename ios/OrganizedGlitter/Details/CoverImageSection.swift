@@ -216,6 +216,8 @@ struct CoverCropView: View {
   var aspectRatio: CGFloat = 0.8
   var title = "Crop Cover"
   var previewLabel = "Cover crop preview"
+  /// Dims the corners outside a circle, for photos shown in a circle.
+  var showsCircleGuide = false
   let onChoose: (ProcessedDetailPhoto) -> Void
   @State private var zoom: CGFloat = 1
   @State private var offset: CGSize = .zero
@@ -261,7 +263,19 @@ struct CoverCropView: View {
                   .offset(x: -rect.minX * factor, y: -rect.minY * factor)
               }
               .clipped()
-              .overlay { Rectangle().stroke(.white, lineWidth: 2) }
+              .overlay {
+                if showsCircleGuide {
+                  let bounds = CGRect(origin: .zero, size: frame)
+                  Path { path in
+                    path.addRect(bounds)
+                    path.addEllipse(in: bounds)
+                  }
+                  .fill(.black.opacity(0.5), style: FillStyle(eoFill: true))
+                  Circle().stroke(.white, lineWidth: 2)
+                } else {
+                  Rectangle().stroke(.white, lineWidth: 2)
+                }
+              }
               .contentShape(Rectangle())
               .gesture(DragGesture().updating($drag) { value, state, _ in
                 state = value.translation
