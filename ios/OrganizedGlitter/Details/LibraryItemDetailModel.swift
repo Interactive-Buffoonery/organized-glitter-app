@@ -82,7 +82,6 @@ final class LibraryItemDetailModel {
   private(set) var bookPages: [ColoringPageRecord] = []
   private(set) var pageLocation: BookPageLocation?
   var isEditingTitle = false
-  var editingNoteIDs = Set<String>()
   private(set) var bookPagePhotoNotes: [String: ProgressNoteItem] = [:]
   var needsBookPageRefresh = false
   private(set) var canLoadMoreBookPages = false
@@ -103,10 +102,13 @@ final class LibraryItemDetailModel {
   private(set) var editErrorMessage: String?
   private(set) var unresolvedWriteState: DetailUnresolvedWriteState?
   private(set) var unresolvedStatusWrite = false
+  private(set) var unresolvedCoverWrite = false
+  var albumUnavailable = false
 
   private var bookPagesPage = 0
   private var bookPagesTotalPages = 0
   private var progressNotesPage = 0
+  var editingNoteIDs = Set<String>()
   private var generation = 0
   private(set) var unresolvedPhotoAction = false
   private(set) var unresolvedPagePhotoUpload = false
@@ -519,7 +521,9 @@ final class LibraryItemDetailModel {
     }
   }
 
-  func updateProgressNote(_ note: ProgressNoteItem, content: String, date: Date) async -> String? {
+  func updateProgressNote(
+    _ note: ProgressNoteItem, content: String, date: Date, photo: ProcessedDetailPhoto? = nil
+  ) async -> String? {
     guard let current = progressNotes.first(where: { $0.id == note.id }) else {
       return "This note is unavailable. Refresh and try again."
     }
@@ -528,7 +532,11 @@ final class LibraryItemDetailModel {
       guard current.content == note.content else {
         return "The caption changed. Copy your draft and reopen this note to review the latest text."
       }
-      fields["content"] = content.trimmingCharacters(in: .whitespacesAndNewlines)
+      let caption = content.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !caption.isEmpty || current.image?.nonEmpty != nil || photo != nil else {
+        return "Add a caption or a photo to keep this note."
+      }
+      fields["content"] = caption
     }
     let day = DetailDateOnly.string(from: date)
     if day != String(note.date.prefix(10)) {
@@ -536,6 +544,12 @@ final class LibraryItemDetailModel {
         return "The date changed. Reopen this note to review the latest date."
       }
       fields["date"] = day
+    }
+    if let photo {
+      return await saveProgressNote(note, action: "edit") {
+        guard current.image?.nonEmpty == note.image?.nonEmpty else { throw NotePhotoError.changed }
+        return try await library.updateNotePhoto(note, fields: fields, photo: photo)
+      }
     }
     guard !fields.isEmpty else { return nil }
     return await updateProgressNote(note, fields: fields, action: "edit")
@@ -557,26 +571,40 @@ final class LibraryItemDetailModel {
   private func updateProgressNote(
     _ note: ProgressNoteItem, fields: some Encodable & Sendable, action: String
   ) async -> String? {
+    await saveProgressNote(note, action: action) {
+      switch note {
+      case .diamond:
+        let updated: DiamondProgressNoteRecord = try await library.updateOnline(
+          collection: note.collection, id: note.recordID, body: fields)
+        return .diamond(updated)
+      case .coloring:
+        let updated: ColoringProgressNoteRecord = try await library.updateOnline(
+          collection: note.collection, id: note.recordID, body: fields)
+        return .coloring(updated)
+      }
+    }
+  }
+
+  private func saveProgressNote(
+    _ note: ProgressNoteItem, action: String, write: () async throws -> ProgressNoteItem
+  ) async -> String? {
     guard !isMutating, unresolvedWriteState == nil,
       progressNotes.contains(where: { $0.id == note.id })
     else { return "This note is unavailable. Refresh and try again." }
     isMutating = true
     defer { isMutating = false }
     do {
-      let saved: ProgressNoteItem
-      switch note {
-      case .diamond:
-        let updated: DiamondProgressNoteRecord = try await library.updateOnline(
-          collection: note.collection, id: note.recordID, body: fields)
-        saved = .diamond(updated)
-      case .coloring:
-        let updated: ColoringProgressNoteRecord = try await library.updateOnline(
-          collection: note.collection, id: note.recordID, body: fields)
-        saved = .coloring(updated)
-      }
+      let saved = try await write()
       mergeProgressNote(saved)
       mutationErrorMessage = nil
       return nil
+    } catch NotePhotoError.changed {
+      await refresh()
+      return "This note changed. Your photo wasn’t uploaded. Reopen the note to review the latest version."
+    } catch NotePhotoError.checkFailed {
+      return "The current photo couldn’t be checked. Connect and try again."
+    } catch let error as LibrarySessionError {
+      return error.errorDescription
     } catch let error as APIError where error.leavesWriteUncertain {
       unresolvedNoteAction = action
       unresolvedWriteState = .needsRefresh
@@ -616,6 +644,66 @@ final class LibraryItemDetailModel {
     }
   }
 
+  var progressPhotoNotes: [ProgressNoteItem] {
+    let notes: [ProgressNoteItem]
+    switch item {
+    case .diamond(let project):
+      guard project.user == userID else { return [] }
+      notes = library.progressNotes.filter { $0.project == project.id && $0.image?.nonEmpty != nil }
+        .map(ProgressNoteItem.diamond)
+    case .page(let page):
+      notes = library.coloringPageProgressNotes.filter {
+        $0.page == page.id && $0.user == userID && $0.image?.nonEmpty != nil
+      }.map(ProgressNoteItem.coloring)
+    case .book:
+      return []
+    }
+    return notes.sorted { Self.progressNote($0, precedes: $1) }
+  }
+
+  func useProgressPhoto(_ selection: ProgressPhotoSelection) async -> String? {
+    guard !isMutating, unresolvedWriteState == nil,
+      let entry = progressPhotoNotes.first(where: { $0.recordID == selection.payload.noteId }),
+      ProgressPhotoSelection(item: item, note: entry, userID: userID) == selection else {
+      return "These photos have changed. Refresh and choose a photo again."
+    }
+    if case .page(let page) = item {
+      guard page.photos.count < 99 else {
+        return "This page already has 99 photos. Remove one to make room."
+      }
+      return await changePagePhoto(selection.payload.filename, setMain: true, copy: selection)
+        ? nil : photoMutationErrorMessage ?? "Check the page photos before trying again."
+    }
+    isMutating = true
+    mutationErrorMessage = nil
+    defer { isMutating = false }
+    do {
+      let saved = try await library.copyProgressPhotoToCover(selection)
+      await acceptSaved(.diamond(saved))
+      return nil
+    } catch let error as CoverAlbumError {
+      if error == .unavailable { albumUnavailable = true }
+      return error.message
+    } catch APIError.conflict {
+      await refresh()
+      return "The photos have changed. Check the cover and album before trying again."
+    } catch APIError.notFound {
+      return "Copying this photo isn’t available. Refresh the project to check it."
+    } catch let error as APIError where error.leavesWriteUncertain {
+      unresolvedCoverWrite = true
+      unresolvedWriteState = .needsRefresh
+      _ = await reconcileUnresolvedWrite()
+      return mutationErrorMessage ?? "Check the cover before trying again."
+    } catch let error as LibrarySessionError {
+      return error.errorDescription
+    } catch {
+      return error.userMessage(
+        permission: "Your account does not have permission to change this cover.",
+        offline: APIError.needsConnection("Changing a cover"),
+        fallback: "The cover could not be changed. Try again.")
+    }
+  }
+
   func setMainPagePhoto(_ filename: String) async -> Bool {
     guard case .page = item, !isMutating, unresolvedWriteState == nil else { return false }
     return await changePagePhoto(filename, setMain: true)
@@ -625,9 +713,11 @@ final class LibraryItemDetailModel {
     await changePagePhoto(filename, setMain: false)
   }
 
-  private func changePagePhoto(_ filename: String, setMain: Bool) async -> Bool {
+  private func changePagePhoto(
+    _ filename: String, setMain: Bool, copy: ProgressPhotoSelection? = nil
+  ) async -> Bool {
     guard case .page(let page) = item, !isMutating, unresolvedWriteState == nil,
-      page.photos.contains(filename) else { return false }
+      copy != nil || page.photos.contains(filename) else { return false }
     let targetID = item.id
     isMutating = true
     mutationErrorMessage = nil
@@ -640,11 +730,14 @@ final class LibraryItemDetailModel {
       photoMutationErrorMessage = mutationErrorMessage
     }
     do {
-      _ = try await library.changePagePhoto(id: page.id, filename: filename, setMain: setMain)
+      _ = try await library.changePagePhoto(id: page.id, filename: filename, setMain: setMain, copy: copy)
       guard item.id == targetID else { throw APIError.cancelled }
       try await library.refreshPagePhotos()
       guard item.id == targetID, await load(), item.id == targetID else { throw APIError.server }
       return true
+    } catch APIError.notFound where copy != nil {
+      mutationErrorMessage = "Copying this photo isn’t available. Refresh the page to check it."
+      return false
     } catch APIError.conflict {
       guard item.id == targetID else { return false }
       do {
@@ -768,6 +861,7 @@ final class LibraryItemDetailModel {
     unresolvedNoteCreate = false
     unresolvedNoteAction = nil
     unresolvedStatusWrite = false
+    unresolvedCoverWrite = false
     mutationErrorMessage = nil
   }
 
@@ -780,7 +874,9 @@ final class LibraryItemDetailModel {
     let didRefresh: Bool
     var refreshError: Error?
     do {
-      if unresolvedPhotoAction || unresolvedPagePhotoUpload {
+      if unresolvedCoverWrite {
+        try await library.refreshLibrarySnapshot(schedulePendingSync: true)
+      } else if unresolvedPhotoAction || unresolvedPagePhotoUpload {
         try await library.refreshPagePhotos()
       } else {
         try await library.refreshFromServer()
@@ -792,6 +888,11 @@ final class LibraryItemDetailModel {
     }
     if didRefresh {
       unresolvedWriteState = .refreshed
+      if unresolvedCoverWrite {
+        mutationErrorMessage =
+          "We couldn’t confirm the change. Check the refreshed cover and album before trying again."
+        return true
+      }
       if unresolvedPhotoAction {
         mutationErrorMessage = "Photo action needs review. Review the refreshed photos before changing them again."
         return true
@@ -823,12 +924,16 @@ final class LibraryItemDetailModel {
     }
 
     unresolvedWriteState = .needsRefresh
-    if unresolvedPhotoAction || unresolvedPagePhotoUpload,
+    if unresolvedPhotoAction || unresolvedPagePhotoUpload || unresolvedCoverWrite,
       refreshError as? APIError == .unauthenticated || refreshError as? APIError == .forbidden {
       mutationErrorMessage = APIError.sessionExpiredMessage
       return false
     }
     let needsConnection = refreshError as? APIError == .offline
+    if unresolvedCoverWrite {
+      mutationErrorMessage = "We couldn’t confirm the change. Reconnect and refresh the cover before trying again."
+      return false
+    }
     if unresolvedPhotoAction {
       mutationErrorMessage = "Photo action needs review. Connect and refresh photos before changing them again."
       return false

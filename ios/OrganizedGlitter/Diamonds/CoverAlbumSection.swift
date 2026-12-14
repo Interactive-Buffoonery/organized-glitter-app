@@ -5,15 +5,16 @@ struct CoverAlbumLink: View {
   @Environment(\.connectionAvailable) private var connectionAvailable
   @Environment(\.theme) private var theme
   let projectID: String
-  let library: LibrarySession
+  let model: LibraryItemDetailModel
+  let onCollectionChanged: @MainActor @Sendable () async -> Void
+  private var library: LibrarySession { model.library }
 
   @State private var album: [String]?
   @State private var showingAlbum = false
-  @State private var unsupported = false
 
   var body: some View {
     Group {
-      if !unsupported {
+      if !model.albumUnavailable {
         Button {
           showingAlbum = true
         } label: {
@@ -29,6 +30,7 @@ struct CoverAlbumLink: View {
           .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .disabled(model.isMutating)
         .accessibilityIdentifier("album.open")
       }
     }
@@ -39,13 +41,17 @@ struct CoverAlbumLink: View {
         try Task.checkCancellation()
         guard !showingAlbum else { return }
         album = state.album
-        unsupported = state.album == nil
+        model.albumUnavailable = state.album == nil
       } catch {
         // Opening the sheet retries a failed preload and offers recovery.
       }
     }
+    .onChange(of: model.unresolvedCoverWrite) {
+      if model.unresolvedCoverWrite { showingAlbum = false }
+    }
     .sheet(isPresented: $showingAlbum) {
-      CoverAlbumSheet(projectID: projectID, library: library, album: $album)
+      CoverAlbumSheet(projectID: projectID, library: library, album: $album,
+        detail: model, onCollectionChanged: onCollectionChanged)
     }
   }
 
@@ -66,6 +72,8 @@ struct CoverAlbumSheet: View {
   let library: LibrarySession
   @Binding var album: [String]?
   var managingSpace = false
+  var detail: LibraryItemDetailModel?
+  var onCollectionChanged: (@MainActor @Sendable () async -> Void)?
 
   @State private var request = 0
   @State private var isSaving = false
@@ -91,7 +99,14 @@ struct CoverAlbumSheet: View {
             CoverAlbumSection(
               projectID: projectID, library: library, album: $album,
               managingSpace: managingSpace || editing, isSaving: $isSaving, isPreparing: $isPreparing,
-              reviewMessage: $reviewMessage, reload: { request += 1 })
+              reviewMessage: $reviewMessage, reviewingCover: detail?.unresolvedCoverWrite == true,
+              reload: { request += 1 })
+            if let detail, !managingSpace, !editing {
+              ProgressPhotoPicker(model: detail, enabled: !isSaving && !isPreparing) {
+                request += 1
+                await onCollectionChanged?()
+              }
+            }
           } else {
             Text("Albums aren’t available for this project yet.")
           }
@@ -104,7 +119,8 @@ struct CoverAlbumSheet: View {
       .navigationTitle(managingSpace ? "Manage photos" : "Kit album")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        if !managingSpace, connectionAvailable, !isLoading, loadError == nil, album?.isEmpty == false {
+        if !managingSpace, connectionAvailable, !isLoading, loadError == nil, album?.isEmpty == false,
+          detail?.unresolvedCoverWrite != true {
           ToolbarItem(placement: .topBarLeading) {
             Button(editing ? "View grid" : "Manage") { editing.toggle() }
               .disabled(isSaving || isPreparing)
@@ -126,6 +142,7 @@ struct CoverAlbumSheet: View {
           let state = try await library.coverAlbum(projectID: projectID)
           try Task.checkCancellation()
           album = state.album
+          detail?.albumUnavailable = state.album == nil
           loadError = nil
         } catch {
           guard !Task.isCancelled else { return }
@@ -149,6 +166,7 @@ private struct CoverAlbumSection: View {
   @Binding var isSaving: Bool
   @Binding var isPreparing: Bool
   @Binding var reviewMessage: String?
+  let reviewingCover: Bool
   let reload: () -> Void
 
   @State private var selectedItem: PhotosPickerItem?
@@ -172,7 +190,7 @@ private struct CoverAlbumSection: View {
           .foregroundStyle(theme.foreground)
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("album.full")
-      } else if !managingSpace {
+      } else if !managingSpace, !reviewingCover {
         PhotosPicker(selection: $selectedItem, matching: .images) {
           Label("Add photo to album", systemImage: "plus")
             .frame(minHeight: 44)
@@ -241,7 +259,7 @@ private struct CoverAlbumSection: View {
     }
   }
 
-  private var isEnabled: Bool { connectionAvailable && !isSaving && !isPreparing }
+  private var isEnabled: Bool { connectionAvailable && !isSaving && !isPreparing && !reviewingCover }
 
   private func actions(delete: @escaping @MainActor (DetailPhoto.ID) -> Void) -> DetailPhotoActions {
     DetailPhotoActions(

@@ -19,8 +19,9 @@ after iOS 26 require availability checks.
 
 The web repository owns the schema, hooks and migrations. The native source
 pin for PocketBase 0.43.0 was checked with the Swift client against a
-disposable database using the schema and hooks at `6d63ba09`. The web
-upgrade check exercised the 14 migrations from `dd61349a` separately.
+disposable database using the schema and hooks at `f62d50c3`. The web
+upgrade check exercised the 14 migrations from `dd61349a` to `6d63ba09`.
+The progress photo endpoint added after that check uses the same schema.
 Verify production deployment again before release.
 
 ## Data policy
@@ -86,6 +87,27 @@ user knows which album needs attention. Changing the limit requires
 coordinating the PocketBase file field, request sizes, web and native
 clients, and both archive readers.
 
+When restoring progress notes, match each saved note at most once. Reserve
+IDs from interrupted restores and matching source records first. For other
+records with the same date and caption, compare the original photo bytes
+by SHA-256. Two photos logged on the same day can both have empty captions.
+If the ZIP lacks a photo, skip the empty note or hash "caption:" followed
+by the note ref to keep its caption separately. A repaired ZIP can then
+restore the complete note once without overwriting the earlier caption.
+If an older restore used the full ID for just the caption, use "photo:"
+followed by the ref for the recovered note and report the separate entry.
+Reserve all three IDs before comparing other notes, even when replaying a
+partial ZIP after the user edited the recovered photo or deleted a caption.
+If both photo IDs hold text alone, check for another matching photo first,
+then report the unresolved photo instead of overwriting either note.
+
+The original note can still have its photo when the export could not
+fetch it. Match that source ID by day and trimmed caption. When a kit note
+ID is rejected, check whether it belongs to another kit in this account.
+Only then retry with the first 15 hex digits of SHA-256 over the original
+restore ID, a null byte and the destination kit ID. Recognize this ID
+on replay so editing a restored caption does not create another note.
+
 Book covers and page counts also use the online revision check. Compare
 the cover filename for a photo edit, or the original record timestamp when
 a page-count edit can change multiple fields. When a save conflicts, show
@@ -94,6 +116,24 @@ user continues. Preserve the fields and tags they did not edit. Continuing
 returns to the draft. Only Save sends the changes, with the reviewed
 revision for a page count or the reviewed filename for a cover. Ordinary
 metadata edits still use the offline queue.
+
+## Progress photos
+
+To make a progress photo the kit cover or the first page photo, send
+`noteId`, `filename` and `expectedPhoto` to
+`POST /api/detail/{kind}/{id}/progress-photo`. Keep both filenames from
+the preview. Send an empty string for a missing destination photo. In one
+transaction PocketBase checks the owner, parent, both filenames and space
+in the album or gallery. It copies the original, keeps the old artwork
+and leaves the journal entry intact. If the response is lost, review the
+refreshed photos before another change.
+
+An attachment edit uses the progress note record endpoint. Check the
+parent, current filename and any fields being changed just before the
+upload. Send only the new photo and changed fields. Progress notes have
+no server revision, so another edit to the same field can still arrive
+between the check and the update. Keep the draft on a failed save and
+avoid resubmitting an unconfirmed change automatically.
 
 ## Page status and Stats
 

@@ -545,6 +545,91 @@ struct LibraryItemDetailModelTests {
     #expect(model.progressNotes.first?.recordID == "created-coloring-note")
   }
 
+  @Test func addingAPhotoKeepsTheCaptionAnotherDeviceSaved() async throws {
+    let library = try await photoEditLibrary()
+    let project = featureProject("project", title: "Moon Garden")
+    let original = DiamondProgressNoteRecord(
+      id: "cloud", project: "project", content: "Started", date: "2026-09-01", image: nil,
+      created: "2026-09-01", updated: "2026-09-01", expand: nil)
+    try await library.store.ingest(.diamond(project), scope: library.scope)
+    try await library.store.ingestNote(original, scope: library.scope)
+    let model = LibraryItemDetailModel(item: .diamond(project), library: library)
+    try #require(await model.load())
+    let day = try #require(DetailDateOnly.date("2026-09-02"))
+    let photo = ProcessedDetailPhoto(data: Data([1, 2, 3]), fileName: "sky.jpg", contentType: "image/jpeg")
+
+    #expect(await model.updateProgressNote(.diamond(original), content: "Started", date: day, photo: photo) == nil)
+    let saved = try #require(model.progressNotes.first)
+    #expect(saved.image == "sky-saved.jpg")
+    #expect(saved.date == "2026-09-02")
+    #expect(saved.content == "Clouds finished")
+    #expect(library.progressNotes.first?.image == "sky-saved.jpg")
+    try await library.close(removingData: false)
+  }
+
+  @Test func photoReplacementChecksForANewerPageAttachmentBeforeUploading() async throws {
+    let library = try await photoEditLibrary()
+    let page = featurePage("page", book: "book", number: 1)
+    let original = ColoringProgressNoteRecord(
+      id: "leaf", user: library.userID, page: "page", content: "Leaves", date: "2026-09-01",
+      image: "leaves.jpg", created: "2026-09-01", updated: "2026-09-01", expand: nil)
+    try await library.store.ingest(.book(featureBook("book", title: "Garden")), scope: library.scope)
+    try await library.store.ingest(.page(page), scope: library.scope)
+    try await library.store.ingestNote(original, scope: library.scope)
+    let model = LibraryItemDetailModel(item: .page(page), library: library)
+    try #require(await model.load())
+    let day = try #require(DetailDateOnly.date("2026-09-01"))
+    let photo = ProcessedDetailPhoto(data: Data([4, 5, 6]), fileName: "fern.jpg", contentType: "image/jpeg")
+
+    let error = await model.updateProgressNote(.coloring(original), content: "Leaves", date: day, photo: photo)
+    #expect(error == "This note changed. Your photo wasn’t uploaded. Reopen the note to review the latest version.")
+    #expect(model.unresolvedWriteState == nil)
+    try await library.close(removingData: false)
+  }
+
+  private func photoEditLibrary() async throws -> LibrarySession {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [LostNoteURLProtocol.self]
+    let client = PocketBaseClient(
+      baseURL: URL(string: "https://note-attachment.example.test")!,
+      sessionStore: KeychainSessionStore(service: "NoteAttachmentTests.\(UUID().uuidString)"),
+      urlSession: URLSession(configuration: configuration))
+    await client.prepareOfflineSession(.init(token: "fixture-token", userID: "feature-user"))
+    return LibrarySession(client: client, userID: "feature-user", store: try LocalLibraryStore.inMemory())
+  }
+
+  @Test func lostProgressPhotoResponseRequiresReviewingTheNewCover() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [LostNoteURLProtocol.self]
+    let client = PocketBaseClient(
+      baseURL: URL(string: "https://lost-cover.example.test")!,
+      sessionStore: KeychainSessionStore(service: "LostCoverTests.\(UUID().uuidString)"),
+      urlSession: URLSession(configuration: configuration))
+    await client.prepareOfflineSession(.init(token: "fixture-token", userID: "feature-user"))
+    let library = LibrarySession(client: client, userID: "feature-user", store: try LocalLibraryStore.inMemory())
+    let project = featureProject("project", title: "Moon Garden")
+    try await library.store.ingest(.diamond(project), scope: library.scope)
+    try await library.store.ingestNote(
+      DiamondProgressNoteRecord(
+        id: "moon", project: "project", content: "Half finished", date: "2026-09-01",
+        image: "moon.jpg", created: "2026-09-01", updated: "2026-09-01", expand: nil),
+      scope: library.scope)
+    let model = LibraryItemDetailModel(item: .diamond(project), library: library)
+    try #require(await model.load())
+    let note = try #require(model.progressPhotoNotes.first)
+    let choice = try #require(ProgressPhotoSelection(item: model.item, note: note, userID: library.userID))
+
+    let message = await model.useProgressPhoto(choice)
+    #expect(message == "We couldn’t confirm the change. Check the refreshed cover and album before trying again.")
+    #expect(model.unresolvedWriteState == .refreshed)
+    guard case .diamond(let saved) = model.item else { Issue.record("Expected a kit"); return }
+    #expect(saved.image == "saved-cover.jpg")
+    #expect(!(await model.setStatus("progress")))
+    await model.clearUnresolvedWriteRecovery()
+    #expect(model.unresolvedWriteState == nil)
+    try await library.close(removingData: false)
+  }
+
   @Test func progressNotesKeepLoadedPagesAfterReloadsAndSaves() async throws {
     let library = try localFeatureLibrary()
     let project = featureProject("project", title: "Moon Garden")
@@ -753,6 +838,55 @@ private final class LostNoteURLProtocol: URLProtocol, @unchecked Sendable {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
+    if request.url?.host == "note-attachment.example.test" {
+      switch (request.httpMethod, request.url?.path) {
+      case ("GET", "/api/collections/progress_notes/records/cloud"):
+        respond("""
+          {"id":"cloud","project":"project","content":"Clouds finished","date":"2026-09-01","image":"",
+           "created":"2026-09-01","updated":"2026-09-02"}
+          """)
+      case ("PATCH", "/api/collections/progress_notes/records/cloud"):
+        let body = String(decoding: request.bodyData, as: UTF8.self)
+        guard body.contains("name=\"date\"\r\n\r\n2026-09-02"),
+          body.contains("name=\"image\"; filename=\"sky.jpg\""), !body.contains("name=\"content\"")
+        else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
+        respond("""
+          {"id":"cloud","project":"project","content":"Clouds finished","date":"2026-09-02",
+           "image":"sky-saved.jpg","created":"2026-09-01","updated":"2026-09-03"}
+          """)
+      case ("GET", "/api/collections/coloring_page_progress_notes/records/leaf"):
+        respond("""
+          {"id":"leaf","user":"feature-user","page":"page","content":"Leaves","date":"2026-09-01",
+           "image":"newer.jpg","created":"2026-09-01","updated":"2026-09-02"}
+          """)
+      case ("PATCH", "/api/collections/coloring_page_progress_notes/records/leaf"):
+        Issue.record("The reviewed photo had already been replaced")
+        client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+      default: client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+      }
+      return
+    }
+    if request.url?.host == "lost-cover.example.test" {
+      let kit = """
+        {"id":"project","user":"feature-user","title":"Moon Garden","status":"wishlist",
+         "kit_category":"full","created":"2026-09-01","updated":"2026-09-02","album":[],"revision":1,
+         "image":"saved-cover.jpg"}
+        """
+      switch request.url?.path {
+      case "/api/collections/projects/records/project":
+        respond(kit.replacingOccurrences(of: "saved-cover.jpg", with: ""))
+      case "/api/detail/kit/project/progress-photo":
+        client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+      case "/api/mobile/sync/snapshot":
+        respond("""
+          {"version":1,"projects":[\(kit)],"coloringBooks":[],"coloringPages":[],"coloringPageProgressNotes":[],
+           "progressNotes":[{"id":"moon","project":"project","content":"Half finished","date":"2026-09-01",
+           "image":"moon.jpg","created":"2026-09-01","updated":"2026-09-01"}]}
+          """)
+      default: client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+      }
+      return
+    }
     if request.httpMethod == "PATCH", request.url?.path == "/api/collections/progress_notes/records/note-edit",
       let patch = try? JSONDecoder().decode([String: String].self, from: request.bodyData) {
       // Each request races with an edit to the other field.
