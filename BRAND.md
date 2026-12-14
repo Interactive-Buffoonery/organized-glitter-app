@@ -79,7 +79,7 @@ under the SIL Open Font License included with the font.
 `GoogleSignIn.imageset` and `DiscordSignIn.imageset` contain third-party marks,
 not Apache-2.0 artwork or Organized Glitter branding. They identify the matching
 sign-in providers. Their owners retain all rights. Sources and usage guidance
-are recorded in [auth presentation](ios/docs/auth-presentation.md).
+are recorded in [auth presentation](archive/swiftui-prototype/docs/auth-presentation.md).
 
 ## Ownership
 

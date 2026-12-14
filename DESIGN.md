@@ -73,6 +73,6 @@ scroll down and back up in Light and Dark. Check a narrow iPhone, a split
 iPad window and the largest text size. Open the keyboard to check that the
 field, Save and Cancel stay reachable.
 
-See [the iOS implementation notes](ios/docs/design.md) for screen details,
+See [the iOS implementation notes](archive/swiftui-prototype/docs/design.md) for screen details,
 type sizes, colors and the difference between the current app and the planned
 palette update.

@@ -1,0 +1,13 @@
+{
+  "name": "organized-glitter-app",
+  "private": true,
+  "scripts": {
+    "bundle": "bash scripts/build/bundle.sh",
+    "samples": "bash scripts/build/samples.sh"
+  },
+  "dependencies": {
+    "@capacitor/cli": "9.2.0",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/ios": "9.2.0"
+  }
+}
