@@ -169,6 +169,7 @@ enum ArchiveMetadata: String, CaseIterable {
     case .book: "publisher illustrator series theme isbn edition language sourceUrl datePurchased dateReceived dateStarted dateCompleted bookFormat notes lastActivityAt"
     case .page: "revealedSubject revealedAt startedAt completedAt"
     case .medium: "brand notes"
+    case .reference: "kind"
     case .asset: "ownerItemId"
     default: ""
     }
@@ -244,6 +245,7 @@ enum ArchiveMetadata: String, CaseIterable {
       row["title"] == nil || !row.text("title").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       self != .medium || ["colored_pencil", "alcohol_marker", "water_based_marker", "gel_pen",
         "watercolor", "pastel", "other", "acrylic_paint_pen", "acrylic_gel_pen"].contains(row.text("type")),
+      self != .reference || row["kind"] == nil || ColorReferenceKind(rawValue: row.text("kind")) != nil,
       self != .page || (row["pageNumber"]?.int ?? 0) > 0,
       self != .project || row["kitCategory"] == nil || ["full", "mini"].contains(row.text("kitCategory"))
     else { throw ArchiveError.invalidManifest }

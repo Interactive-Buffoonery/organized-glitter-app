@@ -17,6 +17,11 @@ struct ArchiveRestore {
         try capabilities.validate(part: part, zip: file.zip)
       }
     }
+    if files.contains(where: { file in
+      file.part?.items.contains { $0.kind == .reference && $0.metadata.text("kind") == "swatch" } == true
+    }) {
+      try await transport.requireSeparateSwatches()
+    }
     return try await transport.library.withArchiveRestore {
       var report = ArchiveRestoreReport()
       report.warnings = files.reduce(0) { $0 + ($1.part?.warningCount ?? 0) }

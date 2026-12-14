@@ -110,6 +110,16 @@ of the next. Count dated kits even if they moved to another shelf, and include
 only pages still marked completed. The Home snapshot uses the downloaded
 library, so it remains available offline.
 
+## Page color references
+
+Each coloring page can have a printed color strip and a separate set of
+swatches. The two records have independent photos, notes and retry receipts.
+Use the current page and account to load both. Sorting by `kind` checks for
+support on pages with no references yet. On older servers, fall back to a
+single strip. Check support again before a swatch write because older hooks
+accept that request and apply it to the strip. Restoring a backup with
+swatches also requires the field before the first write.
+
 ## Randomizer history
 
 The Classic Randomizer selects from a frozen, account-owned library pool with

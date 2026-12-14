@@ -92,6 +92,11 @@ final class ArchiveLegacyRestore {
       catch APIError.notFound { throw ArchiveError.serverUpdate }
       guard value.list("restoreSchemaVersions").contains(.number(4)) else { throw ArchiveError.serverUpdate }
     }
+    if selection.coloring, archive.books.contains(where: { book in
+      book.objects("pages").contains { $0["swatchReference"] != nil }
+    }) {
+      try await transport.requireSeparateSwatches()
+    }
     return try await transport.library.withArchiveRestore {
       report.warnings = archive.warningCount
       let recovery = try ArchiveRecovery(scope: transport.library.scope, fingerprint: archive.fingerprint)
@@ -545,7 +550,8 @@ final class ArchiveLegacyRestore {
       let form = PocketBaseMultipartForm(fields: fields, files: files)
       let response = try await transport.mutate(route, multipart: form)
       guard let added = response["addedPhotoCount"]?.int, (0...files.count).contains(added),
-        response["reference"]?.object?.text("id").isEmpty == false
+        let record = response["reference"]?.object, !record.text("id").isEmpty,
+        (record.text("kind").nonEmpty ?? "strip") == (swatch ? "swatch" : "strip")
       else { throw ArchiveError.invalidResponse }
       report.photos += added
       report.alreadyAppliedPhotos += files.count - added

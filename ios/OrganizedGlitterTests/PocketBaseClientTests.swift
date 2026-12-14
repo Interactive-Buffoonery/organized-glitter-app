@@ -197,6 +197,25 @@ struct PocketBaseClientTests {
     #expect(PocketBaseClientURLProtocol.requests.count == 1)
   }
 
+  @Test @MainActor
+  func swatchNotesSaveToTheSheetBesideThePrintedStrip() async throws {
+    let strip = #"{"id":"printed","kind":"strip","page":"p","user":"account-owner","notes":"Key","photos":["key.jpg"]}"#
+    let swatch = #"{"id":"personal","kind":"swatch","page":"p","user":"account-owner","notes":"Ink","photos":["ink.jpg"]}"#
+    let rows = #"{"page":1,"perPage":2,"totalItems":2,"totalPages":1,"items":[\#(strip),\#(swatch)]}"#
+    let saved = swatch.replacingOccurrences(of: "Ink", with: "Markers")
+    let client = await accountClient(responses: [(200, rows), (200, rows), (200, #"{"reference":\#(saved)}"#)])
+    let library = LibrarySession(client: client, userID: "account-owner", store: try LocalLibraryStore.inMemory())
+    let model = ColorReferenceModel(library: library, pageID: "p")
+    await model.load()
+    #expect(model.reference?.photos == ["ink.jpg"])
+    #expect(await model.save(.notes("Markers", baseline: "Ink")))
+    let body = String(decoding: try #require(PocketBaseClientURLProtocol.requestBodies.last), as: UTF8.self)
+    #expect(body.contains("name=\"kind\"\r\n\r\nswatch\r\n"))
+    #expect(model.reference?.id == "personal")
+    #expect(model.reference?.notes == "Markers")
+    try await library.close(removingData: true)
+  }
+
   @Test
   func colorReferenceNotesSendBaselineAndDecodeRemovalOfEmptyRecord() async throws {
     let client = await accountClient(responses: [(200, #"{"reference":null}"#)])

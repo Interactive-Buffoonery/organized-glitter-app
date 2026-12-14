@@ -12,7 +12,7 @@ extension ColorReferenceRecord {
         let original = access.url(collection: Self.collection, recordID: id, filename: filename)
       else { return nil }
       return DetailPhoto(id: filename, url: thumbnail, fullSizeURL: original,
-        accessibilityLabel: "Swatch photo \(index + 1)")
+        accessibilityLabel: kind == "strip" ? "Color strip photo \(index + 1)" : "Swatch photo \(index + 1)")
     }
   }
 }
@@ -20,6 +20,7 @@ extension ColorReferenceRecord {
 struct ColorReferenceSection: View {
   @Environment(\.connectionAvailable) private var connectionAvailable
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.theme) private var theme
 
   let model: ColorReferenceModel
@@ -53,13 +54,23 @@ struct ColorReferenceSection: View {
       }
 
       if model.isLoaded {
+        if model.supportsSwatches || model.selectedKind == .swatch {
+          if typeSize.isAccessibilitySize {
+            sheetPicker.pickerStyle(.menu)
+          } else {
+            sheetPicker.pickerStyle(.segmented)
+          }
+          if !model.supportsSwatches {
+            Text("Swatches aren’t available on this server. Your color strip is still available.")
+          }
+        }
         gallery
         if photoCount < ColorReferenceRecord.maxPhotos {
           Button("Add photos", systemImage: "plus") { isUploading = true }
             .disabled(!canEdit)
             .accessibilityIdentifier("colorReference.addPhotos")
         } else {
-          Text("This page has 100 swatch photos.")
+          Text(model.isStrip ? "This color strip has 100 photos." : "This page has 100 swatch photos.")
             .foregroundStyle(theme.pageSecondaryForeground)
         }
         notesEditor
@@ -74,9 +85,11 @@ struct ColorReferenceSection: View {
     }) {
       ColorReferenceUpload(model: model, slots: ColorReferenceRecord.maxPhotos - photoCount)
     }
-    .confirmationDialog("Remove this swatch photo?", isPresented: Binding(
-      get: { removing != nil }, set: { if !$0 { removing = nil } }
-    ), titleVisibility: .visible, presenting: removing) { photo in
+    .confirmationDialog(model.isStrip ? "Remove this color strip photo?" : "Remove this swatch photo?",
+      isPresented: Binding(
+        get: { removing != nil }, set: { if !$0 { removing = nil } }
+      ), titleVisibility: .visible, presenting: removing
+    ) { photo in
       Button("Remove photo", role: .destructive) {
         guard canEdit else { return }
         Task { _ = await model.save(.remove(filename: photo.id)) }
@@ -85,18 +98,35 @@ struct ColorReferenceSection: View {
     }
   }
 
+  private var sheetPicker: some View {
+    Picker("Color reference", selection: Binding(
+      get: { model.selectedKind }, set: { model.select($0) }
+    )) {
+      ForEach(ColorReferenceKind.allCases, id: \.self) { kind in
+        let count = model.sheets.records[kind]?.photos.count ?? 0
+        let summary = count == 1 ? "1 photo" : "\(count) photos"
+        Text(count == 0 ? kind.title : "\(kind.title) (\(count))")
+          .accessibilityLabel("\(kind.title), \(summary)")
+          .tag(kind)
+      }
+    }
+    .disabled(isEditing || isUploading || removing != nil || model.isSaving || model.isLoading
+      || model.needsRefresh || model.uploadUncertain)
+    .accessibilityIdentifier("colorReference.kind")
+  }
+
   private var photoCount: Int { model.reference?.photos.count ?? 0 }
 
   @ViewBuilder
   private var gallery: some View {
     if photos.isEmpty {
-      Text("No swatch photo yet")
+      Text(model.isStrip ? "No color strip photo yet" : "No swatch photo yet")
         .foregroundStyle(theme.pageSecondaryForeground)
     } else {
       LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)], spacing: 12) {
         ForEach(photos) { photo in
           VStack(alignment: .leading, spacing: 0) {
-            DetailPhotoTile(photo: photo, contentMode: .fill, maxPixelDimension: 1_280)
+            DetailPhotoTile(photo: photo, contentMode: .fit, maxPixelDimension: 1_280)
               .frame(maxWidth: .infinity)
               .frame(height: horizontalSizeClass == .regular ? 288 : 224)
               .photoViewerSource(photo.id, accessibilityLabel: "Open \(photo.accessibilityLabel.lowercased())")
@@ -223,7 +253,7 @@ private struct ColorReferenceUpload: View {
         NeedsConnectionHint()
       }
       .themedScrollBackground()
-      .navigationTitle("Add swatch photos")
+      .navigationTitle(model.isStrip ? "Add color strip photos" : "Add swatch photos")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

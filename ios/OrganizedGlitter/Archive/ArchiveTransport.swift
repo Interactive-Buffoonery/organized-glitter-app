@@ -77,6 +77,16 @@ struct ArchiveTransport {
     return records
   }
 
+  func requireSeparateSwatches() async throws {
+    // Older servers accept the same route but put everything in the color strip.
+    do {
+      _ = try await rows(ColorReferenceRecord.collection, filter: "\(owner) && id = '' && kind = 'swatch'",
+        fields: "id")
+    } catch APIError.validation {
+      throw ArchiveError.serverUpdate
+    }
+  }
+
   var owner: String { PocketBaseFilter.equals(.user, library.userID) }
 
   static func records(_ collection: String, _ id: String? = nil) -> String {
