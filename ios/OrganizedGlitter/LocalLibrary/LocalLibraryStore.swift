@@ -98,6 +98,7 @@ struct LocalFullSnapshot: Decodable, Sendable {
 }
 
 private struct QueuedLibraryEdit: Codable {
+  var operationID: UUID? = nil
   var base: [String: LocalJSONValue]
   var patch: [String: LocalJSONValue]
 }
@@ -493,7 +494,7 @@ actor LocalLibraryStore: ModelActor {
   @discardableResult
   func queueEdit(
     scope: LocalAccountScope, key: LocalRecordKey,
-    patch: [String: LocalJSONValue]
+    patch: [String: LocalJSONValue], operationID: UUID = UUID(), expectedPageUpdate: String? = nil
   ) throws -> LocalLibraryEntry {
     guard try !hasPendingRemoval(scope: scope) else { throw LocalLibraryError.storageUnavailable }
     guard !patch.isEmpty else { throw LocalLibraryError.invalidValue }
@@ -509,26 +510,32 @@ actor LocalLibraryStore: ModelActor {
     }) else { throw PageMediumSaveError.recoveryRequired }
     guard stored.conflictValue == nil else { throw LocalLibraryError.conflict }
     let visible = try visibleObject(stored)
+    if let expectedPageUpdate {
+      guard key.kind == .page, stored.activeData == nil,
+        visible["updated"] as? String == expectedPageUpdate else { throw LocalLibraryError.conflict }
+    }
     _ = try overlay(visible, with: patch, kind: key.kind).validated(as: key.kind, decoder: decoder)
     let fields = baselineFields(for: key.kind, patch: patch)
     let base = try values(for: fields, in: visible)
 
     if stored.activeData == nil {
-      let operation = LocalPendingOperation(id: UUID(), key: key, base: base, patch: patch)
+      let operation = LocalPendingOperation(id: operationID, key: key, base: base, patch: patch)
       stored.activeData = try encoder.encode(operation)
     } else {
       var queued = try queuedEdits(stored)
       let lifecycle = key.kind.lifecycleFields
+      let statusOperationID = key.kind == .page && patch["status"] != nil ? operationID : nil
       if let last = queued.last,
         Set(last.patch.keys).isDisjoint(with: lifecycle)
           || Set(patch.keys).isDisjoint(with: lifecycle)
       {
         let merged = QueuedLibraryEdit(
+          operationID: statusOperationID ?? last.operationID,
           base: last.base.merging(base) { first, _ in first },
           patch: last.patch.merging(patch) { _, newest in newest })
         queued[queued.count - 1] = merged
       } else {
-        queued.append(QueuedLibraryEdit(base: base, patch: patch))
+        queued.append(QueuedLibraryEdit(operationID: statusOperationID, base: base, patch: patch))
       }
       try saveQueuedEdits(queued, in: stored)
     }
@@ -635,7 +642,7 @@ actor LocalLibraryStore: ModelActor {
         conflictTransition = LocalConflictTransition(key: active.key, fieldCount: remaining.count)
       }
       promoted = LocalPendingOperation(
-        id: UUID(), key: active.key,
+        id: edit.operationID ?? UUID(), key: active.key,
         base: changedFields.isEmpty ? serverValues : edit.base, patch: remaining)
       break
     }

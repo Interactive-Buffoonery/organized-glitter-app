@@ -19,6 +19,7 @@ struct LibraryView: View {
   @State private var showsRandomizer = false
   @State private var showsNumberPicker = false
   @State private var showsStats = false
+  @State private var selectedFinish: LibraryItem?
   let presentation: LibraryPresentation
   let libraryRefresh: LibraryRefresh
   let verticals: VerticalPreferences
@@ -67,7 +68,10 @@ struct LibraryView: View {
           RandomizerView()
         }
         .navigationDestination(isPresented: $showsStats) {
-          StatsView(library: model.library, verticals: verticals)
+          StatsView(library: model.library, verticals: verticals) { selectedFinish = $0 }
+            .navigationDestination(item: $selectedFinish) { item in
+              detail(for: item)
+            }
         }
     }
     .sheet(isPresented: $showsFilters) {
@@ -170,6 +174,11 @@ struct LibraryView: View {
     }
     .toolbar {
       if showsLibraryTools {
+        if horizontalSizeClass != .regular {
+          ToolbarItem(placement: .topBarLeading) {
+            randomizerButton
+          }
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Menu {
             Button("Stats", systemImage: "chart.bar") { showsStats = true }
@@ -240,8 +249,12 @@ struct LibraryView: View {
             }
           }
         } label: {
-          Text(selection.wrappedValue.pickerTitle)
-            .fixedSize(horizontal: false, vertical: true)
+          HStack(spacing: 8) {
+            Text(selection.wrappedValue.pickerTitle)
+              .fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "chevron.down")
+              .font(.caption.weight(.semibold))
+          }
         }
         .buttonStyle(QuietActionStyle())
         .accessibilityLabel("Craft")
@@ -273,54 +286,89 @@ struct LibraryView: View {
     }
   }
 
+  private var randomizerButton: some View {
+    Button {
+      showsRandomizer = true
+    } label: {
+      HStack(spacing: 6) {
+        Image(systemName: "shuffle").accessibilityHidden(true)
+        Text(RandomizerPageCopy.title)
+      }
+    }
+    .disabledWhileFormPresented(formDrawer)
+    .accessibilityIdentifier("library.randomizer")
+  }
+
   /// iPadOS 26 hides a tab root's navigation title when the tab bar is at
   /// the top, so regular width repeats it in the content.
   private var pageHeading: some View {
-    Text(presentation.title)
-      .font(.caveat(size: 44))
-      .foregroundStyle(theme.foreground)
-      .accessibilityAddTraits(.isHeader)
-      .accessibilityIdentifier("library.heading")
+    let stacked = dynamicTypeSize.isAccessibilitySize
+    let layout = stacked
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+      : AnyLayout(HStackLayout(spacing: 12))
+    return layout {
+      Text(presentation.title)
+        .font(.caveat(size: 44))
+        .foregroundStyle(theme.foreground)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("library.heading")
+      if showsLibraryTools {
+        if !stacked { Spacer(minLength: 0) }
+        randomizerButton.buttonStyle(QuietActionStyle())
+      }
+    }
   }
 
-  /// The view picker drops to a second row first, then every control stacks.
   private var filterRow: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: 8) { filterControls }
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 8) { filterMenus }
-        viewModePicker
+    Group {
+      if dynamicTypeSize.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: 4) {
+          filterMenus(compact: false)
+          viewModePicker(expanded: true)
+        }
+      } else {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 16) {
+            filterMenus(compact: false)
+            Spacer(minLength: 0)
+            viewModePicker()
+          }
+          HStack(spacing: 0) {
+            HStack(spacing: 8) { filterMenus(compact: true) }
+            Spacer(minLength: 0)
+            viewModePicker()
+          }
+          VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: 16) { filterMenus(compact: false) }
+              HStack(spacing: 8) { filterMenus(compact: true) }
+            }
+            viewModePicker(expanded: true)
+          }
+        }
       }
-      VStack(alignment: .leading, spacing: 8) { filterControls }
     }
-    .buttonStyle(.bordered)
-    .buttonBorderShape(.capsule)
-    .foregroundStyle(theme.foreground)
+    .buttonStyle(.plain)
+    .font(.karla(.subheadline).weight(.semibold))
+    .foregroundStyle(theme.pageAction)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   @ViewBuilder
-  private var filterControls: some View {
-    filterMenus
-    viewModePicker
-  }
-
-  @ViewBuilder
-  private var filterMenus: some View {
+  private func filterMenus(compact: Bool) -> some View {
     if presentation.showsStatusFilter {
       statusMenu
     }
     sortMenu
-    filtersButton
-  }
-
-  private var filtersButton: some View {
     let count = activeFacets.count
-    return Button { showsFilters = true } label: {
-      filterLabel(count == 0 ? "Filters" : "Filters (\(count))",
-        systemImage: count == 0 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill",
-        hue: theme.primary, presentsMenu: false)
-        .fixedSize(horizontal: false, vertical: true)
+    Button { showsFilters = true } label: {
+      HStack(spacing: 4) {
+        Image(systemName: count == 0 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+          .font(.body.weight(.medium))
+        if !compact { Text(count == 0 ? "Filters" : "Filters (\(count))") }
+      }
+      .frame(minWidth: 44, minHeight: 44)
+      .contentShape(.rect)
     }
     .accessibilityLabel("Filters, \(count) active")
     .accessibilityIdentifier("library.filters")
@@ -354,7 +402,7 @@ struct LibraryView: View {
     return saved
   }
 
-  private var viewModePicker: some View {
+  private func viewModePicker(expanded: Bool = false) -> some View {
     Picker("Library view", selection: Binding(
       get: { viewMode },
       set: { mode in
@@ -363,14 +411,18 @@ struct LibraryView: View {
       }
     )) {
       ForEach(LibraryViewMode.allCases) { mode in
-        Label(mode.title, systemImage: mode.systemImage)
-          .labelStyle(.iconOnly)
-          .accessibilityLabel(mode.title)
-          .tag(mode)
+        if expanded, contentWidth >= 300, dynamicTypeSize <= .large {
+          Text(mode.title).tag(mode)
+        } else {
+          Label(mode.title, systemImage: mode.systemImage)
+            .labelStyle(.iconOnly)
+            .accessibilityLabel(mode.title)
+            .tag(mode)
+        }
       }
     }
     .pickerStyle(.segmented)
-    .frame(width: 176)
+    .frame(minWidth: 176, maxWidth: expanded ? 420 : 176)
     .accessibilityLabel("Library view")
     .accessibilityIdentifier("library.viewMode")
   }
@@ -417,10 +469,17 @@ struct LibraryView: View {
         }
       }
     } label: {
-      filterLabel(
-        title, count: count,
-        systemImage: selection.map(model.section.statusSystemImage) ?? "line.3.horizontal.decrease",
-        hue: selection.map(statusHue) ?? theme.primary)
+      HStack(alignment: .firstTextBaseline, spacing: dynamicTypeSize.isAccessibilitySize ? 10 : 4) {
+        Text(title)
+        Text(count, format: .number)
+          .monospacedDigit()
+          .foregroundStyle(theme.pageSecondaryForeground)
+        Image(systemName: "chevron.down")
+          .font(.caption.weight(.semibold))
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+      .contentShape(.rect)
     }
     .accessibilityLabel("Status")
     .accessibilityValue("\(title), \(count)")
@@ -452,21 +511,6 @@ struct LibraryView: View {
     }
   }
 
-  /// One text, so at accessibility sizes the label wraps between words
-  /// instead of squeezing the title.
-  private func filterLabel(
-    _ title: String, count: Int? = nil, systemImage: String, hue: Color, presentsMenu: Bool = true
-  ) -> some View {
-    let icon = Text(Image(systemName: systemImage)).foregroundStyle(hue)
-    let chevron = Text(Image(systemName: "chevron.down")).font(.karla(.caption).weight(.bold))
-      .foregroundStyle(theme.pageSecondaryForeground)
-    let countText = count.map {
-      Text(" \($0.formatted())").monospacedDigit().foregroundStyle(theme.pageSecondaryForeground)
-    } ?? Text("")
-    return Text("\(icon) \(title)\(countText)\(presentsMenu ? Text(" \(chevron)") : Text(""))")
-      .font(.karla(.caption).weight(.semibold))
-  }
-
   private func statusHue(_ status: String) -> Color {
     DetailStatusAppearance.hue(for: status, colorScheme: colorScheme)
   }
@@ -479,7 +523,13 @@ struct LibraryView: View {
         }
       }
     } label: {
-      filterLabel("Sort", systemImage: "arrow.up.arrow.down", hue: theme.primary)
+      HStack(spacing: 3) {
+        Text(model.sort.field.label)
+        Image(systemName: model.sort.ascending ? "arrow.up" : "arrow.down")
+          .font(.caption.weight(.bold))
+      }
+      .frame(minWidth: 44, minHeight: 44)
+      .contentShape(.rect)
     }
     .accessibilityLabel("Sort")
     .accessibilityValue(model.sort.title)
@@ -522,6 +572,18 @@ struct LibraryView: View {
           .frame(minHeight: 280)
       } else if viewMode == .table {
         libraryTable
+      } else if pairsShortShelves {
+        let column = GridItem(.flexible(), spacing: 28, alignment: .topLeading)
+        LazyVGrid(columns: [column, column], alignment: .leading, spacing: 24) {
+          ForEach(model.shelves) { shelf in
+            VStack(alignment: .leading, spacing: 12) {
+              shelfHeader(shelf)
+              LazyVGrid(columns: galleryColumns, alignment: .leading) {
+                ForEach(shelf.items, content: galleryItem)
+              }
+            }
+          }
+        }
       } else {
         LazyVGrid(columns: galleryColumns, alignment: .leading, spacing: viewMode == .list ? 8 : 14) {
           listingRows(content: galleryItem)
@@ -776,14 +838,24 @@ struct LibraryView: View {
 
   private func tableTitle(_ item: LibraryItem) -> some View {
     HStack(spacing: 8) {
-      let url = protectedFiles?.artworkURL(for: item, thumb: ArtworkThumb.gallery)
-      CoverArtwork(item: item, url: url, maxPixelDimension: 96)
+      LibraryThumbnail(item: item, library: model.library, maxPixelDimension: 96)
         .frame(width: 32)
         .accessibilityHidden(true)
       Text(item.title)
         .font(.karla(.subheadline).weight(.semibold))
         .fixedSize(horizontal: false, vertical: true)
     }
+  }
+
+  private var pairsShortShelves: Bool {
+    guard horizontalSizeClass == .regular, contentWidth >= 720, dynamicTypeSize <= .large,
+      viewMode == .covers || viewMode == .compact,
+      model.isShelved, model.shelfCounts.count > 1 else { return false }
+    // Use the full counts so loading another page never rearranges the shelves.
+    let halfWidth = (contentWidth - 28) / 2
+    let minimum: CGFloat = viewMode == .covers ? 160 : 100
+    let capacity = Int((halfWidth + 14) / (minimum + 14))
+    return model.shelfCounts.values.allSatisfy { $0 <= capacity }
   }
 
   private var galleryColumns: [GridItem] {
@@ -801,6 +873,7 @@ struct LibraryView: View {
         imageURL: hidesAnswer ? nil : protectedFiles?.artworkURL(for: item, thumb: ArtworkThumb.gallery),
         mode: viewMode,
         sortField: model.displayedSort.field,
+        timeZone: model.library.dateTimeZone,
         showsStatus: !model.isShelved && model.selectedStatuses.count != 1,
         hidesMysteryAnswer: hidesAnswer)
     }
@@ -811,7 +884,12 @@ struct LibraryView: View {
     .buttonStyle(.plain)
     .contextMenu {
       Button("Open details", systemImage: "arrow.right.circle") { path.append(item) }
-        .accessibilityLabel("Open details for \(item.title)")
+      if item.section != .books {
+        Button("Log progress", systemImage: "square.and.pencil") {
+          logEditor = LibraryItemDetailModel(item: item, library: model.library)
+        }
+        .disabledWhileFormPresented(formDrawer)
+      }
     }
     .task {
       if item.id == model.items.last?.id {
@@ -840,10 +918,9 @@ struct LibraryView: View {
           .foregroundStyle(theme.pageSecondaryForeground)
         Image(systemName: "chevron.right")
           .font(.karla(.subheadline).weight(.semibold))
-          .foregroundStyle(theme.primary)
+          .foregroundStyle(theme.pageAction)
       }
-      .padding(.top, 12)
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .contentShape(.rect)
     }
     .buttonStyle(.plain)

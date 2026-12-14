@@ -201,9 +201,17 @@ enum LibrarySort: String, CaseIterable, Identifiable {
   case activityOldest, activityNewest
   case pageAscending, pageDescending
 
-  enum Field {
+  enum Field: String {
     case updated, title, purchase, received, started, finished, company, artist, status, width
     case added, publisher, completion, activity, page
+
+    var label: String {
+      switch self {
+      case .purchase: "Purchased"
+      case .completion: "Progress"
+      default: rawValue.capitalized
+      }
+    }
 
     var missingDateLabel: String? {
       switch self {
@@ -315,7 +323,7 @@ struct LibraryRequest: Equatable {
 
   enum Selection: Equatable {
     case status(String)
-    case artist(String)
+    case filters(LibraryFilters)
   }
 
   init(section: LibrarySection, status: String) {
@@ -324,8 +332,12 @@ struct LibraryRequest: Equatable {
   }
 
   init(artistID: String) {
-    section = .diamonds
-    selection = .artist(artistID)
+    self.init(section: .diamonds, filters: LibraryFilters(artistID: artistID))
+  }
+
+  init(section: LibrarySection, filters: LibraryFilters) {
+    self.section = section
+    selection = .filters(filters)
   }
 
   var status: String? {
@@ -460,8 +472,8 @@ final class LibraryModel {
     searchText = ""
     committedSearch = ""
     statusFilter = request.status
-    if case .artist(let id) = request.selection {
-      filters.artistID = id
+    if case .filters(let requested) = request.selection {
+      filters = requested
       filters.includeArchived = true
       filters.includeDestashed = true
     }

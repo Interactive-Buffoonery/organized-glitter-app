@@ -9,6 +9,7 @@ struct DetailDateRow: View {
 
   let label: String
   let value: String?
+  let today: Date
   let isDisabled: Bool
   var minimumDate: Date? = nil
   var maximumDate: Date? = nil
@@ -22,13 +23,13 @@ struct DetailDateRow: View {
     let lowerBound = minimumDate ?? .distantPast
     let pickerRange = min(lowerBound, upperBound)...upperBound
     DetailMetadataRow(label: label, combinesChildren: false) {
-      HStack(spacing: 0) {
+      HStack(spacing: 6) {
         Button {
           draftDate = min(max(storedDate ?? maximumDate ?? .now, pickerRange.lowerBound), pickerRange.upperBound)
           isEditingDate = true
         } label: {
-          if let formatted = formattedDate {
-            Text(formatted)
+          if let summary = DetailDateOnly.summary(value, today: today) {
+            Text(summary)
               .frame(minHeight: 44)
               .contentShape(.rect)
           } else {
@@ -48,7 +49,7 @@ struct DetailDateRow: View {
           } label: {
             Image(systemName: "xmark.circle.fill")
               .foregroundStyle(theme.pageSecondaryForeground)
-              .frame(width: 44, height: 44)
+              .frame(minWidth: 44, minHeight: 44)
               .contentShape(.rect)
           }
           .buttonStyle(.plain)
@@ -97,20 +98,22 @@ struct DetailDateRow: View {
 }
 
 struct LifecycleDatesSection: View {
-  @Binding var purchased: Date?
-  @Binding var received: Date?
+  var purchased: Binding<Date?>?
+  var received: Binding<Date?>?
   @Binding var started: Date?
   @Binding var completed: Date?
   let today: Date
   var receivesAfterPurchase = false
 
   var body: some View {
-    let firstUse = min(started ?? today, receivesAfterPurchase ? received ?? today : today)
     Section("Dates") {
-      row("Purchased", selection: $purchased, maximum: min(firstUse, today))
-      row("Received", selection: $received, minimum: receivesAfterPurchase ? purchased : nil,
-        maximum: today)
-      row("Started", selection: $started, minimum: purchased, maximum: min(completed ?? today, today))
+      if let purchased, let received {
+        let firstUse = min(started ?? today, receivesAfterPurchase ? received.wrappedValue ?? today : today)
+        row("Purchased", selection: purchased, maximum: min(firstUse, today))
+        row("Received", selection: received, minimum: receivesAfterPurchase ? purchased.wrappedValue : nil,
+          maximum: today)
+      }
+      row("Started", selection: $started, minimum: purchased?.wrappedValue, maximum: min(completed ?? today, today))
       row("Completed", selection: $completed, minimum: started, maximum: today)
     }
   }

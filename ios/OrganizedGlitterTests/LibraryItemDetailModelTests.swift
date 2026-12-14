@@ -52,6 +52,44 @@ struct LibraryItemDetailModelTests {
     try await library.close(removingData: false)
   }
 
+  @Test func queuedPageCompletionCanUndoToInProgressAndKeepAnEarlierFinishDate() async throws {
+    let library = try localFeatureLibrary()
+    let scope = library.scope
+    let finishDate = "2026-08-31 00:00:00.000Z"
+    let page = featurePage("page", book: "book", number: 1, completedAt: finishDate)
+    let key = LibraryItem.page(page).localRecordKey
+    let startID = UUID()
+    let finishID = UUID()
+    try await library.store.ingest(.book(featureBook("book", title: "Garden")), scope: scope)
+    try await library.store.ingest(.page(page), scope: scope)
+    try await library.store.queueEdit(
+      scope: scope, key: key, patch: ["status": .string("in_progress")], operationID: startID)
+    try await library.store.queueEdit(
+      scope: scope, key: key, patch: ["status": .string("completed")], operationID: finishID)
+
+    let started = featurePage(
+      page.id, book: page.book, number: 1, status: "in_progress", completedAt: finishDate)
+    try await library.store.acknowledge(scope: scope, operationID: startID, record: .page(started))
+    let operation = try #require(await library.store.nextPendingOperation(scope: scope))
+    let completed = featurePage(
+      page.id, book: page.book, number: 1, status: "completed", completedAt: finishDate)
+    try await library.store.acknowledge(scope: scope, operationID: operation.id, record: .page(completed))
+    let undo = try #require(PageStatusUndo(operation: operation, record: .page(completed)))
+    #expect(undo.operationID == finishID)
+    #expect(undo.previousStatus == .inProgress)
+    #expect(undo.patch == ["status": "in_progress"])
+    let restored = try await library.store.queueEdit(
+      scope: scope, key: key, patch: undo.patch.mapValues { .string($0) },
+      expectedPageUpdate: undo.updated)
+    guard case .page(let restoredPage) = restored.item else {
+      Issue.record("Expected a restored page")
+      return
+    }
+    #expect(restoredPage.status == "in_progress")
+    #expect(restoredPage.completedAt == finishDate)
+    try await library.close(removingData: false)
+  }
+
   @Test func reopenQueuedBeforeCompletionResponseUsesOriginalBase() async throws {
     let library = try localFeatureLibrary()
     let book = featureBook("book", title: "Quiet Pages")
@@ -274,6 +312,64 @@ struct LibraryItemDetailModelTests {
     try await library.close(removingData: false)
   }
 
+  @Test func changingANoteDateKeepsNewerFormattingAndViceVersa() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [LostNoteURLProtocol.self]
+    let client = PocketBaseClient(
+      baseURL: URL(string: "https://note-edit.example.test")!,
+      sessionStore: KeychainSessionStore(service: "NoteEdit.\(UUID().uuidString)"),
+      urlSession: URLSession(configuration: configuration))
+    await client.prepareOfflineSession(StoredSession(token: "example-token", userID: "feature-user"))
+    let library = LibrarySession(client: client, userID: "feature-user", store: try LocalLibraryStore.inMemory())
+    let project = featureProject("project", title: "Moon Garden")
+    try await library.store.ingest(.diamond(project), scope: library.scope)
+    let original = DiamondProgressNoteRecord(
+      id: "note-edit", project: project.id, content: "<p><strong>First</strong> colors</p>",
+      date: "2026-09-01 00:00:00.000Z", image: "shown.jpg", created: "2026-09-01",
+      updated: "2026-09-01", expand: nil)
+    try await library.store.ingestNote(original, scope: library.scope)
+    let model = LibraryItemDetailModel(item: .diamond(project), library: library)
+    #expect(await model.load())
+
+    let day = try #require(DetailDateOnly.date("2026-09-02"))
+    #expect(await model.updateProgressNote(
+      .diamond(original), content: original.content.projectNoteSource, date: day) == nil)
+    let dated = try #require(model.progressNotes.first)
+    #expect(dated.date == "2026-09-02")
+    #expect(dated.content == "**New caption**")
+
+    #expect(await model.updateProgressNote(dated, content: "Final colors", date: day) == nil)
+    #expect(model.progressNotes.first?.content == "Final colors")
+    #expect(model.progressNotes.first?.date == "2026-09-03")
+    try await library.close(removingData: true)
+  }
+
+  @Test func removingANotePhotoKeepsAReplacementFromAnotherDevice() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [LostNoteURLProtocol.self]
+    let client = PocketBaseClient(
+      baseURL: URL(string: "https://photo-change.example.test")!,
+      sessionStore: KeychainSessionStore(service: "PhotoChange.\(UUID().uuidString)"),
+      urlSession: URLSession(configuration: configuration))
+    await client.prepareOfflineSession(StoredSession(token: "example-token", userID: "feature-user"))
+    let library = LibrarySession(client: client, userID: "feature-user", store: try LocalLibraryStore.inMemory())
+    let project = featureProject("project", title: "Moon Garden")
+    try await library.store.ingest(.diamond(project), scope: library.scope)
+    let original = DiamondProgressNoteRecord(
+      id: "photo-change", project: project.id, content: "First colors", date: "2026-09-01",
+      image: "shown.jpg", created: "2026-09-01", updated: "2026-09-01", expand: nil)
+    try await library.store.ingestNote(original, scope: library.scope)
+    let model = LibraryItemDetailModel(item: .diamond(project), library: library)
+    #expect(await model.load())
+
+    let message = await model.removeProgressNotePhoto(.diamond(original))
+
+    #expect(message == "This photo has changed. Refresh and try again.")
+    #expect(model.progressNotes.first?.image == "replacement.jpg")
+    #expect(model.progressNotes.first?.content == "New caption")
+    try await library.close(removingData: true)
+  }
+
   @Test func lostNoteResponseNeedsAuthoritativeRefreshBeforeRetry() async throws {
     LostNoteURLProtocol.snapshotAvailable = false
     LostNoteURLProtocol.createRequests = 0
@@ -483,6 +579,88 @@ struct LibraryItemDetailModelTests {
     try await library.close(removingData: false)
   }
 
+  @Test(arguments: [false, true])
+  func refreshKeepsAnOpenNoteThatSlipsPastTheFirstPage(onPage: Bool) async throws {
+    let library = try localFeatureLibrary()
+    let book = featureBook("book", title: "Quiet Pages")
+    let page = featurePage("page", book: book.id, number: 1)
+    let project = featureProject("project", title: "Moon Garden")
+    let item: LibraryItem = onPage ? .page(page) : .diamond(project)
+    if onPage { try await library.store.ingest(.book(book), scope: library.scope) }
+    try await library.store.ingest(item, scope: library.scope)
+    func addNote(_ day: Int) async throws {
+      let date = String(format: "2026-09-%02d", day)
+      if onPage {
+        try await library.store.ingestNote(
+          ColoringProgressNoteRecord(
+            id: "note-\(day)", user: library.userID, page: page.id, content: "Leaves",
+            date: date, image: nil, created: date, updated: date, expand: nil),
+          scope: library.scope)
+      } else {
+        try await library.store.ingestNote(
+          DiamondProgressNoteRecord(
+            id: "note-\(day)", project: project.id, content: "Leaves", date: date,
+            image: nil, created: date, updated: date, expand: nil),
+          scope: library.scope)
+      }
+    }
+    for day in 1...20 { try await addNote(day) }
+    let model = LibraryItemDetailModel(item: item, library: library)
+    #expect(await model.load())
+    #expect(model.progressNotes.last?.recordID == "note-1")
+    model.editingNoteIDs.insert("note-1")
+
+    try await addNote(21)
+    #expect(await model.load())
+
+    #expect(model.progressNotes.map(\.recordID) == (1...21).reversed().map { "note-\($0)" })
+    #expect(model.editingNoteIDs == ["note-1"])
+    #expect(!model.canLoadMoreProgressNotes)
+    try await library.close(removingData: false)
+  }
+
+  @Test func bookGridUsesProgressOnlyForRevealedPagesWithoutArtwork() async throws {
+    let library = try localFeatureLibrary()
+    var book = featureBook("book", title: "Mystery garden")
+    book.isMystery = true
+    try await library.store.ingest(.book(book), scope: library.scope)
+    for number in 1...3 {
+      let page = ColoringPageRecord(
+        id: "page-\(number)", book: book.id, pageNumber: number, status: "in_progress",
+        photos: number == 2 ? ["main.png"] : [], revealedSubject: number == 3 ? nil : "Flower",
+        completedAt: nil, startedAt: nil, created: "2026-09-01", updated: "2026-09-01", expand: nil)
+      try await library.store.ingest(.page(page), scope: library.scope)
+      for day in 1...3 {
+        let date = "2026-09-0\(day)"
+        try await library.store.ingestNote(
+          ColoringProgressNoteRecord(
+            id: "note-\(number)-\(day)", user: library.userID, page: page.id, content: "Leaves",
+            date: date, image: day == 3 ? nil : "photo-\(day).png", created: date, updated: date, expand: nil),
+          scope: library.scope)
+      }
+    }
+    let model = LibraryItemDetailModel(item: .book(book), library: library)
+    #expect(await model.load())
+    #expect(model.bookPagePhotoNotes.mapValues(\.recordID) == ["page-1": "note-1-2"])
+  }
+
+  @Test func inProgressGridKeepsPausedPagesAndChosenPalettesInView() async throws {
+    let library = try localFeatureLibrary()
+    let book = featureBook("book", title: "Night Garden")
+    try await library.store.ingest(.book(book), scope: library.scope)
+    for (index, status) in ["not_started", "palette_chosen", "in_progress", "on_hold", "completed"].enumerated() {
+      let page = featurePage(status, book: book.id, number: index + 1, status: status)
+      try await library.store.ingest(.page(page), scope: library.scope)
+    }
+    let model = LibraryItemDetailModel(item: .book(book), library: library)
+    #expect(await model.load())
+    await model.setBookPageFilter(.inProgress)
+    #expect(model.bookPages.map(\.pageNumber) == [2, 3, 4])
+    #expect(!model.revealBookPageIfFilteredOut("on_hold"))
+    #expect(model.showBookPage(number: 2) == "palette_chosen")
+    #expect(model.bookPageFilter == .inProgress)
+  }
+
   @Test func bookPagesFilterAndPaginateFromLocalLibrary() async throws {
     let library = try localFeatureLibrary()
     let book = featureBook("book", title: "Quiet Pages")
@@ -575,6 +753,26 @@ private final class LostNoteURLProtocol: URLProtocol, @unchecked Sendable {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
+    if request.httpMethod == "PATCH", request.url?.path == "/api/collections/progress_notes/records/note-edit",
+      let patch = try? JSONDecoder().decode([String: String].self, from: request.bodyData) {
+      // Each request races with an edit to the other field.
+      let caption = patch["content"] ?? "**New caption**"
+      let day = patch["date"] ?? "2026-09-03"
+      respond("""
+        {"id":"note-edit","project":"project","content":"\(caption)","date":"\(day)",
+         "image":"shown.jpg","created":"2026-09-01","updated":"2026-09-03"}
+        """)
+      return
+    }
+    if request.httpMethod == "PATCH", request.url?.path == "/api/collections/progress_notes/records/photo-change" {
+      let patch = try? JSONDecoder().decode([String: [String]].self, from: request.bodyData)
+      let image = patch == ["image-": ["shown.jpg"]] ? "replacement.jpg" : ""
+      respond("""
+        {"id":"photo-change","project":"project","content":"New caption","date":"2026-09-01",
+         "image":"\(image)","created":"2026-09-01","updated":"2026-09-02"}
+        """)
+      return
+    }
     if Self.createPageSucceeds, request.httpMethod == "POST",
       request.url?.path == "/api/collections/coloring_page_progress_notes/records"
     {

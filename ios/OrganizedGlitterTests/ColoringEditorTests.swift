@@ -72,6 +72,46 @@ struct ColoringEditorTests {
     )
   }
 
+  @Test func reviewShowsPickedCreditsEvenWhenNoBookUsesThem() {
+    let book = makeBook()
+    let original = ColoringBookDraft(book: book)
+    var draft = original
+    draft.publisher = "unused-publisher"
+    draft.illustrator = "unused-illustrator"
+    let review = BookDraftReview(
+      original: original, draft: draft, latest: book, accountItems: [],
+      publisher: .init(id: draft.publisher, name: "Fern Press"),
+      illustrator: .init(id: draft.illustrator, name: "Aster"))
+    #expect(review.differences.map(\.proposed) == ["Fern Press", "Aster"])
+  }
+
+  @Test
+  func reviewingAPageCountKeepsUnrelatedChangesFromAnotherDevice() throws {
+    var original = ColoringBookDraft(book: makeBook())
+    original.tags = ["removed"]
+    var draft = original
+    draft.totalPages = 48
+    draft.tags = ["added"]
+    let latest = makeBook(
+      title: "Forest at Night", totalPages: 42,
+      expand: ColoringBookExpand(
+        publisher: nil, illustrator: nil,
+        bookTags: ["removed", "shared"].map {
+          ColoringBookTagRecord(id: "link-\($0)", expand: .init(tag: TagRecord(id: $0, name: $0)))
+        }))
+
+    let review = BookDraftReview(original: original, draft: draft, latest: latest, accountItems: [])
+    #expect(review.proposal.title == "Forest at Night")
+    #expect(review.proposal.tags == ["added", "shared"])
+    let pages = try #require(review.differences.first { $0.label == "Pages" })
+    #expect(pages.saved == "42")
+    #expect(pages.proposed == "48")
+    let patch = ColoringBookWrite.make(
+      userID: latest.user, baseline: ColoringBookDraft(book: latest),
+      draft: review.proposal, isCreate: false)
+    #expect(try encodedObject(patch) as? [String: Int] == ["total_pages": 48])
+  }
+
   @Test
   func bookDraftRequiresTitleAndAtLeastOnePage() {
     var draft = ColoringBookDraft()
@@ -317,6 +357,19 @@ struct ColoringEditorTests {
     #expect(saved.publicationYear == 0)
     #expect(saved.dateReceived == "")
     #expect(try await store.pendingOperations(scope: scope).count == 1)
+  }
+
+  @Test
+  func pageDateEditsSendOnlyChangedDaysAndLetTheFinishDateSetStatus() throws {
+    let initial = ColoringPageDraft(page: makePage(revealedSubject: " Fox "))
+    let finished = ColoringPageDraft(page: makePage(
+      status: "on_hold", revealedSubject: " Fox ", completedAt: "2026-02-03 00:00:00.000Z"))
+    let finish = try encodedObject(ColoringPageWrite.make(baseline: initial, draft: finished))
+    #expect(finish as? [String: String] == ["completed_at": "2026-02-03"])
+
+    let undated = ColoringPageDraft(page: makePage(status: "on_hold", revealedSubject: " Fox ", startedAt: nil))
+    let clear = try encodedObject(ColoringPageWrite.make(baseline: finished, draft: undated))
+    #expect(clear as? [String: String] == ["started_at": "", "completed_at": ""])
   }
 
   @Test

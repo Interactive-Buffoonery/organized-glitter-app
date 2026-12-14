@@ -14,7 +14,8 @@ enum ArtworkThumb {
       let index = items.firstIndex(where: { $0.name == "thumb" }),
       items[index].value == gallery || items[index].value == journal
     else { return [] }
-    return ["320x420", "160x160"].compactMap { size in
+    let sizes = items[index].value == journal ? [gallery, "320x420", "160x160"] : ["320x420", "160x160"]
+    return sizes.compactMap { size in
       items[index].value = size
       components.queryItems = items
       return components.url

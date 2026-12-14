@@ -3,16 +3,19 @@ import SwiftUI
 import UIKit
 
 struct ColoringPageDetailView: View {
+  @Environment(FormDrawer.self) private var formDrawer
   @Environment(\.connectionAvailable) private var connectionAvailable
   @Environment(\.protectedFiles) private var protectedFiles
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.theme) private var theme
 
   let page: ColoringPageRecord
   let model: LibraryItemDetailModel
+  let onEdit: () -> Void
   @Binding var logEditor: LibraryItemDetailModel?
   @Binding var showingMediumPicker: Bool
+  let fromBook: Bool
+  let turnPage: (ColoringPageRecord) -> Void
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
   @State private var colorKeys: ColorKeysModel
@@ -21,14 +24,19 @@ struct ColoringPageDetailView: View {
   @State private var mediumPicker: MediumPickerModel
 
   init(
-    page: ColoringPageRecord, model: LibraryItemDetailModel, logEditor: Binding<LibraryItemDetailModel?>,
+    page: ColoringPageRecord, model: LibraryItemDetailModel, onEdit: @escaping () -> Void,
+    logEditor: Binding<LibraryItemDetailModel?>,
     showingMediumPicker: Binding<Bool>,
+    fromBook: Bool, turnPage: @escaping (ColoringPageRecord) -> Void,
     onCollectionChanged: @escaping @MainActor @Sendable () async -> Void
   ) {
     self.page = page
     self.model = model
+    self.onEdit = onEdit
     _logEditor = logEditor
     _showingMediumPicker = showingMediumPicker
+    self.fromBook = fromBook
+    self.turnPage = turnPage
     self.onCollectionChanged = onCollectionChanged
     _colorKeys = State(initialValue: ColorKeysModel(library: model.library, pageID: page.id))
     _colorReference = State(initialValue: ColorReferenceModel(library: model.library, pageID: page.id))
@@ -64,23 +72,11 @@ struct ColoringPageDetailView: View {
   }
 
   var body: some View {
-    let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
-    let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
-    let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
+    let toolsFollowPicker = showingMediumPicker || (mystery.isMystery && !mystery.isRevealed)
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 18) {
-          CoverArtwork(
-            item: .page(page),
-            url: protectedFiles?.artworkURL(for: .page(page), thumb: ArtworkThumb.gallery),
-            maxPixelDimension: 1_200,
-            loadedAccessibilityLabel: "Page artwork"
-          )
-          .frame(maxWidth: .infinity, maxHeight: heroHeight)
-          .photoViewer(opening: coverPhoto, library: model.library, surface: .coloringPageCover)
-          .accessibilityIdentifier("detail.hero")
-
-          VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 18) {
+          DetailHeader(model: model, photo: coverPhoto, surface: .coloringPageCover, artworkLabel: "Page artwork") {
             if mystery.isMystery {
               mysteryTitle
                 .accessibilityAddTraits(.isHeader)
@@ -96,29 +92,47 @@ struct ColoringPageDetailView: View {
                 value: page.revealedSubject ?? "",
                 placeholder: "Page \(page.pageNumber)",
                 field: "revealed_subject",
-                label: "Revealed subject",
+                label: "Page subject",
                 allowsEmpty: true,
                 model: model,
                 onCollectionChanged: onCollectionChanged)
                 .disabled(hasMediumRecovery)
             }
-            Text(subtitle)
-              .accessibilityIdentifier("detail.page.subtitle")
-              .font(.karla(.body))
-              .foregroundStyle(theme.pageSecondaryForeground)
+            bookNavigation
+            DetailShortcuts(hasArtwork: !page.photos.isEmpty) {
+              DetailStatusMenu<PageStatus>(
+                current: page.status, model: model, onCollectionChanged: onCollectionChanged)
+                .disabled(hasMediumRecovery)
+            } photos: {
+              if !page.photos.isEmpty {
+                Button {
+                  proxy.scrollTo("page-photo-gallery", anchor: .top)
+                } label: {
+                  Label(page.photos.count == 1 ? "1 photo" : "\(page.photos.count) photos", systemImage: "photo.stack")
+                    .font(.karla(.subheadline).weight(.semibold))
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.pageAction)
+                .accessibilityIdentifier("detail.page.showPhotos")
+              }
+            }
+          } tools: {
+            pageDates
+            if !toolsFollowPicker { pageTools }
           }
-
-          DetailStatusMenu<PageStatus>(
-            current: page.status, model: model, onCollectionChanged: onCollectionChanged)
-            .disabled(hasMediumRecovery)
+          if let undo = model.pageStatusUndo {
+            PageStatusUndoButton(
+              pageNumber: page.pageNumber, model: model, undo: undo, onCollectionChanged: onCollectionChanged)
+              .disabled(hasMediumRecovery)
+          }
           DetailStatusRecovery(model: model, onCollectionChanged: onCollectionChanged)
 
           if mystery.isMystery && !mystery.isRevealed {
             VStack(alignment: .leading, spacing: 12) {
               Label("Still a mystery", systemImage: "questionmark.square.dashed")
                 .font(.karla(.headline))
-              Text("What did it turn out to be?")
-                .fixedSize(horizontal: false, vertical: true)
               Button("Reveal") {
                 editingReveal = false
                 showingRevealAlert = true
@@ -136,37 +150,12 @@ struct ColoringPageDetailView: View {
           if showingMediumPicker {
             MediumPickerInline(picker: mediumPicker) { showingMediumPicker = false }
               .id("coloring-page-mediums")
-          } else {
-            VStack(alignment: .leading, spacing: 12) {
-              Label("Coloring mediums", systemImage: "pencil.tip")
-                .font(.karla(.headline))
-              Text(MediumNames.summary(ids: page.selectedMediumIDs, options: page.expand?.mediums ?? []))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("detail.page.mediumNames")
-              Button(hasMediumRecovery ? "Review coloring medium save" : page.selectedMediumIDs.isEmpty ? "Add coloring mediums" : "Edit coloring mediums") {
-                showingMediumPicker = true
-              }
-              .buttonStyle(.bordered)
-              .disabled((!connectionAvailable && !hasMediumRecovery) || model.isMutating || model.unresolvedWriteState != nil
-                || pendingPhoto != nil || isPreparingPhoto)
-              .accessibilityIdentifier("detail.page.mediums")
-              if !hasMediumRecovery { NeedsConnectionHint() }
-            }
           }
-
-          ColoringPageColorsSummary(keys: colorKeys, reference: colorReference) { showsColors = true }
+          if toolsFollowPicker { pageTools }
 
           VStack(alignment: .leading, spacing: 12) {
             photoHeader
-
-            if photos.isEmpty {
-              ContentUnavailableView(
-                "No page photos",
-                systemImage: "photo.on.rectangle",
-                description: Text("Add the first photo of this page.")
-              )
-              .frame(maxWidth: .infinity)
-            } else {
+            if !photos.isEmpty {
               DetailPhotoGallery(photos: photos, actions: galleryPhotoActions)
             }
 
@@ -286,41 +275,14 @@ struct ColoringPageDetailView: View {
               }
             }
           }
+          .detailSectionBreak()
+          .id("page-photo-gallery")
 
           ProgressNotesSection(
             model: model, onCollectionChanged: onCollectionChanged,
             logEditor: $logEditor,
             onReveal: { proxy.scrollTo($0, anchor: .center) })
-
-          VStack(alignment: .leading, spacing: 12) {
-            Text("Page details")
-              .font(.karla(.title3).weight(.semibold))
-              .foregroundStyle(theme.foreground)
-              .accessibilityAddTraits(.isHeader)
-            DetailMetadataCard {
-              DetailDateRow(
-                label: "Started",
-                value: page.startedAt,
-                isDisabled: model.isMutating || model.unresolvedWriteState != nil || hasMediumRecovery,
-                maximumDate: min(completedDate ?? today, today)
-              ) { date in
-                saveDetailChange(
-                  { await model.setDate("started_at", to: date) },
-                  onCollectionChanged: onCollectionChanged)
-              }
-              DetailDateRow(
-                label: "Completed",
-                value: page.completedAt,
-                isDisabled: model.isMutating || model.unresolvedWriteState != nil || hasMediumRecovery,
-                minimumDate: startedDate,
-                maximumDate: today
-              ) { date in
-                saveDetailChange(
-                  { await model.setDate("completed_at", to: date) },
-                  onCollectionChanged: onCollectionChanged)
-              }
-            }
-          }
+            .detailSectionBreak()
 
           DetailLoadError(model: model)
         }
@@ -380,9 +342,91 @@ struct ColoringPageDetailView: View {
     }
   }
 
+  @ViewBuilder
+  private var bookNavigation: some View {
+    if let location = model.pageLocation {
+      let layout = dynamicTypeSize >= .xxLarge
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+        : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+      layout {
+        if fromBook {
+          bookLabel(location.book)
+        } else {
+          NavigationLink {
+            LibraryItemDetailDestination(
+              item: .book(location.book), library: model.library, logEditor: $logEditor,
+              onCollectionChanged: onCollectionChanged,
+              onEditPageCount: { book in
+                formDrawer.presentPageCountEditor(book: book, library: model.library)
+              })
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: "book")
+              bookLabel(location.book)
+            }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(theme.pageAction)
+          .accessibilityHint("Opens this coloring book")
+          .accessibilityIdentifier("detail.page.book")
+        }
+        if location.previous != nil || location.next != nil {
+          HStack(spacing: 4) {
+            turnButton(location.previous, forward: false)
+            turnButton(location.next, forward: true)
+          }
+        }
+      }
+      .disabledWhileFormPresented(formDrawer, or: revealControlsDisabled || showingMediumPicker
+        || model.isEditingTitle || !model.editingNoteIDs.isEmpty || selectedItem != nil
+        || logEditor != nil || model.errorMessage != nil)
+    } else {
+      Text(subtitle)
+        .accessibilityIdentifier("detail.page.subtitle")
+    }
+  }
+
+  private func bookLabel(_ book: ColoringBookRecord) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(subtitle)
+        .accessibilityIdentifier("detail.page.subtitle")
+      if let illustrator = book.expand?.illustrator?.name.nonEmpty {
+        Text(illustrator)
+      }
+    }
+    .multilineTextAlignment(.leading)
+    .fixedSize(horizontal: false, vertical: true)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func turnButton(_ target: ColoringPageRecord?, forward: Bool) -> some View {
+    let title = forward ? "Next page" : "Previous page"
+    return Button {
+      guard let target else { return }
+      turnPage(target)
+      AccessibilityNotification.Announcement("Page \(target.pageNumber)").post()
+    } label: {
+      Image(systemName: forward ? "chevron.forward" : "chevron.backward")
+        .font(.karla(.body).weight(.semibold))
+        .frame(width: 44, height: 44)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(theme.pageAction)
+    .disabled(target == nil)
+    .accessibilityLabel(target.map { "\(title), page \($0.pageNumber)" } ?? title)
+    .accessibilityIdentifier(forward ? "detail.page.next" : "detail.page.previous")
+  }
+
   private var subtitle: String {
-    let bookTitle = page.expand?.book?.title ?? "Coloring book"
-    return mystery.isRevealed ? "\(bookTitle) · Page \(page.pageNumber)" : bookTitle
+    let book = model.pageLocation?.book
+    let title = book?.title ?? page.expand?.book?.title ?? "Coloring book"
+    if !mystery.isMystery, let count = book?.totalPages, count >= page.pageNumber {
+      return "\(title) · \(page.pageNumber) of \(count)"
+    }
+    return mystery.isRevealed ? "\(title) · Page \(page.pageNumber)" : title
   }
 
   @ViewBuilder
@@ -505,6 +549,68 @@ struct ColoringPageDetailView: View {
     )
   }
 
+  @ViewBuilder private var pageDates: some View {
+    let status = PageStatus(rawValue: page.status)
+    let startedDate = page.startedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let completedDate = page.completedAt.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
+    let today = DetailDateOnly.pickerToday(in: model.library.dateTimeZone)
+    if startedDate != nil || completedDate != nil || status == .completed || status == .inProgress || status == .onHold {
+      DetailDateRow(
+        label: "Started",
+        value: page.startedAt, today: today,
+        isDisabled: model.isMutating || model.unresolvedWriteState != nil || hasMediumRecovery,
+        maximumDate: min(completedDate ?? today, today)
+      ) { date in
+        saveDetailChange(
+          { await model.setDate("started_at", to: date) },
+          onCollectionChanged: onCollectionChanged)
+      }
+    }
+    if completedDate != nil || status == .completed {
+      DetailDateRow(
+        label: "Completed",
+        value: page.completedAt, today: today,
+        isDisabled: model.isMutating || model.unresolvedWriteState != nil || hasMediumRecovery,
+        minimumDate: startedDate,
+        maximumDate: today
+      ) { date in
+        saveDetailChange(
+          { await model.setDate("completed_at", to: date) },
+          onCollectionChanged: onCollectionChanged)
+      }
+    }
+  }
+
+  private var pageTools: some View {
+    DetailAboutSection(item: "page", isDisabled: model.isMutating || hasMediumRecovery, edit: onEdit) {
+      if !showingMediumPicker {
+        mediumSummary
+        Divider()
+      }
+      ColoringPageColorsSummary(keys: colorKeys, reference: colorReference) { showsColors = true }
+        .padding(.vertical, 6)
+    }
+  }
+
+  private var mediumSummary: some View {
+    let isEmpty = page.selectedMediumIDs.isEmpty
+    let action = hasMediumRecovery ? "Review" : isEmpty ? "Add" : "Choose"
+    return VStack(alignment: .leading, spacing: 4) {
+      PageToolRow(title: "Coloring mediums", icon: "pencil.tip", action: action, identifier: "detail.page.mediums") {
+        showingMediumPicker = true
+      }
+      .disabled((!connectionAvailable && !hasMediumRecovery) || model.isMutating
+        || model.unresolvedWriteState != nil || pendingPhoto != nil || isPreparingPhoto)
+      Text(MediumNames.summary(ids: page.selectedMediumIDs, options: page.expand?.mediums ?? []))
+        .font(.karla(.subheadline))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("detail.page.mediumNames")
+      if !hasMediumRecovery { NeedsConnectionHint() }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.vertical, 6)
+  }
+
   private var photoHeader: some View {
     let layout =
       dynamicTypeSize.isAccessibilitySize
@@ -521,17 +627,21 @@ struct ColoringPageDetailView: View {
       if pendingPhoto == nil {
         VStack(alignment: .trailing, spacing: 2) {
           PhotosPicker(selection: $selectedItem, matching: .images) {
-            Label("Add photo", systemImage: "plus")
+            Label("Add photo", systemImage: "plus.circle")
               .frame(minHeight: 44)
               .contentShape(.rect)
           }
-          .buttonStyle(.bordered)
+          .buttonStyle(.plain)
+          .font(.karla(.subheadline).weight(.semibold))
+          .foregroundStyle(theme.pageAction)
           .disabled(isPreparingPhoto || model.isMutating || model.unresolvedWriteState != nil || !connectionAvailable || hasMediumRecovery)
           .accessibilityIdentifier("detail.page.addPhoto")
           if UIImagePickerController.isSourceTypeAvailable(.camera) {
             Button("Take Photo", systemImage: "camera") { isTakingPhoto = true }
               .frame(minHeight: 44)
-              .buttonStyle(.bordered)
+              .buttonStyle(.plain)
+              .font(.karla(.subheadline).weight(.semibold))
+              .foregroundStyle(theme.pageAction)
               .accessibilityLabel("Take page photo")
               .disabled(isPreparingPhoto || model.isMutating || model.unresolvedWriteState != nil || !connectionAvailable || hasMediumRecovery)
           }
@@ -539,10 +649,6 @@ struct ColoringPageDetailView: View {
         }
       }
     }
-  }
-
-  private var heroHeight: CGFloat {
-    horizontalSizeClass == .regular ? 360 : 250
   }
 
   private var pagePhotoSubjectSuffix: String {
@@ -612,5 +718,29 @@ struct ColoringPageDetailView: View {
     } else {
       model.clearPhotoError()
     }
+  }
+}
+
+struct PageStatusUndoButton: View {
+  @Environment(\.theme) private var theme
+  let pageNumber: Int
+  let model: LibraryItemDetailModel
+  let undo: PageStatusUndo
+  let onCollectionChanged: @MainActor @Sendable () async -> Void
+
+  var body: some View {
+    Button {
+      Task {
+        if await model.undoPageStatus(undo) { await onCollectionChanged() }
+      }
+    } label: {
+      Label("Undo page \(pageNumber) status change", systemImage: "arrow.uturn.backward")
+        .font(.karla(.subheadline).weight(.semibold))
+        .frame(minHeight: 44)
+    }
+    .foregroundStyle(theme.pageAction)
+    .disabled(model.isMutating || model.unresolvedWriteState != nil)
+    .accessibilityHint("Restore \(undo.previousStatus.label)")
+    .accessibilityIdentifier("detail.page.undoStatus")
   }
 }

@@ -1,14 +1,19 @@
 # ADR 0001: Retain the native palette and backgrounds
 
-Status: Accepted by Sarah; dark palette and bloom superseded on 2026-09-27
+Status: Historical. The [current design rules](../../../DESIGN.md) supersede
+the color choices below. Keep the shared `Theme.themedBackground` entry point.
+
+This decision records the backgrounds used during the original rebuild.
+The app now supports a separate background choice in Account. See
+[the native palette notes](../design.md#variants) for the current options
+and the planned update.
 
 ## Dark theme update (2026-09-27)
 
 Sarah requested matching the web app's improved dark colors and gradients.
-The dark palette and circular bloom below are historical. Current dark values
-and elliptical geometry follow the web theme and are recorded in
-[the design system](../design.md#page-background). Light appearance and the
-shared `Theme.themedBackground` entry point remain unchanged.
+The dark theme switched from a circular glow to an ellipse. This change
+kept the light appearance and the shared background code. See the
+[native background values](../design.md#page-background).
 
 ## Context
 
@@ -18,7 +23,7 @@ work. Sarah clarified that these native colors and backgrounds are the ones
 to retain. This supersedes the earlier conversation decision to adopt the
 D studio's deeper diagonal gradient.
 
-## Decision
+## Original decision
 
 Keep the current native light and dark palettes in `Theme+Flavors.swift`.
 
@@ -36,7 +41,7 @@ D's layout, action hierarchy, and form refinements can be adopted while
 preserving this palette. This decision does not require retaining the old
 sticker outlines, shadows, or layout.
 
-## Consequences
+## Consequences at the time
 
 Preserve the existing theme work during cleanup. Retain the test covering
 the native dark glow. Check both appearances, readable contrast, and

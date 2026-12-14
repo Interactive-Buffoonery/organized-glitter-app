@@ -29,7 +29,7 @@ struct DiamondProjectDraft: Equatable {
     totalDiamonds = Self.numberText(project?.totalDiamonds)
     colorCount = Self.numberText(project?.colorCount)
     sourceURL = project?.sourceURL ?? ""
-    generalNotes = project?.generalNotes?.projectNoteSource ?? ""
+    generalNotes = project?.generalNotes?.editableNoteSource ?? ""
     title = project?.title ?? ""
     status = project?.status ?? "wishlist"
     datePurchased = project?.datePurchased.flatMap { DetailDateOnly.date($0, timeZone: .gmt) }
@@ -80,6 +80,13 @@ struct DiamondProjectDraft: Equatable {
     return candidate
   }
 
+  static func websiteLink(_ address: String) -> URL? {
+    guard let address = normalizedSourceURL(address)?.nonEmpty,
+      let url = URL(string: address), url.user == nil, url.password == nil
+    else { return nil }
+    return url
+  }
+
   var sourceValidationMessage: String? {
     Self.normalizedSourceURL(sourceURL) == nil ? "Enter a valid http or https link, or leave it empty." : nil
   }
@@ -108,6 +115,7 @@ struct DiamondProjectEditor: View {
   let project: DiamondProjectRecord?
   let onLibraryRefresh: () async -> Void
   let onSaved: (DiamondProjectRecord) -> Void
+  private let notesFirst: Bool
 
   private let baseline: DiamondProjectDraft
 
@@ -123,8 +131,7 @@ struct DiamondProjectEditor: View {
   @State private var confirmsReplacement = false
   @State private var managesAlbum = false
   @State private var keepsRemovedCover = false
-  @State private var triedTagIDs: Set<String> = []
-  @State private var confirmedTagIDs: Set<String>
+  @State private var tagEdits: TagEdits
   @State private var savedRecord: DiamondProjectRecord?
   @State private var savedDraft: DiamondProjectDraft?
   @State private var isSaving = false
@@ -133,17 +140,25 @@ struct DiamondProjectEditor: View {
   init(
     library: LibrarySession,
     project: DiamondProjectRecord? = nil,
+    notesFirst: Bool = false,
     onLibraryRefresh: @escaping () async -> Void = {},
     onSaved: @escaping (DiamondProjectRecord) -> Void
   ) {
     self.library = library
     self.project = project
     self.onLibraryRefresh = onLibraryRefresh
+    self.notesFirst = notesFirst
     self.onSaved = onSaved
     let initialDraft = DiamondProjectDraft(project: project)
     baseline = initialDraft
     _draft = State(initialValue: initialDraft)
-    _confirmedTagIDs = State(initialValue: initialDraft.tagIDs)
+    _tagEdits = State(initialValue: TagEdits(initialDraft.tagIDs))
+  }
+
+  private var hasUnsavedChanges: Bool {
+    var saved = savedDraft ?? baseline
+    saved.tagIDs = draft.tagIDs
+    return draft != saved || tagEdits.hasChanges(draft.tagIDs) || coverChange != .unchanged || preparingCover
   }
 
   private var currentCoverURL: URL? {
@@ -164,10 +179,18 @@ struct DiamondProjectEditor: View {
     }
   }
 
+  private var notesSection: some View {
+    Section("Notes about this kit") {
+      FormattedNoteField(title: "Notes", text: $draft.generalNotes, identifier: "editor.notes")
+    }
+  }
+
   var body: some View {
     NavigationStack {
       Form {
         Group {
+          if notesFirst { notesSection }
+
           CoverImageSection(
             currentCoverURL: currentCoverURL,
             placeholderSystemImage: "photo",
@@ -241,9 +264,7 @@ struct DiamondProjectEditor: View {
             started: $draft.dateStarted, completed: $draft.dateCompleted,
             today: DetailDateOnly.pickerToday(in: library.dateTimeZone))
 
-          Section("Notes") {
-            FormattedNoteField(title: "General notes", text: $draft.generalNotes)
-          }
+          if !notesFirst { notesSection }
 
           if project == nil || draft.tagIDs != baseline.tagIDs || coverChange != .unchanged {
             Section { NeedsConnectionHint() }
@@ -290,14 +311,8 @@ struct DiamondProjectEditor: View {
       .themedScrollBackground()
       .navigationTitle(project == nil ? "New Project" : "Edit Project")
       .navigationBarTitleDisplayMode(.inline)
-      .interactiveDismissDisabled(isSaving)
+      .editorCancellation(hasChanges: hasUnsavedChanges, isSaving: isSaving, dismiss: dismiss)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") {
-            dismiss()
-          }
-          .disabled(isSaving)
-        }
         ToolbarItem(placement: .confirmationAction) {
           Button("Save") {
             Task { await save() }
@@ -354,15 +369,8 @@ struct DiamondProjectEditor: View {
       draft.status = saved.status
       savedDraft = draft
       do {
-        if submittedDraft.tagIDs != confirmedTagIDs {
-          let submittedTags = submittedDraft.tagIDs
-          let previousTags = baseline.tagIDs.union(triedTagIDs)
-          triedTagIDs.formUnion(submittedTags)
-          try await TagLinks.sync(
-            kind: .diamondTag, recordID: saved.id,
-            from: previousTags, to: submittedTags, library: library)
-          confirmedTagIDs = submittedTags
-        }
+        try await tagEdits.save(
+          submittedDraft.tagIDs, kind: .diamondTag, recordID: saved.id, library: library)
       } catch APIError.cancelled {
         return
       } catch is CancellationError {

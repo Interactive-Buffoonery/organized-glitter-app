@@ -1,4 +1,32 @@
 import Foundation
+import Observation
+
+/// Remember the tags this editor tried to change until every join write succeeds.
+/// A retry may also need to undo part of the previous attempt.
+@MainActor
+@Observable
+final class TagEdits {
+  private var confirmed: Set<String>
+  private var attempted = Set<String>()
+
+  init(_ confirmed: Set<String>) {
+    self.confirmed = confirmed
+  }
+
+  func hasChanges(_ selection: Set<String>) -> Bool {
+    selection != confirmed || !attempted.isEmpty
+  }
+
+  func save(_ selection: Set<String>, kind: ListKind, recordID: String, library: LibrarySession) async throws {
+    attempted.formUnion(selection.symmetricDifference(confirmed))
+    guard !attempted.isEmpty else { return }
+    try await TagLinks.sync(
+      kind: kind, recordID: recordID, from: attempted,
+      to: selection.intersection(attempted), library: library)
+    confirmed = selection
+    attempted.removeAll()
+  }
+}
 
 /// Tag links are join records, so changes are online-only. The session
 /// refreshes the library after each write.

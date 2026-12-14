@@ -95,6 +95,43 @@ struct LocalPendingOperation: Codable, Sendable {
   let patch: [String: LocalJSONValue]
 }
 
+/// Only a fresh mobile receipt tells us which completion date belonged to this edit.
+/// A replay can contain another device’s more recent page.
+struct PageStatusUndo: Sendable, Equatable {
+  let operationID: UUID
+  let pageID: String
+  let updated: String
+  let previousStatus: PageStatus
+  let patch: [String: String]
+
+  init?(operation: LocalPendingOperation, record: LibraryItem) {
+    guard case .page(let page) = record, operation.key == record.localRecordKey,
+      !page.updated.isEmpty, operation.patch == ["status": .string(page.status)],
+      case .string(let oldStatus) = operation.base["status"], oldStatus != page.status,
+      let previousStatus = PageStatus(rawValue: oldStatus),
+      let oldDate = operation.base["completed_at"]
+    else { return nil }
+    var inverse = ["status": oldStatus]
+    switch oldDate {
+    case .null, .string(""):
+      if page.completedAt?.nonEmpty != nil {
+        guard page.status == PageStatus.completed.rawValue else { return nil }
+        inverse["completed_at"] = ""
+      } else if previousStatus == .completed {
+        // A legacy completion might never have had a date. Keep it that way.
+        inverse["completed_at"] = ""
+      }
+    case .string(let date) where date == page.completedAt: break
+    default: return nil
+    }
+    operationID = operation.id
+    pageID = page.id
+    updated = page.updated
+    self.previousStatus = previousStatus
+    patch = inverse
+  }
+}
+
 struct LocalConflictChange: Sendable {
   let field: String
   let local: LocalJSONValue

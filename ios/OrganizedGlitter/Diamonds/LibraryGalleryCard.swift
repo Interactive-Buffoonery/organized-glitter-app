@@ -8,6 +8,7 @@ struct LibraryGalleryCard: View {
   let imageURL: URL?
   var mode: LibraryViewMode = .covers
   var sortField: LibrarySort.Field?
+  var timeZone: TimeZone = .current
   /// Shelves and status filters already name the status.
   var showsStatus = true
   var hidesMysteryAnswer = false
@@ -18,7 +19,8 @@ struct LibraryGalleryCard: View {
   }
 
   var body: some View {
-    let metadata = LibraryItemMetadata(item: item, mode: mode, sortField: sortField)
+    let metadata = LibraryItemMetadata(item: item, mode: mode, sortField: sortField, timeZone: timeZone)
+    let dateLabel = dateLabel(metadata)
     Group {
       if mode == .list {
         if dynamicTypeSize.isAccessibilitySize {
@@ -36,16 +38,19 @@ struct LibraryGalleryCard: View {
         VStack(alignment: .leading, spacing: mode == .compact ? 4 : 8) {
           artwork
             .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 420 : .infinity)
-          Text(displayTitle)
-            .font(.karla(mode == .compact ? .caption : .headline).weight(.semibold))
-          if mode == .covers {
-            metadataText(metadata.maker)
-            if sortField == .purchase { metadataText(metadata.lifecycle) }
-            if !metadata.specifications.isEmpty {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(displayTitle)
+              .font(.karla(mode == .compact ? .footnote : .headline).weight(.semibold))
+            if mode == .covers {
+              metadataText(metadata.maker)
+              if case .book(let book) = item {
+                ProgressView(value: Double(max(0, min(book.completedPages ?? 0, book.totalPages))),
+                  total: Double(max(1, book.totalPages)))
+                  .tint(theme.pageAction)
+                  .padding(.top, 4)
+              }
               metadataText(metadata.specifications)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(theme.card, in: .rect(cornerRadius: Theme.Radius.medium))
+              metadataText(dateLabel)
             }
           }
           if showsStatus {
@@ -65,7 +70,14 @@ struct LibraryGalleryCard: View {
     .accessibilityLabel(hidesMysteryAnswer
       ? [displayTitle, "Mystery", metadata.maker, metadata.specifications, item.statusLabel]
         .filter { !$0.isEmpty }.joined(separator: ", ")
-      : metadata.accessibilityLabel(for: item))
+      : metadata.accessibilityLabel(for: item, dateLabel: dateLabel))
+  }
+
+  private func dateLabel(_ metadata: LibraryItemMetadata) -> String {
+    guard mode == .covers, case .diamond(let project) = item,
+      sortField?.missingDateLabel == nil, sortField != .added
+    else { return metadata.lifecycle }
+    return LibraryItemMetadata.coverDate(for: project, timeZone: timeZone)
   }
 
   @ViewBuilder
@@ -99,7 +111,7 @@ struct LibraryGalleryCard: View {
   private func metadataText(_ value: String) -> some View {
     if !value.isEmpty {
       Text(value)
-        .font(.karla(.caption))
+        .font(.karla(mode == .compact ? .caption : .footnote))
         .foregroundStyle(theme.pageSecondaryForeground)
         .fixedSize(horizontal: false, vertical: true)
     }

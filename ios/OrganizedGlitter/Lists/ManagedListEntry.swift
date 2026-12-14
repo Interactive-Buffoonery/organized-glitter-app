@@ -7,9 +7,11 @@ struct ManagedListEntry: Decodable, Identifiable, Sendable {
   var brand: String? = nil
   var colorCount: Int? = nil
   var notes: String? = nil
+  var color: String? = nil
+  var created: String? = nil
 
   enum CodingKeys: String, CodingKey {
-    case id, name, type, brand, notes
+    case id, name, type, brand, notes, color, created
     case colorCount = "color_count"
   }
 
@@ -27,6 +29,42 @@ struct ManagedListEntry: Decodable, Identifiable, Sendable {
       }
     }
     return counts
+  }
+}
+
+extension ListKind {
+  func usageCounts(in items: [LibraryItem], userID: String) -> [String: Int]? {
+    if self == .medium { return nil }
+    if self == .artist { return ManagedListEntry.artistCounts(in: items, userID: userID) }
+    var counts: [String: Int] = [:]
+    func count(_ id: String?) {
+      if let id, !id.isEmpty { counts[id, default: 0] += 1 }
+    }
+    for item in items {
+      switch item {
+      case .diamond(let project) where project.user == userID:
+        if self == .company { count(project.company) }
+        if self == .diamondTag { Set(project.tags.map(\.id)).forEach { count($0) } }
+      case .book(let book) where book.user == userID:
+        if self == .publisher { count(book.publisher) }
+        if self == .illustrator { count(book.illustrator) }
+        if self == .coloringTag { Set(book.tags.map(\.id)).forEach { count($0) } }
+      default: continue
+      }
+    }
+    return counts
+  }
+
+  func libraryRequest(for id: String) -> LibraryRequest? {
+    switch self {
+    case .artist: LibraryRequest(artistID: id)
+    case .company: LibraryRequest(section: .diamonds, filters: LibraryFilters(companyID: id))
+    case .diamondTag: LibraryRequest(section: .diamonds, filters: LibraryFilters(tagIDs: [id]))
+    case .publisher: LibraryRequest(section: .books, filters: LibraryFilters(publisherIDs: [id]))
+    case .illustrator: LibraryRequest(section: .books, filters: LibraryFilters(illustratorIDs: [id]))
+    case .coloringTag: LibraryRequest(section: .books, filters: LibraryFilters(tagIDs: [id]))
+    case .medium: nil
+    }
   }
 }
 

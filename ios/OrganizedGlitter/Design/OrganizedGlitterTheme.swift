@@ -162,22 +162,167 @@ final class FormDrawer {
 
 }
 
+private struct EditorCancellation: ViewModifier {
+  let hasChanges: Bool
+  let isSaving: Bool
+  let dismiss: DismissAction
+  @State private var confirmingDiscard = false
+
+  func body(content: Content) -> some View {
+    content
+      .interactiveDismissDisabled(isSaving || hasChanges)
+      .background {
+        EditorDismissAttempt(onEscape: requestDismissal) {
+          if hasChanges && !isSaving { confirmingDiscard = true }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+      }
+      .accessibilityAction(.escape, requestDismissal)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel", action: requestDismissal)
+            .disabled(isSaving)
+        }
+      }
+      .alert("Discard unsaved changes?", isPresented: $confirmingDiscard) {
+        Button("Keep editing", role: .cancel) {}
+        Button("Discard changes", role: .destructive) {
+          if !isSaving { dismiss() }
+        }
+      }
+  }
+
+  private func requestDismissal() {
+    guard !isSaving else { return }
+    if hasChanges { confirmingDiscard = true }
+    else { dismiss() }
+  }
+}
+
+/// Compact inspectors are sheets. SwiftUI blocks a swipe but only UIKit reports the attempt.
+private struct EditorDismissAttempt: UIViewControllerRepresentable {
+  let onEscape: @MainActor () -> Void
+  let onAttempt: @MainActor () -> Void
+
+  func makeUIViewController(context: Context) -> Observer { Observer() }
+
+  func updateUIViewController(_ observer: Observer, context: Context) {
+    observer.onEscape = onEscape
+    observer.listener.onAttempt = onAttempt
+    observer.observeSheet()
+  }
+
+  static func dismantleUIViewController(_ observer: Observer, coordinator: ()) {
+    observer.stopObservingEscape()
+    observer.stopObserving()
+  }
+
+  final class Observer: UIViewController {
+    let listener = Listener()
+    var onEscape: @MainActor () -> Void = {}
+    private weak var escapeHost: UIView?
+    private weak var sheet: UISheetPresentationController?
+
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      observeSheet()
+      observeEscape()
+    }
+
+    // An escape from a UIKit text field can bypass the SwiftUI form's escape action.
+    private func observeEscape() {
+      guard let editor = parent?.viewIfLoaded, editor !== escapeHost,
+        editor !== editor.window?.rootViewController?.viewIfLoaded
+      else { return }
+      stopObservingEscape()
+      // On iOS 26 the hosting view can expose the setter without the getter.
+      guard editor.responds(to: NSSelectorFromString("setAccessibilityPerformEscapeBlock:")) else { return }
+      if editor.responds(to: NSSelectorFromString("accessibilityPerformEscapeBlock")),
+        editor.accessibilityPerformEscapeBlock != nil { return }
+      escapeHost = editor
+      editor.accessibilityPerformEscapeBlock = { [weak self] in
+        guard let self, viewIfLoaded?.window != nil, presentedViewController == nil else { return false }
+        onEscape()
+        return true
+      }
+    }
+
+    func stopObservingEscape() {
+      escapeHost?.accessibilityPerformEscapeBlock = nil
+      escapeHost = nil
+    }
+
+    func observeSheet() {
+      guard viewIfLoaded?.window != nil else { return }
+      var host: UIViewController = self
+      while let parent = host.parent { host = parent }
+      guard host.presentingViewController != nil, let presentation = host.sheetPresentationController else {
+        stopObserving()
+        return
+      }
+      guard presentation.delegate !== listener else { return }
+      stopObserving()
+      sheet = presentation
+      listener.original = presentation.delegate
+      presentation.delegate = listener
+    }
+
+    func stopObserving() {
+      if sheet?.delegate === listener { sheet?.delegate = listener.original }
+      sheet = nil
+      listener.original = nil
+    }
+  }
+
+  // Keep SwiftUI in charge of adaptation, detents and completed dismissals.
+  nonisolated final class Listener: NSObject, UISheetPresentationControllerDelegate {
+    weak var original: (any UISheetPresentationControllerDelegate)?
+    @MainActor var onAttempt: () -> Void = {}
+
+    override func responds(to selector: Selector!) -> Bool {
+      super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+      original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+    }
+
+    @MainActor func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
+      original?.presentationControllerDidAttemptToDismiss?(presentationController)
+      onAttempt()
+    }
+  }
+}
+
 extension View {
+  func editorCancellation(hasChanges: Bool, isSaving: Bool, dismiss: DismissAction) -> some View {
+    modifier(EditorCancellation(hasChanges: hasChanges, isSaving: isSaving, dismiss: dismiss))
+  }
+
   func disabledWhileFormPresented(_ drawer: FormDrawer, or isDisabled: Bool = false) -> some View {
     disabled(isDisabled || drawer.isPresenting)
   }
 
-  func formDrawerHost(_ drawer: FormDrawer) -> some View {
+  func formDrawerHost(_ drawer: FormDrawer, emailLinkWaiting: Bool) -> some View {
     inspector(isPresented: Binding(
       get: { drawer.route != nil },
       set: { if !$0 { drawer.dismiss() } }
     )) {
       if let route = drawer.route {
-        route.content
-          .id(route.id)
-          .inspectorColumnWidth(min: 320, ideal: 400, max: 480)
-          .presentationDetents(route.detents)
-          .presentationDragIndicator(.visible)
+        VStack(spacing: 0) {
+          if emailLinkWaiting {
+            Label("Finish editing to open your email link.", systemImage: "envelope")
+              .font(.karla(.subheadline))
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding()
+              .background(.bar)
+          }
+          route.content.id(route.id)
+        }
+        .inspectorColumnWidth(min: 320, ideal: 400, max: 480)
+        .presentationDetents(route.detents)
+        .presentationDragIndicator(.visible)
       }
     }
     .environment(drawer)

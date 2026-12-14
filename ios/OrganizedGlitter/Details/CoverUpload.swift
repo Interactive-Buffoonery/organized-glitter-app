@@ -23,13 +23,16 @@ enum CoverChange: Equatable, Sendable {
 enum CoverUpload {
   static func apply<Record: Codable & Sendable>(
     _ change: CoverChange, collection: String, recordID: String,
-    field: String, library: LibrarySession
+    field: String, library: LibrarySession, expectedBookCover: String? = nil
   ) async throws -> Record {
+    let condition = expectedBookCover.map(BookWriteCondition.cover)
     if let multipart = change.multipart(field: field) {
-      return try await library.update(collection: collection, id: recordID, multipart: multipart)
+      return try await library.update(
+        collection: collection, id: recordID, multipart: multipart, checkingBook: condition)
     }
     if let body = change.removalBody(field: field) {
-      let saved: Record = try await library.updateOnline(collection: collection, id: recordID, body: body)
+      let saved: Record = try await library.updateOnline(
+        collection: collection, id: recordID, body: body, checkingBook: condition)
       library.captureAnalytics(.photoDeleted,
         properties: ["record_type": collection, "save_destination": "server"])
       return saved

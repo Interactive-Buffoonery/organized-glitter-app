@@ -1,16 +1,152 @@
 import SwiftUI
 
+struct DetailHeader<Summary: View, Tools: View>: View {
+  @Environment(\.horizontalSizeClass) private var width
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.theme) private var theme
+
+  let model: LibraryItemDetailModel
+  let photo: DetailPhoto?
+  let surface: AnalyticsPhotoSurface
+  let artworkLabel: String
+  @ViewBuilder let summary: () -> Summary
+  @ViewBuilder let tools: () -> Tools
+
+  @Environment(\.verticalSizeClass) private var height
+  @State private var narrow = false
+
+  private var featuresPhoto: Bool {
+    switch model.item {
+    case .diamond(let kit): kit.image?.nonEmpty != nil
+    case .page(let page): page.photos.first?.nonEmpty != nil
+    case .book: false
+    }
+  }
+
+  var body: some View {
+    let stacked = typeSize >= .xxLarge || (featuresPhoto && (width != .regular || narrow) && height != .compact)
+    let layout = stacked
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: width == .regular ? 24 : 16))
+    let besidePhoto = featuresPhoto && !stacked && !narrow && width == .regular && height != .compact
+    VStack(alignment: .leading, spacing: 14) {
+      layout {
+        artwork
+          .shadow(color: .black.opacity(0.14), radius: 9, y: 5)
+          .photoViewer(opening: photo, library: model.library, surface: surface)
+          .accessibilityIdentifier("detail.hero")
+          .frame(maxWidth: stacked && featuresPhoto ? .infinity : nil)
+        VStack(alignment: .leading, spacing: 14) {
+          VStack(alignment: .leading, spacing: 5) {
+            summary()
+          }
+          .font(.karla(.subheadline))
+          .foregroundStyle(theme.pageSecondaryForeground)
+          if besidePhoto { tools() }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      if !besidePhoto { tools() }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .onGeometryChange(for: Bool.self) { $0.size.width < 640 } action: { narrow = $0 }
+  }
+
+  @ViewBuilder
+  private var artwork: some View {
+    if featuresPhoto {
+      let maxHeight: CGFloat = height == .compact ? 184 : typeSize.isAccessibilitySize ? 230 :
+        width == .regular ? 416 : 380
+      let maxWidth: CGFloat = height == .compact ? 216 : width == .regular ? 320 : .infinity
+      RemoteArtwork(url: photo?.url, maxPixelDimension: 1248) { phase in
+        switch phase {
+        case .success(let image):
+          image.resizable().scaledToFit()
+            .clipShape(.rect(cornerRadius: Theme.Radius.medium))
+            .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(artworkLabel)
+        case .empty where photo != nil:
+          theme.muted
+            .aspectRatio(4 / 5, contentMode: .fit)
+            .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+            .clipShape(.rect(cornerRadius: Theme.Radius.medium))
+        default:
+          GeneratedCover(item: model.item)
+            .aspectRatio(4 / 5, contentMode: .fit)
+            .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+            .clipShape(.rect(cornerRadius: Theme.Radius.medium))
+        }
+      }
+    } else {
+      CoverArtwork(
+        item: model.item, url: photo?.url, maxPixelDimension: 900,
+        loadedAccessibilityLabel: artworkLabel)
+        .frame(width: width == .regular && !narrow ? 188 : typeSize >= .xxLarge ? 148 : 116)
+    }
+  }
+}
+
+struct DetailShortcuts<Status: View, Photos: View>: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var narrow = false
+  let hasArtwork: Bool
+  @ViewBuilder let status: () -> Status
+  @ViewBuilder let photos: () -> Photos
+
+  var body: some View {
+    let vertical = typeSize >= .xxLarge || !hasArtwork || narrow
+    let layout = vertical
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+    layout {
+      status()
+      if !vertical { Spacer(minLength: 0) }
+      photos()
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .onGeometryChange(for: Bool.self) { $0.size.width < 300 } action: { narrow = $0 }
+  }
+}
+
 /// Status as a menu button: the current value is the label, the choices check-mark it.
 struct DetailStatusMenu<Status: RecordStatus>: View {
-  @Environment(FormDrawer.self) private var formDrawer
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  @State private var pendingStatus: String?
-
   let current: String
   let model: LibraryItemDetailModel
   let onCollectionChanged: @MainActor @Sendable () async -> Void
+
+  var body: some View {
+    DetailStatusPicker<Status>(
+      current: current, kind: model.item.localRecordKey.kind,
+      hasDate: model.item.completionDate?.nonEmpty != nil,
+      isDisabled: model.isMutating || model.unresolvedWriteState != nil,
+      revision: model.statusSaveRevision, save: save)
+  }
+
+  private func save(_ status: String) {
+    Task {
+      let changed = await model.setStatus(status)
+      if changed || (model.unresolvedStatusWrite && model.unresolvedWriteState == .refreshed) {
+        await onCollectionChanged()
+      }
+    }
+  }
+}
+
+struct DetailStatusPicker<Status: RecordStatus>: View {
+  @Environment(FormDrawer.self) private var formDrawer
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var pendingStatus: String?
+
+  let current: String
+  let kind: LocalRecordKind
+  let hasDate: Bool
+  let isDisabled: Bool
+  var revision = 0
+  var pageNumber: Int?
+  let save: (String) -> Void
 
   var body: some View {
     let palette = DetailStatusAppearance.palette(for: current, colorScheme: colorScheme)
@@ -33,7 +169,7 @@ struct DetailStatusMenu<Status: RecordStatus>: View {
             Image(systemName: Status.systemImage(for: current))
           } else {
             Image(systemName: Status.systemImage(for: current))
-              .symbolEffect(.bounce, options: .nonRepeating, value: model.statusSaveRevision)
+              .symbolEffect(.bounce, options: .nonRepeating, value: revision)
           }
         }
         .labelStyle(.titleAndIcon)
@@ -41,22 +177,22 @@ struct DetailStatusMenu<Status: RecordStatus>: View {
           .font(.karla(.caption).weight(.semibold))
           .accessibilityHidden(true)
       }
-      .font(.karla(.subheadline).weight(.semibold))
+      .font(.karla(pageNumber == nil ? .subheadline : .footnote).weight(.semibold))
       .foregroundStyle(palette.foreground)
-      .padding(.horizontal, 14)
+      .padding(.horizontal, pageNumber == nil ? 14 : 10)
       .padding(.vertical, 7)
       .background(palette.background, in: .capsule)
       .fixedSize(horizontal: false, vertical: true)
       .frame(minHeight: 44)
       .contentShape(.rect)
     }
-    .sensoryFeedback(.success, trigger: model.statusSaveRevision)
+    .sensoryFeedback(.success, trigger: revision)
     .disabledWhileFormPresented(
-      formDrawer, or: model.isMutating || model.unresolvedWriteState != nil)
-    .accessibilityLabel("Status")
+      formDrawer, or: isDisabled)
+    .accessibilityLabel(pageNumber.map { "Change status for page \($0)" } ?? "Status")
     .accessibilityValue(Status.label(for: current))
-    .accessibilityIdentifier("detail.status")
-    .confirmCompletionStatus($pendingStatus, kind: model.item.localRecordKey.kind, onChange: save)
+    .accessibilityIdentifier(pageNumber.map { "detail.book.pageStatus.\($0)" } ?? "detail.status")
+    .confirmCompletionStatus($pendingStatus, kind: kind, onChange: saveIfAvailable)
     .onChange(of: formDrawer.isPresenting) { _, isPresenting in
       if isPresenting { pendingStatus = nil }
     }
@@ -65,22 +201,17 @@ struct DetailStatusMenu<Status: RecordStatus>: View {
   private func select(_ status: String) {
     guard !formDrawer.isPresenting else { return }
     if CompletionLifecycle.needsConfirmation(
-      from: current, to: status, hasDate: model.item.completionDate?.nonEmpty != nil)
+      from: current, to: status, hasDate: hasDate)
     {
       pendingStatus = status
     } else {
-      save(status)
+      saveIfAvailable(status)
     }
   }
 
-  private func save(_ status: String) {
-    guard !formDrawer.isPresenting else { return }
-    Task {
-      let changed = await model.setStatus(status)
-      if changed || (model.unresolvedStatusWrite && model.unresolvedWriteState == .refreshed) {
-        await onCollectionChanged()
-      }
-    }
+  private func saveIfAvailable(_ status: String) {
+    guard !formDrawer.isPresenting, !isDisabled else { return }
+    save(status)
   }
 }
 
@@ -222,141 +353,66 @@ struct DetailStatusRecovery: View {
 }
 
 struct DetailSpec: Identifiable {
-  struct Choice {
-    struct Option {
-      let value: String
-      let label: String
-    }
-
-    let title: String
-    let options: [Option]
-    let selection: String
-    let onSelect: (String) -> Void
-  }
-
   let title: String
   let value: String
   let caption: String?
   let accessibilityValue: String
-  /// Non-empty makes the cell a menu of inline pickers, like the status menu.
-  var choices: [Choice] = []
 
   var id: String { title }
 }
 
 /// App Store-style info row. Falls back to labeled rows at accessibility sizes.
 struct DetailSpecStrip: View {
-  @Environment(FormDrawer.self) private var formDrawer
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.theme) private var theme
 
   let specs: [DetailSpec]
-  var isDisabled = false
 
   var body: some View {
-    if dynamicTypeSize.isAccessibilitySize {
+    if dynamicTypeSize >= .xxLarge {
       DetailMetadataCard {
         ForEach(specs) { spec in
           let value = [spec.value, spec.caption].compactMap { $0 }.joined(separator: ", ")
-          if spec.choices.isEmpty {
-            DetailMetadataRow(label: spec.title.capitalized, value: value)
-          } else {
-            DetailMetadataRow(label: spec.title.capitalized, combinesChildren: false) {
-              choiceMenu(spec) {
-                valueLabel(value, isEditable: true)
-                  .foregroundStyle(theme.pageAction)
-              }
-            }
-          }
+          DetailMetadataRow(label: spec.title, value: value)
         }
       }
-      .accessibilityIdentifier("detail.specs")
     } else {
       HStack(alignment: .top, spacing: 0) {
         ForEach(Array(specs.enumerated()), id: \.element.id) { index, spec in
           if index > 0 {
             Divider().frame(height: 44)
           }
-          if spec.choices.isEmpty {
-            cell(spec)
-          } else {
-            choiceMenu(spec) { cell(spec) }
-          }
+          cell(spec)
         }
       }
       .padding(.vertical, 12)
       .overlay(alignment: .top) { Divider() }
       .overlay(alignment: .bottom) { Divider() }
       .accessibilityElement(children: .contain)
-      .accessibilityIdentifier("detail.specs")
     }
   }
 
   private func cell(_ spec: DetailSpec) -> some View {
     VStack(spacing: 2) {
-      Text(spec.title.uppercased())
-        .font(.karla(.caption2).weight(.medium))
+      Text(spec.title)
+        .font(.karla(.footnote).weight(.medium))
         .foregroundStyle(theme.pageSecondaryForeground)
-      valueLabel(spec.value, isEditable: !spec.choices.isEmpty)
+      Text(spec.value)
         .font(.karla(.headline))
         .foregroundStyle(theme.foreground)
       if let caption = spec.caption {
         Text(caption)
-          .font(.karla(.caption2))
+          .font(.karla(.caption))
           .foregroundStyle(theme.pageSecondaryForeground)
       }
     }
-    .lineLimit(1)
-    .minimumScaleFactor(0.8)
+    .multilineTextAlignment(.center)
+    .fixedSize(horizontal: false, vertical: true)
     .frame(maxWidth: .infinity, minHeight: 44)
     .contentShape(.rect)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(spec.title.capitalized)
     .accessibilityValue(spec.accessibilityValue)
-  }
-
-  private func valueLabel(_ value: String, isEditable: Bool) -> some View {
-    HStack(spacing: 3) {
-      Text(value)
-      if isEditable {
-        Image(systemName: "chevron.down")
-          .font(.karla(.caption2).weight(.bold))
-          .foregroundStyle(theme.pageAction)
-          .accessibilityHidden(true)
-      }
-    }
-  }
-
-  private func choiceMenu<Label: View>(
-    _ spec: DetailSpec, @ViewBuilder label: () -> Label
-  ) -> some View {
-    Menu {
-      ForEach(spec.choices, id: \.title) { choice in
-        Picker(
-          choice.title,
-          selection: Binding(
-            get: { choice.selection },
-            set: { value in
-              guard !formDrawer.isPresenting, !isDisabled else { return }
-              choice.onSelect(value)
-            }
-          )
-        ) {
-          ForEach(choice.options, id: \.value) { option in
-            Text(option.label).tag(option.value)
-          }
-        }
-        .pickerStyle(.inline)
-      }
-    } label: {
-      label()
-    }
-    .buttonStyle(.plain)
-    .disabledWhileFormPresented(formDrawer, or: isDisabled)
-    .accessibilityLabel(spec.title.capitalized)
-    .accessibilityValue(spec.accessibilityValue)
-    .accessibilityHint("Opens choices")
-    .accessibilityIdentifier("detail.spec.\(spec.title.lowercased())")
   }
 }
 
@@ -375,21 +431,22 @@ struct DetailInlineTitle: View {
   let onCollectionChanged: @MainActor @Sendable () async -> Void
 
   @State private var draft = ""
-  @State private var isEditing = false
   @FocusState private var isFocused: Bool
 
   var body: some View {
-    if isEditing {
+    if model.isEditingTitle {
       TextField(label, text: $draft, prompt: Text(placeholder.nonEmpty ?? label))
         .font(.karla(.title2).bold())
         .foregroundStyle(theme.foreground)
-        .disabledWhileFormPresented(
-          formDrawer, or: model.isMutating || model.unresolvedWriteState != nil)
+        .disabled(isInterrupted)
         .focused($isFocused)
         .submitLabel(.done)
         .onSubmit(commit)
         .onChange(of: isFocused) { _, focused in
           if !focused { commit() }
+        }
+        .onChange(of: isInterrupted) { _, interrupted in
+          if !interrupted { isFocused = true }
         }
         .onAppear { isFocused = true }
         .padding(.horizontal, 12)
@@ -400,11 +457,13 @@ struct DetailInlineTitle: View {
     } else {
       Button {
         draft = value
-        isEditing = true
+        model.isEditingTitle = true
       } label: {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           Text(value.nonEmpty ?? placeholder)
             .font(.karla(.title2).bold())
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(theme.foreground)
           Image(systemName: "pencil")
             .font(.karla(.body).weight(.semibold))
@@ -414,8 +473,7 @@ struct DetailInlineTitle: View {
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
-      .disabledWhileFormPresented(
-        formDrawer, or: model.isMutating || model.unresolvedWriteState != nil)
+      .disabled(isInterrupted)
       .accessibilityLabel(value.nonEmpty ?? placeholder)
       .accessibilityHint("Double-tap to change the \(label.lowercased())")
       .accessibilityAddTraits(.isHeader)
@@ -423,10 +481,13 @@ struct DetailInlineTitle: View {
     }
   }
 
+  private var isInterrupted: Bool {
+    formDrawer.isPresenting || model.isMutating || model.unresolvedWriteState != nil
+  }
+
   private func commit() {
-    guard isEditing, !formDrawer.isPresenting else { return }
-    isEditing = false
-    guard !model.isMutating, model.unresolvedWriteState == nil else { return }
+    guard model.isEditingTitle, !isInterrupted else { return }
+    model.isEditingTitle = false
     let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed != value, allowsEmpty || !trimmed.isEmpty else { return }
     saveDetailChange(

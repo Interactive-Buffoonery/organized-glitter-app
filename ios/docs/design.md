@@ -1,22 +1,28 @@
-# Design system — "Berry Cream"
+# iOS design and implementation notes
 
-The iOS app uses the native Berry Cream palette in light and dark appearances.
-[ADR 0001](adr/0001-retain-native-backgrounds.md) controls the palette and
-screen backgrounds. The Shelf redesign (Option B in
-[redesign-options.html](mockups/redesign-options.html), audit in
-[redesign-audit.md](mockups/redesign-audit.md)) is the current direction.
+Start with the [design rules for iPhone and iPad](../../DESIGN.md).
+This file covers the SwiftUI layouts, colors and type in the app. The
+[planned palette update](#planned-palette-update) describes what will change.
+[ADR 0001](adr/0001-retain-native-backgrounds.md) records the earlier choice
+of backgrounds.
+
+The Shelf layout follows Option B in the [layout previews](mockups/redesign-options.html)
+and the [design audit](mockups/redesign-audit.md).
 
 ## Shelf
 
 - **Shell.** Home, Library, Notes, and an ordinary labeled Search tab in the native
   tab bar. Search uses `.searchable`.
-  Account opens from the Home toolbar avatar. Create is the toolbar `+`
-  `CreateMenu` on Home and Library.
-  Library’s More menu opens Stats, the library Randomizer page, and the separate
-  section-number tool. None of these has a tab. Completed library picks save to
+  Open Account from the Home toolbar avatar or directly from the iPad sidebar.
+  Create is the toolbar `+` `CreateMenu` on Home and Library.
+  Randomizer opens from the Library toolbar on iPhone and beside the craft
+  heading on iPad. Library’s More menu still opens Stats, Randomizer, and the
+  separate section-number tool. None of these has a tab. Completed library picks save to
   shared online spin history; section numbers are unsaved. Offline picks remain
-  usable without queuing history writes. Stats shows server summaries for
-  enabled crafts and a fixed menu of the ten most recent calendar years.
+  usable without queuing history writes. Stats opens on the current year.
+  Choose All time or a year, filter by craft and browse the finishes behind
+  each month’s count. Tap a finish in the downloaded library to see its
+  details. Back returns to the same month.
 - **iPad.** The `.sidebarAdaptable` `TabView` gives each craft a `TabSection`:
   Diamond art and Coloring, each with an All row, then one row per non-empty
   shelf with its on-device count, plus a `+` section action to create that craft.
@@ -29,18 +35,14 @@ screen backgrounds. The Shelf redesign (Option B in
 - **Library.** The iPhone craft picker shows Diamond art and Coloring;
   Coloring lists books. Home’s page-status shortcuts open page results in Search
   with a visible status summary and a Clear filter action.
-  One filter row holds Status (All plus each status with hue, symbol, and
-  count), Sort, and a native Covers / Compact / List view picker. The choice
-  persists separately for Diamond art and Coloring on this device.
-  Covers uses two columns with maker credits, specifications, and a status
-  pill. Compact uses three columns with title, written status beside a dot,
-  and lifecycle date. List uses a 52-point cover beside title, maker,
-  specifications and date, and a status pill. Every mode exposes the full
-  metadata to VoiceOver and opens the same detail destination.
-  Those counts are for compact width. In regular width, columns adapt to the
-  available width (Covers 160–220 points, Compact 100–140, List rows 360–530)
-  inside a 1,060-point content width, so iPad shows four or more covers across
-  and List uses two columns of rows.
+  The filter row shows the selected status and count, the sort direction,
+  filters and a view picker. Each craft remembers its view on this device.
+  Covers pairs artwork with credits, specifications and a date. Compact fits
+  more art across each shelf. List puts the same details beside a thumbnail.
+  Table has sortable columns and stacks each row’s fields in narrow windows.
+  All four open the same details and expose the item’s status to VoiceOver.
+  In regular width, columns adapt inside a 1,060-point content width. Two
+  short shelves can sit side by side when every shelf fits in half the width.
   At accessibility sizes, compact width uses one column. Regular width keeps
   multiple columns when space permits: Covers and Compact start at 300 points,
   List starts at 360, and minimum widths increase by 60 points per accessibility
@@ -51,48 +53,84 @@ screen backgrounds. The Shelf redesign (Option B in
   filter controls stack when their full labels cannot fit. With All selected,
   every mode retains status shelves, active work first, with a Home-style
   header that opens the shelf. Sort orders items within each shelf.
-  Diamond lifecycle dates use the web's status-dependent fallback order;
-  books show publisher and the count of pages colored.
+  Kit dates follow the sort field and shelf. A finished kit shows its
+  finish date and active kits can show their last update. Books show their
+  publisher and the number of pages colored.
   A craft with nothing in it hides
   the filter row and shows one "Add your first kit" (or book) prompt that
   opens the editor. In regular width a Caveat heading repeats the
   navigation title (the craft or shelf), since iPadOS 26 hides a tab root's navigation title when the
   tab bar is at the top.
-- **Home.** "Pick up": the date and a Caveat "Welcome back" scroll with the
-  content (the bar title is hidden, since iPadOS 26 hides it at a tab root
-  anyway). A hero card shows the in-progress item worked on most recently
-  across both crafts: latest progress note first, then latest start date,
-  then `updated`. It shows the cover, credits or "Book · page N of M", size
-  and drill, the latest note, and a full-width Log progress button. Below it,
-  "Also in progress" lists the other diamond kits and coloring pages in
-  separate per-craft sections with a circular log button per row. Home shows
-  no stats or counts; on hold, stash, and finished work live in Library. With
-  nothing in progress, an empty state opens the stash shelf.
-  Notes lives in its own tab and iPad sidebar destination.
-- **Notes.** Group progress notes by month, newest first, with craft, year,
-  and project or book filters. Each entry identifies its diamond project or
-  coloring page above the shared photo, date, and caption. Home and Create can open the Notes target
-  picker; it lists in-progress work first and can search older projects/pages.
-  The Notes toolbar can open the same target picker. Notes has its own detail
-  navigation and shares the account-scoped library with every log flow. Home
-  receives an `onNotesRequest` callback for feature actions that select Notes.
-  The picker uses a trailing inspector on iPad and an adaptive sheet on iPhone.
-- **Detail.** A centered hero cover sits above the title and credits. A compact
-  status `Menu` below them uses a soft tint from the web status color family,
-  a status icon, and a written label; its touch target remains at least 44 points.
-  Diamonds show a spec strip (size, drill, diamonds, started) that turns into
-  rows at accessibility sizes, then a Progress heading with a small Log progress
-  action, shared photo-forward note entries, and a Details card (company, artist, kit,
-  dates, tags, source link, notes as plain text). Books keep the page count and
-  completion bar below status, then show pages as a contact sheet with a written status
-  and tinted symbol per page. Page detail uses the same Progress entries below its photos.
-  Detail scroll content uses a plain `VStack`; a `LazyVGrid`
-  inside a `LazyVStack` loops layout at AX5.
-- **Covers.** `CoverArtwork` draws every cover in a 4:5 frame, filled and
-  clipped. Records without art get a `GeneratedCover`: a Berry Cream gradient
-  seeded by record id, the title in Caveat, and a craft glyph.
-- **Titles.** One Caveat large title per screen through
-  `UINavigationBarAppearance`. No in-content page headers.
+- **Home.** New users choose crafts in a welcome sheet. Account keeps the
+  same controls. Returning users can open or dismiss What’s new. The default
+  order puts the latest activity first and groups the rest by craft. The
+  craft filter and sort menu let people focus on one craft, older work or a
+  title. The featured project has a prominent Log progress button. Other
+  projects have a pencil action. A summary shows in-progress counts and this
+  month’s finishes. With no work in progress, Home offers the stash and
+  shortcuts for creating a kit or book.
+- **Notes.** Search captions and project or book titles. Filter by craft,
+  year, project or book. The feed groups notes by month, newest first. Photos
+  only hides entries without images. The continuous photo grid opens the
+  whole entry before zooming, and Back returns to the grid. The month picker
+  jumps through long journals. Home, Create and Notes share a target picker
+  that puts active work first and keeps a selected project or book in scope.
+- **Kit and page details.** Fit the entire photo above the title on a phone
+  and beside it when there is room on iPad. Recheck the available width
+  when an editor opens. Keep the title, credits and status together.
+  The toolbar and Progress section open the same log editor. Browse
+  progress opens a searchable journal for this kit or page with a month
+  picker and a photo grid. Keep unrevealed mystery photos out of previews.
+  Group progress entries by month. Put the day and weekday above each note
+  on compact screens and beside it on wide screens. Put captions directly
+  under their photos and text-only notes on the page, separated by thin rules.
+  Offer Show more after six lines for text-only entries over 280 characters.
+  Keep photo captions visible in full. Use a single background behind the
+  caption and its photo, including any gaps beside a tall image. Show a
+  photo without a caption on its own. Use Undated for unreadable dates.
+  Show a known width or height even if the other measurement is missing.
+  Keep the color count visible when the diamond count is unknown.
+  Kit and book details separate the source link from the company or
+  publisher website. Keep the credit visible offline. Show Mystery book
+  near the title when enabled.
+- **About sections.** Separate sections with a thin rule. Keep facts compact.
+  Edit opens the same form as the toolbar. Keep status, progress dates and
+  colors in reach. On a wide iPad, put kit specs or page tools beside the art.
+  Show the year on dates outside the current year. Preview four colors.
+  View all opens the full key. Copy always includes every color.
+- **Kit albums.** Show the count and a Manage action. At capacity, show
+  Album full and explain how to free a spot. Keep a selected replacement
+  available while the user manages space. Keep both date shortcuts near
+  status for kits in progress, on hold or completed. Always show saved dates.
+- **Saved notes.** Put notes about a kit above its journal and notes about a
+  book above its pages. Show more expands a long note. Edit notes opens
+  the regular editor with the notes field first.
+- **Books.** Keep the cover compact so the grid starts near the top. Use
+  the main page photo or, if it is missing, the latest progress photo.
+  Show the completion percentage beside the progress bar. The In progress
+  filter includes paused pages and pages with a palette chosen. Completed
+  and Not started each have their own filter. Go to page reaches
+  pages beyond the first batch. Clear a filter if it hides the requested
+  page or a page just edited. Give each page and its status separate
+  controls. Offer Undo beside the grid or page where the status changed.
+  Keep the lazy grid out of a lazy vertical stack to avoid layout loops at
+  the largest accessibility size. Book details jumps to the publication
+  information below the grid. History opens a journal for just that book,
+  with links back to each page.
+- **Page edits.** Show the whole photo, subject, status and dates in Edit
+  Page. A new finish date previews Completed. Clearing a new date restores
+  the draft status. Keep the date shortcuts on the page.
+- **Page navigation.** Previous and Next move within one book without
+  adding to the Back stack. Back from a page opened in the grid returns
+  to the page last viewed. From Home or Search the book name opens the
+  book. Disable page turns while editing the title, a note or mediums,
+  selecting a photo, or resolving an uncertain save.
+- **Covers.** `CoverArtwork` fills a 4:5 frame for gallery and book covers.
+  `GeneratedCover` gives records without art a Berry Cream gradient seeded
+  by record ID, the title in Caveat and a craft glyph.
+- **Titles.** Use one visible Caveat large title per screen. Prefer
+  `UINavigationBarAppearance`. Use the in-content heading described above
+  when iPadOS hides the navigation title.
 - **Statuses.** `DiamondStatus`, `BookStatus`, and `PageStatus` carry the label
   and SF Symbol for every select value on the backend.
 
@@ -121,11 +159,9 @@ branch `design/ios-mockup-studio`, revision
 - `docs/design-previews/organized-glitter-ios.html`, the standalone refinement
   named by the README, including its compact actions and Notes refinements.
 
-That historical preview is D-only. A–C comparisons and the successive treatments
-in `STYLE.md` are historical experiments. Neither the studio's diagonal
-background nor the standalone's flat ordinary screens supersedes ADR 0001.
-Prototype saving, Notes, sharing, and other simulated actions are not native
-implementation contracts.
+Those previews record earlier layout experiments. Use the
+[current background rules](../../DESIGN.md#the-top-of-the-screen) when building
+a screen. The prototypes simulated saving, Notes and sharing.
 
 ## Historical native refinement
 
@@ -161,7 +197,7 @@ returning to the same craft's Wishlist clears search and reloads the
 unsearched listing without `apply` starting a second competing load.
 
 The earlier Overview reused `PageHeader` and `SectionHeader`, `QuietActionStyle`
-and `ActiveProjectRow`, and uses the quiet presentation of `StatusBadge`.
+and `ActiveProjectRow` with the quiet presentation of `StatusBadge`.
 Rows show uncropped project artwork or the first nonempty page photo through
 `PocketBaseClient.fileURL`; missing and failed images have a neutral fallback.
 Artwork is record-driven and replaceable. `pageSecondaryForeground` uses existing foreground text in dark mode to meet
@@ -179,12 +215,10 @@ Content has a readable maximum width on iPad while the background fills the scre
 Loading, retry, empty, refresh, and detail navigation remain available; failed
 refreshes also show an error while retaining in-memory rows.
 
-See all in progress, Wishlist, and Completed open the existing Library tab
-with the selected craft's matching filter and clear old search text. The menus
-follow enabled Library crafts. A combined Wishlist screen and native Notes feed
-are follow-up work; Overview has no placeholder Notes control. The existing
-per-craft limit of five recently updated active records remains unchanged; the
-summary uses server totals.
+See all in progress, Wishlist and Completed opened Library with the selected
+craft's filter and cleared old search text. Overview showed up to five
+recently updated active records per craft. Its summary used server totals.
+Notes has since gained its own tab.
 
 Account entry was migrated against the same studio revision while keeping
 ADR 0001 backgrounds. The system launch screen uses a solid brand
@@ -222,13 +256,36 @@ tokens) was removed with the Create tab.
 
 ## Variants
 
-- **Light — "Berry Cream."** Blush-to-lilac gradient, raspberry primary.
-- **Dark — "Berry Cream after dark."** Deep navy stage with a purple radial
-  bloom rising from the bottom.
+Account groups Theme and Background under Appearance. Today `ThemePalette`
+offers Lilac Dusk and Raspberry Sunrise. Both use raspberry actions in light
+mode and a deep navy background in dark mode. Keep the account's saved
+`theme_palette`. The app falls back to Lilac Dusk for missing or unknown
+values in the current build. The launch default below replaces that fallback
+for new installations and accounts without a saved choice.
 
 `ThemeFlavor` is `system` / `light` / `dark`. Retired Catppuccin raw values
 (from older builds or the account's `theme_preference`) fail to parse and fall
-back to the device preference — see `AppModel.applyThemePreference`.
+back to the device preference. See `AppModel.applyThemePreference`.
+
+### Planned palette update
+
+The approved set includes Berry Cream, Lilac Dusk, Raspberry Sunrise, Sorbet
+and Pool Party. The last four use three overlapping glows that fade into the
+page color within the top 43% of the screen. Berry Cream keeps its light wash
+and dark glow. The [reviewed color values](https://github.com/Interactive-Buffoonery/organized-glitter-web/blob/d32a80bd680648fae08b9f21f71092e4a18d3e2a/src/styles/palettes.css)
+differ from the current iOS values even where a name matches.
+
+Keep the iOS choice in `theme_palette`. The [web design guide](https://github.com/Interactive-Buffoonery/organized-glitter-web/blob/d32a80bd680648fae08b9f21f71092e4a18d3e2a/DESIGN.md)
+uses `web_theme_palette` for the browser. Leave that field to the web
+client. Keep saved choices intact when a palette is unavailable here.
+
+Show each preview with the same background as the full page and a sample
+of its selected color. Let the name wrap and expose the selected state
+to VoiceOver.
+
+The launch default is Raspberry Sunrise (`raspberry-sunrise`) in both Light
+and Dark. Use it when the native preference is missing or empty. The tables
+below describe the colors in the current app.
 
 ## Semantic tokens
 
@@ -258,24 +315,32 @@ Glitter identity and the app icon.
 
 ## Page background
 
-Painted behind every screen via `Theme.themedBackground`, including list
-screens through `.themedScrollBackground()`. Never leave a screen on the
-stock grouped-list grey.
+Attach `Theme.themedBackground` to the scroll view. Apply
+`.ignoresSafeArea()` to the background so the color reaches the edges while
+controls keep their safe insets. List screens use `.themedScrollBackground()`.
+Size the background to the visible window. A longer list should leave the
+gradient in the same place.
 
-- **Light** uses a top-to-bottom blush-to-lilac `backgroundGradient`:
+In `LibraryView`, keep the title and filters clear at the top. In
+`DiamondProjectDetailView` and `ColoringPageDetailView`, continue that
+background behind the toolbar. Let pinned rows use translucent material
+when content scrolls behind them and return to clear at the top. Check
+both directions at compact and regular widths, including with an editor
+open. See the [screen examples](../../DESIGN.md#the-top-of-the-screen).
 
-| Stop | Light |
+Light backgrounds run from top to bottom.
+
+| Palette | Stops |
 | --- | --- |
-| Top | `#FDEEF3` |
-| Middle | `#F8E9F6` |
-| Bottom | `#E7DEFA` |
+| Lilac Dusk | `#B59BF0` → `#D3B5F2` → `#F1CBE9` → `#FCE9F0` |
+| Raspberry Sunrise | `#F58FB6` → `#F9B7C4` → `#FCD9DA` → `#F6E6F4` → `#E9DEFA` |
 
-- **Dark — "Berry Cream after dark"** matches the web theme at revision
-  `70990b79c2883a46c6455618cf3abb17c582bc9a` (`src/index.css`). It paints an
-  opaque navy base (`#151533`) with a quiet translucent lavender ellipse.
-  Its center is `(0.5, 1.18)` and its radii are 120% of the viewport width
-  and 76% of its height. The glow stays below the viewport and scales
-  independently on each axis, including on iPad and in landscape.
+Dark backgrounds paint a translucent ellipse over navy (`#151533`).
+Raspberry Sunrise uses `#B04A7E` and `#6A2E55` for the first two stops.
+The table below gives the Lilac Dusk colors.
+The ellipse’s center is `(0.5, 1.18)` and its radii are 120% of the viewport width
+and 76% of its height. The glow stays below the viewport and scales
+independently on each axis, including on iPad and in landscape.
 
 | Stop | Location | Color | Opacity |
 | --- | --- | --- | --- |

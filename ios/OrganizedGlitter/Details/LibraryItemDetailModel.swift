@@ -5,6 +5,7 @@ enum BookPageFilter: String, CaseIterable, Identifiable {
   case all
   case inProgress = "in_progress"
   case completed
+  case notStarted = "not_started"
 
   var id: Self { self }
 
@@ -13,11 +14,47 @@ enum BookPageFilter: String, CaseIterable, Identifiable {
     case .all: "All"
     case .inProgress: "In progress"
     case .completed: "Completed"
+    case .notStarted: "Not started"
     }
   }
 
-  var status: String? {
-    self == .all ? nil : rawValue
+  func includes(_ status: String) -> Bool {
+    switch self {
+    case .all: true
+    case .inProgress:
+      status == PageStatus.paletteChosen.rawValue || status == PageStatus.inProgress.rawValue
+        || status == PageStatus.onHold.rawValue
+    case .notStarted, .completed: status == rawValue
+    }
+  }
+}
+
+struct BookPageLocation {
+  let book: ColoringBookRecord
+  let previous: ColoringPageRecord?
+  let next: ColoringPageRecord?
+
+  init?(page: ColoringPageRecord, items: [LibraryItem], userID: String) {
+    var parent: ColoringBookRecord?
+    var before: ColoringPageRecord?
+    var after: ColoringPageRecord?
+    for item in items {
+      switch item {
+      case .book(let book) where book.id == page.book && book.user == userID:
+        parent = book
+      case .page(let other) where other.book == page.book:
+        if other.pageNumber < page.pageNumber && other.pageNumber > (before?.pageNumber ?? 0) {
+          before = other
+        } else if other.pageNumber > page.pageNumber && other.pageNumber < (after?.pageNumber ?? .max) {
+          after = other
+        }
+      default: break
+      }
+    }
+    guard let parent else { return nil }
+    book = parent
+    previous = before
+    next = after
   }
 }
 
@@ -41,7 +78,12 @@ final class LibraryItemDetailModel {
   /// The note the server most recently confirmed from this model, for the saved-entry reveal.
   private(set) var lastAddedProgressNoteID: String?
   private(set) var statusSaveRevision = 0
+  private var lastStatusOperationID: UUID?
   private(set) var bookPages: [ColoringPageRecord] = []
+  private(set) var pageLocation: BookPageLocation?
+  var isEditingTitle = false
+  var editingNoteIDs = Set<String>()
+  private(set) var bookPagePhotoNotes: [String: ProgressNoteItem] = [:]
   var needsBookPageRefresh = false
   private(set) var canLoadMoreBookPages = false
   private(set) var canLoadMoreProgressNotes = false
@@ -65,7 +107,6 @@ final class LibraryItemDetailModel {
   private var bookPagesPage = 0
   private var bookPagesTotalPages = 0
   private var progressNotesPage = 0
-  private var progressNotesTotalPages = 0
   private var generation = 0
   private(set) var unresolvedPhotoAction = false
   private(set) var unresolvedPagePhotoUpload = false
@@ -114,6 +155,7 @@ final class LibraryItemDetailModel {
           mutationErrorMessage = "Photo action needs review. Refresh photos before changing this page again."
           photoMutationErrorMessage = mutationErrorMessage
         }
+        pageLocation = BookPageLocation(page: page, items: library.items, userID: userID)
         pageProgressNotes(pageID: page.id, pagesToShow: max(progressNotesPage, 1))
       }
       return true
@@ -174,22 +216,67 @@ final class LibraryItemDetailModel {
   }
 
   private func showProgressNotes(_ matching: [ProgressNoteItem], pagesToShow: Int) {
+    editingNoteIDs.formIntersection(matching.map(\.recordID))
+    let lastOpenIndex = matching.lastIndex { editingNoteIDs.contains($0.recordID) } ?? -1
+    let shown = max(pagesToShow * 20, lastOpenIndex + 1)
     progressNotesPage = pagesToShow
-    progressNotesTotalPages = (matching.count + 19) / 20
-    progressNotes = Array(matching.prefix(progressNotesPage * 20))
-    canLoadMoreProgressNotes = progressNotesPage < progressNotesTotalPages
+    progressNotes = Array(matching.prefix(shown))
+    canLoadMoreProgressNotes = shown < matching.count
   }
 
-  private func projectBookPages(bookID: String, pagesToShow: Int) {
+  var canJumpToPage: Bool {
+    guard case .book(let book) = item else { return false }
+    return book.totalPages > Self.bookPagesPerPage
+  }
+
+  func showBookPage(number: Int) -> String? {
+    guard case .book(let book) = item else { return nil }
+    for case .page(let page) in library.items where page.book == book.id && page.pageNumber == number {
+      if !bookPageFilter.includes(page.status) { bookPageFilter = .all }
+      projectBookPages(bookID: book.id, pagesToShow: bookPagesPage, including: page.id)
+      return page.id
+    }
+    return nil
+  }
+
+  func revealBookPageIfFilteredOut(_ pageID: String) -> Bool {
+    guard case .book(let book) = item, bookPageFilter != .all else { return false }
+    for case .page(let page) in library.items where page.id == pageID && page.book == book.id {
+      guard !bookPageFilter.includes(page.status) else { return false }
+      bookPageFilter = .all
+      projectBookPages(bookID: book.id, pagesToShow: bookPagesPage, including: pageID)
+      return true
+    }
+    return false
+  }
+
+  private func projectBookPages(bookID: String, pagesToShow: Int, including pageID: String? = nil) {
     let matching = library.items.compactMap { item -> ColoringPageRecord? in
       guard case .page(let page) = item, page.book == bookID,
-        bookPageFilter.status == nil || page.status == bookPageFilter.status else { return nil }
+        bookPageFilter.includes(page.status) else { return nil }
       return page
     }.sorted { $0.pageNumber == $1.pageNumber ? $0.id < $1.id : $0.pageNumber < $1.pageNumber }
-    bookPagesPage = pagesToShow
+    let target = pageID.flatMap { id in matching.firstIndex { $0.id == id } } ?? 0
+    bookPagesPage = max(pagesToShow, target / Self.bookPagesPerPage + 1)
     bookPagesTotalPages = (matching.count + Self.bookPagesPerPage - 1) / Self.bookPagesPerPage
-    bookPages = Array(matching.prefix(pagesToShow * Self.bookPagesPerPage))
+    bookPages = Array(matching.prefix(bookPagesPage * Self.bookPagesPerPage))
     canLoadMoreBookPages = bookPagesPage < bookPagesTotalPages
+    let missingArtwork = Set(bookPages.compactMap { page -> String? in
+      guard !page.photos.contains(where: { !$0.isEmpty }),
+        !library.hidesMysteryThumbnail(for: .page(page)) else { return nil }
+      return page.id
+    })
+    var fallback: [String: ProgressNoteItem] = [:]
+    if !missingArtwork.isEmpty {
+      for note in library.coloringPageProgressNotes where missingArtwork.contains(note.page)
+        && note.user == userID && note.image?.nonEmpty != nil
+      {
+        let candidate = ProgressNoteItem.coloring(note)
+        if let current = fallback[note.page], !Self.progressNote(candidate, precedes: current) { continue }
+        fallback[note.page] = candidate
+      }
+    }
+    bookPagePhotoNotes = fallback
   }
 
   func acceptSaved(_ saved: LibraryItem) async {
@@ -229,6 +316,35 @@ final class LibraryItemDetailModel {
     }
   }
 
+  var pageStatusUndo: PageStatusUndo? {
+    guard let lastStatusOperationID, case .page(let page) = item else { return nil }
+    return library.pageStatusUndo(for: lastStatusOperationID, pageID: page.id)
+  }
+
+  func undoPageStatus(_ undo: PageStatusUndo) async -> Bool {
+    guard !isMutating, unresolvedWriteState == nil, pageStatusUndo == undo else { return false }
+    isMutating = true
+    editErrorMessage = nil
+    defer { isMutating = false }
+    do {
+      let restored: ColoringPageRecord = try await library.update(
+        collection: "coloring_pages", id: undo.pageID, body: undo.patch, expectedPageUpdate: undo.updated)
+      lastStatusOperationID = nil
+      item = LibraryItem.page(restored).retainingListingContext(from: item)
+      statusSaveRevision += 1
+      await load()
+      return true
+    } catch LocalLibraryError.conflict {
+      lastStatusOperationID = nil
+      editErrorMessage = "This page changed since you set the status. The newer changes were kept."
+    } catch {
+      editErrorMessage = error.userMessage(
+        permission: "Your account does not have permission to change the status.",
+        fallback: "The status change couldn’t be undone. Try again.")
+    }
+    return false
+  }
+
   /// Status changes leave the saved lifecycle days intact.
   func setStatus(_ status: String) async -> Bool {
     guard !isMutating, unresolvedWriteState == nil, item.status != status else { return false }
@@ -237,7 +353,10 @@ final class LibraryItemDetailModel {
     editErrorMessage = nil
     defer { isMutating = false }
     do {
-      item = try await saveLocally(["status": status]).retainingListingContext(from: item)
+      let operationID = UUID()
+      item = try await saveLocally(["status": status], operationID: operationID)
+        .retainingListingContext(from: item)
+      lastStatusOperationID = operationID
       statusSaveRevision += 1
       await load()
       return true
@@ -311,14 +430,15 @@ final class LibraryItemDetailModel {
     return await updateFields([field: day ?? ""])
   }
 
-  private func saveLocally(_ patch: [String: String]) async throws -> LibraryItem {
+  private func saveLocally(_ patch: [String: String], operationID: UUID = UUID()) async throws -> LibraryItem {
     switch item {
     case .diamond(let project):
       .diamond(try await library.update(collection: "projects", id: project.id, body: patch))
     case .book(let book):
       .book(try await library.update(collection: "coloring_books", id: book.id, body: patch))
     case .page(let page):
-      .page(try await library.update(collection: "coloring_pages", id: page.id, body: patch))
+      .page(try await library.update(
+        collection: "coloring_pages", id: page.id, body: patch, operationID: operationID))
     }
   }
 
@@ -400,21 +520,42 @@ final class LibraryItemDetailModel {
   }
 
   func updateProgressNote(_ note: ProgressNoteItem, content: String, date: Date) async -> String? {
-    await updateProgressNote(note, fields: [
-      "content": .string(content.trimmingCharacters(in: .whitespacesAndNewlines)),
-      "date": .string(DetailDateOnly.string(from: date)),
-    ], action: "edit")
+    guard let current = progressNotes.first(where: { $0.id == note.id }) else {
+      return "This note is unavailable. Refresh and try again."
+    }
+    var fields: [String: String] = [:]
+    if content != note.content.editableNoteSource {
+      guard current.content == note.content else {
+        return "The caption changed. Copy your draft and reopen this note to review the latest text."
+      }
+      fields["content"] = content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    let day = DetailDateOnly.string(from: date)
+    if day != String(note.date.prefix(10)) {
+      guard current.date.prefix(10) == note.date.prefix(10) else {
+        return "The date changed. Reopen this note to review the latest date."
+      }
+      fields["date"] = day
+    }
+    guard !fields.isEmpty else { return nil }
+    return await updateProgressNote(note, fields: fields, action: "edit")
   }
 
   func removeProgressNotePhoto(_ note: ProgressNoteItem) async -> String? {
     guard let filename = note.image?.nonEmpty,
       progressNotes.first(where: { $0.id == note.id })?.image == filename
     else { return "This photo has changed. Refresh and try again." }
-    return await updateProgressNote(note, fields: ["image": .null], action: "photo removal")
+    if let error = await updateProgressNote(note, fields: ["image-": [filename]], action: "photo removal") {
+      return error
+    }
+    guard progressNotes.first(where: { $0.id == note.id })?.image?.nonEmpty == nil else {
+      return "This photo has changed. Refresh and try again."
+    }
+    return nil
   }
 
   private func updateProgressNote(
-    _ note: ProgressNoteItem, fields: [String: LocalJSONValue], action: String
+    _ note: ProgressNoteItem, fields: some Encodable & Sendable, action: String
   ) async -> String? {
     guard !isMutating, unresolvedWriteState == nil,
       progressNotes.contains(where: { $0.id == note.id })

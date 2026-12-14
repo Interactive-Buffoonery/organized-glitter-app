@@ -111,9 +111,9 @@
         let coloring = url.path.contains("/coloring/")
         let currentYear = StatsTimeScope.currentYear
         let generatedAt = "2026-10-10T12:00:00.000Z"
-        let totalsByYear = coloring
+        let totalsByYear = scenario == "design" ? [2026: 1] : (coloring
           ? [currentYear - 2: 6, currentYear - 1: 6, currentYear: 7]
-          : [currentYear - 2: 4, currentYear - 1: 2, currentYear: 5]
+          : [currentYear - 2: 4, currentYear - 1: 2, currentYear: 5])
         let count = totalsByYear[year, default: 0]
         if url.path.hasSuffix("/completions/yearly") {
           var cumulative = 0
@@ -126,11 +126,12 @@
         }
         if url.path.hasSuffix("/completions") {
           let previous = totalsByYear[year - 1, default: 0]
+          let finishedIndex = scenario == "design" ? 8 : 0
           let months: [[String: Any]] = DateFormatter().shortMonthSymbols.enumerated().map { index, label in
-            ["month": index + 1, "label": label, "count": index == 0 ? count : 0,
-             "previousYearCount": index == 0 ? previous : 0,
-             "previousYearDelta": index == 0 ? count - previous : 0,
-             "averageCompletionDays": index == 0 ? 2.5 as Any : NSNull()]
+            ["month": index + 1, "label": label, "count": index == finishedIndex ? count : 0,
+             "previousYearCount": index == finishedIndex ? previous : 0,
+             "previousYearDelta": index == finishedIndex ? count - previous : 0,
+             "averageCompletionDays": index == finishedIndex ? 2.5 as Any : NSNull()]
           }
           respond(object: ["generatedAt": generatedAt, "year": year, "total": count, "months": months])
           return
@@ -188,6 +189,15 @@
       if scenario == "loading", isLibraryRequest { return }
       if scenario == "error", isLibraryRequest {
         respond(object: ["message": "Fictional service failure"], status: 503)
+        return
+      }
+      if request.httpMethod == "PATCH",
+        ["progress_notes", "coloring_page_progress_notes"].contains(collection),
+        ProcessInfo.processInfo.arguments.contains("-fixture-note-save-rejected-slowly")
+      {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 4) {
+          self.respond(object: ["message": "Fictional rejection"], status: 400)
+        }
         return
       }
       let response = Self.store.response(for: request, scenario: scenario)
@@ -514,7 +524,7 @@
           for index in pages.count..<30 {
             pages.append([
               "id": "design-page-\(index)", "book": "design-book-0",
-              "page_number": index + 1, "status": "not_started", "photos": [],
+              "page_number": index + 1, "status": index == 25 ? "in_progress" : "not_started", "photos": [],
               "mediums": [] as [String],
               "created": "2026-09-01", "updated": "2026-09-19 12:08:00",
               "expand": ["book": firstBook],
@@ -592,6 +602,11 @@
       private func get(collection: String, id: String) -> FixtureResponse {
         guard let record = collections[collection]?.first(where: { $0["id"] as? String == id }) else {
           return FixtureResponse(object: ["message": "Fixture record not found"], status: 404)
+        }
+        if collection == "coloring_books" {
+          var book = record
+          book["revision"] = 1
+          return FixtureResponse(object: book, status: 200)
         }
         if collection == "projects" {
           var project = record
@@ -749,6 +764,11 @@
         }
         for (key, value) in upload.fields {
           record[key] = value
+        }
+        if collection == "progress_notes" || collection == "coloring_page_progress_notes",
+          let removed = record.removeValue(forKey: "image-") as? [String],
+          let image = record["image"] as? String, removed.contains(image) {
+          record["image"] = ""
         }
         if collection == "coloring_pages" {
           var photos = record["photos"] as? [String] ?? []

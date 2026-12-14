@@ -144,6 +144,22 @@ struct AccountActionsTests {
   }
 
   @Test
+  func verificationWaitsForTheEditorSheetToClose() async throws {
+    let (model, _, store, _) = try await accountModel()
+    defer { try? store.clear() }
+
+    model.setEditorSheetPresented(true)
+    model.open(try #require(URL(string: "https://organizedglitter.app/auth/verify-email/one.two.three")))
+    #expect(model.hasPendingAccountEmailLink)
+    #expect(model.accountEmailDestination == nil)
+
+    model.setEditorSheetPresented(false)
+    let destination = try #require(model.accountEmailDestination)
+    #expect(destination.link == AccountEmailLink(kind: .verification, token: "one.two.three"))
+    #expect(!model.hasPendingAccountEmailLink)
+  }
+
+  @Test
   func verifyingALinkWhileSignedOutDoesNotCreateASession() async throws {
     let (model, _, store, _) = try await accountModel(
       baseURL: URL(string: "https://data.organizedglitter.app")!, signsIn: false)

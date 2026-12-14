@@ -46,6 +46,31 @@ struct LocalSyncTransportTests {
     }
   }
 
+  @Test
+  func undoOnlyClearsTheFinishDateGeneratedByThisStatusChange() async throws {
+    let client = makeClient()
+    await client.prepareOfflineSession(StoredSession(token: "example-token", userID: "user-1"))
+    let day = "2026-09-01 00:00:00.000Z"
+    let page = featurePage("page", book: "book", number: 1, status: "completed", completedAt: day)
+    func receipt(outcome: String, priorDate: String) async throws -> PageStatusUndo? {
+      let operation = LocalPendingOperation(
+        id: UUID(), key: LocalRecordKey(kind: .page, id: page.id),
+        base: ["status": .string("in_progress"), "completed_at": .string(priorDate)],
+        patch: ["status": .string("completed")])
+      let record = String(decoding: try JSONEncoder().encode(page), as: UTF8.self)
+      LocalSyncURLProtocol.status = 200
+      LocalSyncURLProtocol.body = #"{"outcome":"\#(outcome)","record":\#(record)}"#
+      return try await client.applyLocalOperationWithReceipt(operation).undo
+    }
+
+    let generated = try await receipt(outcome: "updated", priorDate: "")
+    let existing = try await receipt(outcome: "updated", priorDate: day)
+    let replayed = try await receipt(outcome: "replayed", priorDate: "")
+    #expect(generated?.patch == ["status": "in_progress", "completed_at": ""])
+    #expect(existing?.patch == ["status": "in_progress"])
+    #expect(replayed == nil)
+  }
+
   private func makeClient() -> PocketBaseClient {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [LocalSyncURLProtocol.self]

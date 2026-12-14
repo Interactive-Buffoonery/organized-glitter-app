@@ -1,8 +1,34 @@
 import SwiftUI
 
 struct LibraryItemDetailDestination: View {
+  let item: LibraryItem
+  let library: LibrarySession
+  @Binding var logEditor: LibraryItemDetailModel?
+  let onCollectionChanged: @MainActor @Sendable () async -> Void
+  var onEditPageCount: ((ColoringBookRecord) -> Void)?
+  var onPageTurn: ((Int) -> Void)?
+  @State private var selectedPage: ColoringPageRecord?
+
+  var body: some View {
+    let selection = selectedPage.map(LibraryItem.page) ?? item
+    LibraryItemDetailScreen(
+      item: selection, library: library, logEditor: $logEditor,
+      onCollectionChanged: onCollectionChanged, onEditPageCount: onEditPageCount,
+      fromBook: onPageTurn != nil,
+      turnPage: { page in
+        selectedPage = page
+        onPageTurn?(page.pageNumber)
+      }
+    )
+    // Replace all page-scoped editors and photo selections together on each turn.
+    .id(selection.id)
+  }
+}
+
+private struct LibraryItemDetailScreen: View {
   @Environment(FormDrawer.self) private var formDrawer
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.horizontalSizeClass) private var width
   @Environment(\.theme) private var theme
   @Environment(\.connectionAvailable) private var connectionAvailable
   @State private var model: LibraryItemDetailModel
@@ -14,19 +40,24 @@ struct LibraryItemDetailDestination: View {
 
   let onCollectionChanged: @MainActor @Sendable () async -> Void
   let onEditPageCount: ((ColoringBookRecord) -> Void)?
+  let fromBook: Bool
+  let turnPage: (ColoringPageRecord) -> Void
 
   init(
     item: LibraryItem,
     library: LibrarySession,
     logEditor: Binding<LibraryItemDetailModel?>,
     onCollectionChanged: @escaping @MainActor @Sendable () async -> Void,
-    onEditPageCount: ((ColoringBookRecord) -> Void)? = nil
+    onEditPageCount: ((ColoringBookRecord) -> Void)?,
+    fromBook: Bool, turnPage: @escaping (ColoringPageRecord) -> Void
   ) {
     _model = State(
       initialValue: LibraryItemDetailModel(item: item, library: library))
     _logEditor = logEditor
     self.onCollectionChanged = onCollectionChanged
     self.onEditPageCount = onEditPageCount
+    self.fromBook = fromBook
+    self.turnPage = turnPage
   }
 
   private var detailTitle: String {
@@ -43,6 +74,8 @@ struct LibraryItemDetailDestination: View {
         DiamondProjectDetailView(
           project: project,
           model: model,
+          onEdit: { presentEditor() },
+          onEditNotes: { presentEditor(notesFirst: true) },
           logEditor: $logEditor,
           onCollectionChanged: onCollectionChanged
         )
@@ -51,17 +84,19 @@ struct LibraryItemDetailDestination: View {
         ColoringBookDetailView(
           book: book,
           model: model,
+          onEditNotes: { presentEditor(notesFirst: true) },
           logEditor: $logEditor,
           onEditPageCount: { onEditPageCount?(book) },
           onCollectionChanged: onCollectionChanged
         )
-        .accessibilityIdentifier("detail.book")
       case .page(let page):
         ColoringPageDetailView(
           page: page,
           model: model,
+          onEdit: { presentEditor() },
           logEditor: $logEditor,
           showingMediumPicker: $showingMediumPicker,
+          fromBook: fromBook, turnPage: turnPage,
           onCollectionChanged: onCollectionChanged
         )
         .accessibilityIdentifier("detail.page")
@@ -73,13 +108,18 @@ struct LibraryItemDetailDestination: View {
       theme.themedBackground.ignoresSafeArea()
     }
     .toolbar {
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        Button("Edit") {
-          let editor = DetailEditor(item: model.item)
-          formDrawer.present(detents: editor.detents) {
-            editorView(for: editor)
+      ToolbarItem(placement: width == .regular ? .topBarLeading : .topBarTrailing) {
+        if model.item.section != .books {
+          Button("Log progress", systemImage: "square.and.pencil") {
+            logEditor = model
           }
+          .disabledWhileFormPresented(
+            formDrawer, or: model.isMutating || model.unresolvedWriteState != nil || hasMediumRecovery)
+          .accessibilityIdentifier("detail.logProgress")
         }
+      }
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        Button("Edit") { presentEditor() }
         .disabledWhileFormPresented(formDrawer, or: model.isMutating || hasMediumRecovery)
         .accessibilityIdentifier("detail.edit")
 
@@ -161,13 +201,21 @@ struct LibraryItemDetailDestination: View {
     return model.library.mediumAttempts.contains { $0.pageID == page.id }
   }
 
+  private func presentEditor(notesFirst: Bool = false) {
+    let editor = DetailEditor(item: model.item)
+    formDrawer.present(detents: editor.detents) {
+      editorView(for: editor, notesFirst: notesFirst)
+    }
+  }
+
   @ViewBuilder
-  private func editorView(for editor: DetailEditor) -> some View {
+  private func editorView(for editor: DetailEditor, notesFirst: Bool) -> some View {
     switch editor {
     case .diamond(let project):
       DiamondProjectEditor(
         library: model.library,
         project: project,
+        notesFirst: notesFirst,
         onLibraryRefresh: refreshCollection,
         onSaved: { saved in
           Task { await acceptSaved(.diamond(saved)) }
@@ -177,6 +225,7 @@ struct LibraryItemDetailDestination: View {
       ColoringBookEditor(
         library: model.library,
         book: book,
+        notesFirst: notesFirst,
         onLibraryRefresh: refreshCollection,
         onSaved: { saved in
           Task { await acceptSaved(.book(saved)) }
@@ -232,8 +281,8 @@ private enum DetailEditor: Identifiable {
 
   var detents: Set<PresentationDetent> {
     switch self {
-    case .diamond, .page: [.medium, .large]
-    case .book: [.large]
+    case .diamond: [.medium, .large]
+    case .book, .page: [.large]
     }
   }
 }

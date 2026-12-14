@@ -1,5 +1,60 @@
 import SwiftUI
 
+struct DetailNotes: View {
+  @Environment(FormDrawer.self) private var formDrawer
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.theme) private var theme
+  @State private var expanded = false
+
+  let heading: String
+  let source: String?
+  let isDisabled: Bool
+  let edit: () -> Void
+
+  var body: some View {
+    let saved = source?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+    let note = saved?.projectNoteSource.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+    let layout = typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+      : AnyLayout(HStackLayout(spacing: 12))
+    VStack(alignment: .leading, spacing: 4) {
+      layout {
+        Text(heading)
+          .font(.karla(.title3).weight(.semibold))
+          .accessibilityAddTraits(.isHeader)
+        if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+        Button(saved == nil ? "Add note" : "Edit notes", action: edit)
+          .font(.karla(.subheadline).weight(.semibold))
+          .foregroundStyle(theme.pageAction)
+          .frame(minHeight: 44)
+          .disabledWhileFormPresented(formDrawer, or: isDisabled)
+          .accessibilityIdentifier("detail.editNotes")
+      }
+
+      if let note {
+        let long = note.count > 280 || note.split(separator: "\n", omittingEmptySubsequences: false).count > 5
+        Text(FormattedNoteField.render(note))
+          .textSelection(.enabled)
+          .lineLimit(long && !expanded ? 4 : nil)
+          .fixedSize(horizontal: false, vertical: true)
+          .lineSpacing(3)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        if long {
+          Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
+            .font(.karla(.subheadline).weight(.semibold))
+            .foregroundStyle(theme.pageAction)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("detail.expandNotes")
+        }
+      } else if saved != nil {
+        Text("Edit this note to view its original formatting.")
+          .foregroundStyle(theme.pageSecondaryForeground)
+      }
+    }
+    .foregroundStyle(theme.foreground)
+  }
+}
+
 struct FormattedNoteField: View {
   let title: String
   @Binding var text: String
@@ -58,6 +113,7 @@ struct FormattedNoteField: View {
   private var field: some View {
     TextField(title, text: $text, selection: $selection, axis: .vertical)
       .lineLimit(3...12)
+      .accessibilityLabel(title)
   }
 
   private var destination: String? {
@@ -113,10 +169,35 @@ struct FormattedNoteField: View {
 }
 
 extension String {
+  var editableNoteSource: String {
+    // Keep the source intact when a plain-text conversion would discard links or embedded content.
+    if range(of: #"<(?:a|img|video|audio|table|pre|code)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+      return self
+    }
+    return legacyNoteMarkdown.nonEmpty ?? self
+  }
+
   var projectNoteSource: String {
-    guard trimmingCharacters(in: .whitespacesAndNewlines).range(
-      of: #"^<(?:p|div|ul|ol|h[1-6]|strong|b|em|i|blockquote)(?:\s|>)"#,
-      options: [.regularExpression, .caseInsensitive]) != nil else { return self }
+    if beginsWithLegacyMarkup { return legacyNoteMarkdown }
+    guard contains("</"), contains(where: \.isNewline), !contains("```"), !contains("~~~") else { return self }
+
+    // A newer paragraph can precede a legacy block. Convert only the preview.
+    let paragraphs = replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+    guard let start = paragraphs.firstIndex(where: {
+      !$0.hasPrefix("    ") && !$0.hasPrefix("\t") && $0.beginsWithLegacyMarkup
+    }) else { return self }
+    let legacy = paragraphs[start...].joined(separator: "\n\n")
+    return (paragraphs[..<start] + [legacy.legacyNoteMarkdown]).joined(separator: "\n\n")
+  }
+
+  private var beginsWithLegacyMarkup: Bool {
+    trimmingCharacters(in: .whitespacesAndNewlines).range(
+      of: #"^<(?:p|div|ul|ol|h[1-6]|strong|b|em|i|blockquote|span|u|a|s|strike|del)(?:\s|>)"#,
+      options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
+  private var legacyNoteMarkdown: String {
+    guard beginsWithLegacyMarkup else { return self }
     var source = self
     for (tags, marker) in [("strong|b", "**"), ("em|i", "_"), ("s|strike|del", "~~")] {
       source = source.replacingOccurrences(of: "</?(?:" + tags + ")>",

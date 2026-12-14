@@ -132,20 +132,26 @@ final class BulkPhotoImportModel {
     rows[id].included = included
   }
 
-  func overwrite(_ id: Int, _ overwrite: Bool) {
+  func approveCover(_ id: Int, filename: String?) {
     guard !busy, rows.indices.contains(id) else { return }
-    rows[id].overwrite = overwrite
-    if hasExistingCover(rows[id]) { rows[id].included = overwrite }
+    rows[id].approvedCover = filename?.nonEmpty
+    rows[id].included = rows[id].overwrite
   }
 
-  func hasExistingCover(_ row: BulkPhotoReviewRow) -> Bool {
-    guard let type = row.type, type.isCover else { return false }
-    return targets[type.kind]?.first { $0.id == row.targetID }?.hasCover == true
+  func savedCover(_ row: BulkPhotoReviewRow) -> String? {
+    guard let type = row.type, type.isCover, let id = row.targetID else { return nil }
+    if let approved = row.approvedCover { return approved }
+    let key = LocalRecordKey(kind: type.kind.localKind, id: id)
+    switch library.items.first(where: { $0.localRecordKey == key }) {
+    case .diamond(let project) where project.user == library.userID: return project.image?.nonEmpty
+    case .book(let book) where book.user == library.userID: return book.coverImage?.nonEmpty
+    default: return nil
+    }
   }
 
   private func resetReview(_ id: Int) {
     rows[id].included = false
-    rows[id].overwrite = false
+    rows[id].approvedCover = nil
     rows[id].reason = "Manually selected"
     rows[id].outcome = .pending
   }
@@ -206,10 +212,14 @@ final class BulkPhotoImportModel {
 
     do {
       try await library.writeBulkPhoto(
-        photo, type: type, id: id, date: row.date, note: row.note, overwrite: row.overwrite)
+        photo, type: type, id: id, date: row.date, note: row.note, expectedCover: row.approvedCover ?? "")
       return (.imported, false)
     } catch let error as CoverAlbumError {
       return (.failed(error.message), false)
+    } catch APIError.conflict where type.isCover {
+      rows[index].approvedCover = nil
+      rows[index].included = false
+      return (.failed("The cover changed. Review the current photo before importing again."), false)
     } catch let error as APIError {
       if error == .unauthenticated || ((type == .pagePhoto || type == .projectCover) && error == .forbidden) {
         rows[index].outcome = .failed(message(for: error))
@@ -285,7 +295,7 @@ extension LibrarySession {
 
   func writeBulkPhoto(
     _ photo: ProcessedDetailPhoto, type: BulkPhotoTargetType, id: String, date: String, note: String,
-    overwrite: Bool = false
+    expectedCover: String = ""
   ) async throws {
     let field: String
     switch type {
@@ -303,11 +313,12 @@ extension LibrarySession {
     ])
     switch type {
     case .projectCover:
-      _ = try await saveCoverAlbum(projectID: id, .replaceCover(photo), expectedCover: overwrite ? nil : "")
+      _ = try await saveCoverAlbum(projectID: id, .replaceCover(photo), expectedCover: expectedCover)
     case .projectNote:
       let _: DiamondProgressNoteRecord = try await create(collection: "progress_notes", multipart: form)
     case .bookCover:
-      let _: ColoringBookRecord = try await update(collection: "coloring_books", id: id, multipart: form)
+      let _: ColoringBookRecord = try await update(
+        collection: "coloring_books", id: id, multipart: form, checkingBook: .cover(expectedCover))
     case .pagePhoto:
       _ = try await uploadPagePhoto(id: id, multipart: form)
     case .pageNote:

@@ -51,7 +51,7 @@ struct StatsCompletions: Codable, Equatable, Sendable {
   let months: [Month]
 }
 
-struct StatsSelection: Equatable, Sendable {
+struct StatsSelection: Hashable, Sendable {
   let craft: CraftScope
   let time: StatsTimeScope
 }

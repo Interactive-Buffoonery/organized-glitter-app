@@ -392,6 +392,26 @@ struct LibraryFilterTests {
     }
   }
 
+  @Test func managedTagCountsOpenTheSameLibraryEvenWithReusedIDs() async throws {
+    let library = try localFeatureLibrary()
+    let items: [LibraryItem] = [
+      .diamond(project("kit", company: "maker", tags: ["shared"], status: "archived")),
+      .book(book("one", publisher: "publisher", illustrator: "artist", tags: ["shared"])),
+      .book(book("two", publisher: "publisher", illustrator: "artist", tags: ["elsewhere"])),
+    ]
+    for item in items { try await library.store.ingest(item, scope: library.scope) }
+    let foreign = project("foreign", company: "maker", tags: ["shared"], user: "other")
+    let model = LibraryModel(library: library)
+    for (kind, expected) in [(ListKind.diamondTag, "kit"), (.coloringTag, "one")] {
+      let counts = kind.usageCounts(in: items + [.diamond(foreign)], userID: library.userID)
+      #expect(counts?["shared"] == 1)
+      let request = try #require(kind.libraryRequest(for: "shared"))
+      model.apply(request)
+      await model.load()
+      #expect(model.items.map(\.recordID) == [expected])
+    }
+  }
+
   private func project(_ id: String, company: String, tags: [String] = [],
     user: String = "feature-user", status: String = "wishlist", kitCategory: String = "full",
     width: Double? = nil) -> DiamondProjectRecord

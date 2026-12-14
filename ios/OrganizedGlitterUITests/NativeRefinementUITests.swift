@@ -59,6 +59,109 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("coloring-page-status")
   }
 
+  func testLargeBookJumpsToAPageOutsideTheCurrentFilter() throws {
+    let app = launchFixture(scenario: "many-pages")
+    openLibrary(app)
+    selectCraft("Coloring", in: app)
+    openCard(named: "Smithsonian Libraries Coloring Pages, Volume 2", in: app)
+    let filters = app.segmentedControls["detail.book.filter"]
+    let inProgress = filters.buttons["In progress"]
+    guard inProgress.waitForExistence(timeout: 5) else { return XCTFail("Missing page filters") }
+    inProgress.tap()
+    let jump = button("detail.book.jump", in: app)
+    guard jump.waitForExistence(timeout: 5) else { return XCTFail("Missing Go to page") }
+    jump.tap()
+    let field = app.textFields["book.jump.number"]
+    guard field.waitForExistence(timeout: 5) else { return XCTFail("Missing page number") }
+    field.tap()
+    field.typeText("25")
+    button("book.jump.go", in: app).tap()
+    let page = element("detail.book.page.design-page-24", in: app)
+    guard page.waitForExistence(timeout: 5) else { return XCTFail("Page 25 was not loaded") }
+    XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    try capture("book-jump-result")
+    page.tap()
+    XCTAssertTrue(app.navigationBars["Page 25"].waitForExistence(timeout: 5))
+  }
+
+  func testCompletingAPageInTheFilteredGridKeepsItInView() {
+    let app = launchFixture(scenario: "many-pages")
+    openLibrary(app)
+    selectCraft("Coloring", in: app)
+    openCard(named: "Smithsonian Libraries Coloring Pages, Volume 2", in: app)
+    let filters = app.segmentedControls["detail.book.filter"]
+    let inProgress = filters.buttons["In progress"]
+    guard inProgress.waitForExistence(timeout: 5) else { return XCTFail("Missing page filters") }
+    inProgress.tap()
+    XCTAssertTrue(element("detail.book.page.design-page-1", in: app).waitForNonExistence(timeout: 5))
+    let status = button("detail.book.pageStatus.26", in: app)
+    makeHittable(status, in: app)
+    status.tap()
+    app.tapPresentedMenuChoice("Completed")
+    XCTAssertTrue(filters.buttons["All"].wait(for: \.isSelected, toEqual: true, timeout: 8))
+    XCTAssertTrue(status.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(status.value as? String, "Completed")
+  }
+
+  func testReturningToABookKeepsTheNewlyCompletedPageInView() throws {
+    let app = launchFixture(scenario: "many-pages")
+    openLibrary(app)
+    selectCraft("Coloring", in: app)
+    openCard(named: "Smithsonian Libraries Coloring Pages, Volume 2", in: app)
+    let filters = app.segmentedControls["detail.book.filter"]
+    let inProgress = filters.buttons["In progress"]
+    guard inProgress.waitForExistence(timeout: 5) else { return XCTFail("Missing page filters") }
+    inProgress.tap()
+    let page = element("detail.book.page.design-page-25", in: app)
+    XCTAssertTrue(element("detail.book.page.design-page-1", in: app).waitForNonExistence(timeout: 5))
+    makeHittable(page, in: app)
+    page.tap()
+
+    let status = button("detail.status", in: app)
+    guard status.waitForExistence(timeout: 5) else { return XCTFail("Missing page status") }
+    status.tap()
+    app.tapPresentedMenuChoice("Completed")
+    let undo = button("detail.page.undoStatus", in: app)
+    guard undo.waitForExistence(timeout: 8) else { return XCTFail("The page did not finish saving") }
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+
+    XCTAssertTrue(filters.waitForExistence(timeout: 5))
+    guard page.waitForExistence(timeout: 5) else { return XCTFail("Page 26 was not loaded on return") }
+    XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    try capture("book-return")
+    XCTAssertTrue(filters.buttons["All"].isSelected)
+    XCTAssertEqual(button("detail.book.pageStatus.26", in: app).value as? String, "Completed")
+  }
+
+  func testBookHistoryOpensItsPageAndReturnsToTheSameGrid() throws {
+    let app = launchFixture()
+    openLibrary(app)
+    selectCraft("Coloring", in: app)
+    openCard(named: "Smithsonian Libraries Coloring Pages, Volume 2", in: app)
+    let history = element("detail.book.history", in: app)
+    guard history.waitForExistence(timeout: 5) else { return XCTFail("Book history is missing") }
+    history.tap()
+    let grid = app.buttons["notes.grid"]
+    guard grid.waitForExistence(timeout: 5) else { return XCTFail("Page photo grid is missing") }
+    XCTAssertTrue(app.buttons["notes.entry.design-page-note-1"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["Summer Garden Blooms"].exists)
+    try capture("book-history")
+    grid.tap()
+    let tile = app.buttons["notes.photo.coloring-note:design-page-note-1"]
+    guard tile.waitForExistence(timeout: 5) else { return XCTFail("This page's photo is missing") }
+    XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "notes.photo.")).count, 1)
+    try capture("book-history-photos")
+    tile.tap()
+    let source = app.buttons["notes.entry.design-page-note-1"]
+    guard source.waitForExistence(timeout: 5) else { return XCTFail("Could not open the note") }
+    source.tap()
+    XCTAssertTrue(element("detail.page", in: app).waitForExistence(timeout: 5))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(tile.waitForExistence(timeout: 5))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(element("detail.book.page.design-page-0", in: app).waitForExistence(timeout: 5))
+  }
+
   func testFullAlbumOffersSpaceManagementBeforeRemovingTheCover() throws {
     let app = launchFixture(arguments: ["-fixture-full-album"])
     openLibrary(app)
@@ -80,6 +183,42 @@ final class NativeRefinementUITests: XCTestCase {
     try capture("kit-manage-album")
     app.navigationBars["Manage photos"].buttons["Done"].tap()
     XCTAssertTrue(manage.waitForExistence(timeout: 5))
+  }
+
+  func testLibraryOpensTheProjectRandomizerDirectly() throws {
+    let app = launchFixture()
+    openLibrary(app)
+
+    let randomizer = button("library.randomizer", in: app)
+    guard randomizer.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
+      return XCTFail("Randomizer should be visible before opening More")
+    }
+    XCTAssertEqual(randomizer.label, "Randomizer")
+    try capture("navigation-library")
+    randomizer.tap()
+    XCTAssertTrue(app.navigationBars["Randomizer"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["pickForMe.pick"].waitForExistence(timeout: 5))
+    try capture("navigation-randomizer")
+  }
+
+  func testIPadSidebarOpensAccountFromLibrary() throws {
+    // Compact width has a tab bar and opens Account from the Home avatar.
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad sidebar.")
+    let app = launchFixture()
+    openLibrary(app)
+    XCTAssertTrue(element("library.heading", in: app).waitForExistence(timeout: 5))
+
+    let home = app.cells["Home"].firstMatch
+    if !home.exists || !home.isHittable {
+      app.buttons["ToggleSideBar"].tap()
+    }
+    let account = app.cells["Account"].firstMatch
+    guard account.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
+      return XCTFail("Account should be visible in the sidebar")
+    }
+    try capture("navigation-sidebar")
+    account.tap()
+    XCTAssertTrue(app.staticTexts["Profile name"].waitForExistence(timeout: 5))
   }
 
   func testCapturesShellActions() throws {
@@ -120,6 +259,55 @@ final class NativeRefinementUITests: XCTestCase {
         "Library cannot be opened during \(scenario)")
       app.terminate()
     }
+  }
+
+  func testSwipingDownOnANoteAsksBeforeDroppingTheDraft() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPad uses a side inspector.")
+    let app = launchFixture()
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    let add = button("detail.progress.addNote", in: app)
+    makeHittable(add, in: app)
+    add.tap()
+    let editor = app.navigationBars["Log progress"]
+    let caption = app.textFields["Caption (optional)"].firstMatch
+    guard caption.waitForExistence(timeout: 5) else { return XCTFail("Missing note editor") }
+    caption.tap()
+    caption.typeText("Working on the petals")
+    let start = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 330)))
+    let keep = app.alerts.buttons["Keep editing"]
+    guard keep.waitForExistence(timeout: 5) else { return XCTFail("Missing discard confirmation after swipe") }
+    keep.tap()
+    XCTAssertEqual(caption.value as? String, "Working on the petals")
+    editor.buttons["Cancel"].tap()
+    let discard = app.alerts.buttons["Discard changes"]
+    guard discard.waitForExistence(timeout: 5) else { return XCTFail("Missing discard confirmation") }
+    discard.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+  }
+
+  func testCancelKeepsTheProjectDraftUntilDiscardIsConfirmed() {
+    let app = launchFixture()
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    button("detail.edit", in: app).tap()
+    let editor = app.navigationBars["Edit Project"]
+    let title = app.textFields["Title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    title.replaceText(with: "My unfinished kit")
+    editor.buttons["Cancel"].tap()
+    let keep = app.alerts.buttons["Keep editing"]
+    guard keep.waitForExistence(timeout: 5) else { return XCTFail("The editor dropped an unsaved title") }
+    keep.tap()
+    XCTAssertEqual(title.value as? String, "My unfinished kit")
+
+    editor.buttons["Cancel"].tap()
+    let discard = app.alerts.buttons["Discard changes"]
+    guard discard.waitForExistence(timeout: 5) else { return XCTFail("Missing discard confirmation") }
+    discard.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(button("detail.title", in: app).label, "Summer Garden Blooms")
   }
 
   func testDiamondEditCancelSaveAndDeleteRemainStateful() {
@@ -311,6 +499,58 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(element("photoViewer.image", in: app).waitForExistence(timeout: 5))
     button("photoViewer.close", in: app).tap()
     XCTAssertTrue(element("detail.page", in: app).exists)
+  }
+
+  func testPageInspectorReopensAfterCancel() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "The side inspector requires iPad.")
+    let app = launchFixture()
+    openFirstDesignPage(in: app)
+    let edit = button("detail.edit", in: app)
+    let editor = app.navigationBars["Edit Page"]
+    let cancel = editor.buttons["Cancel"].firstMatch
+    for _ in 0..<2 {
+      guard edit.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
+        return XCTFail("Page didn’t return to editing")
+      }
+      edit.tap()
+      guard cancel.waitForExistence(timeout: 5) else { return XCTFail("Missing page inspector") }
+      cancel.tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    }
+  }
+
+  func testTurningPagesKeepsEditsOnTheSelectedPage() throws {
+    let app = launchFixture()
+    openFirstDesignPage(in: app)
+    let next = button("detail.page.next", in: app)
+    let previous = button("detail.page.previous", in: app)
+    guard next.waitForExistence(timeout: 5) else { return XCTFail("No way to turn to page 2") }
+    XCTAssertFalse(previous.isEnabled)
+    next.tap()
+    guard app.navigationBars["Garden Lady"].waitForExistence(timeout: 5) else {
+      return XCTFail("The second page did not open")
+    }
+    next.tap()
+    guard app.navigationBars["Ornament Panels"].waitForExistence(timeout: 5) else {
+      return XCTFail("The third page did not open")
+    }
+    let status = button("detail.status", in: app)
+    makeHittable(status, in: app)
+    status.tap()
+    app.tapPresentedMenuChoice("On hold")
+    guard button("detail.page.undoStatus", in: app).waitForExistence(timeout: 8) else {
+      return XCTFail("Page 3 did not save")
+    }
+    try capture("page-turn")
+    previous.tap()
+    XCTAssertTrue(app.navigationBars["Garden Lady"].waitForExistence(timeout: 5))
+    XCTAssertEqual(status.value as? String, "Completed")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+
+    let third = button("detail.book.pageStatus.3", in: app)
+    guard third.waitForExistence(timeout: 5) else { return XCTFail("Back did not return to the book") }
+    XCTAssertEqual(third.value as? String, "On hold")
+    XCTAssertEqual(button("detail.book.pageStatus.1", in: app).value as? String, "In progress")
   }
 
   func testBookPagesPaginateAndNavigateToTheNextPage() {
@@ -609,6 +849,21 @@ final class NativeRefinementUITests: XCTestCase {
     XCTAssertTrue(removeFirst.exists)
   }
 
+  func testKitProgressKeepsTheSavedMonthWestOfUTC() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-ui-testing-authenticated", "-overview-fixture", "design", "-fixture-notes-source-years",
+    ]
+    app.launchEnvironment["TZ"] = "America/New_York"
+    app.launch()
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    let actions = button("progressNote.actions.design-note-1", in: app)
+    makeHittable(actions, in: app)
+    XCTAssertEqual(actions.label, "Actions for progress note from Sep 1, 2025")
+    XCTAssertTrue(app.staticTexts["September 2025"].exists)
+  }
+
   func testDiamondProgressNotePhotoRemovalKeepsCaption() {
     let app = launchFixture()
     openLibrary(app)
@@ -638,6 +893,113 @@ final class NativeRefinementUITests: XCTestCase {
     actions.tap()
     XCTAssertTrue(app.buttons["Edit note"].waitForExistence(timeout: 5))
     XCTAssertFalse(remove.exists)
+  }
+
+  func testKitNoteLocksCaptionAndDateWhileSaving() {
+    let app = launchFixture(arguments: ["-fixture-note-save-rejected-slowly"])
+    openLibrary(app)
+    openCard(named: "Summer Garden Blooms", in: app)
+    assertNoteLocksWhileSaving("design-note-1", in: app)
+  }
+
+  func testPageNoteLocksCaptionAndDateWhileSaving() {
+    let app = launchFixture(arguments: ["-fixture-note-save-rejected-slowly"])
+    openFirstDesignPage(in: app)
+    assertNoteLocksWhileSaving("design-page-note-1", in: app)
+  }
+
+  private func assertNoteLocksWhileSaving(_ id: String, in app: XCUIApplication) {
+    let actions = button("progressNote.actions.\(id)", in: app)
+    makeHittable(actions, in: app)
+    actions.tap()
+    let edit = app.buttons["Edit note"]
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    let caption = element("progressNote.captionEditor", in: app)
+    XCTAssertTrue(caption.waitForExistence(timeout: 5))
+    caption.tap()
+    caption.typeText(" Kept")
+    button("progressNote.save", in: app).tap()
+    let date = element("progressNote.dateEditor", in: app)
+    XCTAssertTrue(app.buttons["Saving…"].waitForExistence(timeout: 2))
+    XCTAssertFalse(caption.isEnabled)
+    XCTAssertFalse(date.isEnabled)
+    XCTAssertTrue(app.buttons["Saving…"].waitForNonExistence(timeout: 10))
+    XCTAssertTrue(caption.isEnabled)
+    let kept = caption.value as? String ?? ""
+    XCTAssertTrue(kept.contains(" Kept"), kept)
+  }
+
+  func testPageTitleDraftSurvivesLogProgress() {
+    assertPageTitleDraftSurvives { app in
+      button("detail.logProgress", in: app).tap()
+      let editor = app.navigationBars["Log progress"]
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      editor.buttons["Cancel"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    }
+  }
+
+  func testPageTitleDraftSurvivesEdit() {
+    assertPageTitleDraftSurvives { app in
+      button("detail.edit", in: app).tap()
+      let editor = app.navigationBars["Edit Page"]
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      editor.buttons["Cancel"].tap()
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    }
+  }
+
+  func testPageTitleDraftSurvivesStatusChange() {
+    assertPageTitleDraftSurvives(fromNotes: true) { app in
+      button("detail.status", in: app).tap()
+      app.tapPresentedMenuChoice("On hold")
+      XCTAssertTrue(button("detail.page.undoStatus", in: app).waitForExistence(timeout: 8))
+    }
+  }
+
+  private func assertPageTitleDraftSurvives(
+    fromNotes: Bool = false, _ interrupt: (XCUIApplication) -> Void
+  ) {
+    let app = launchFixture()
+    if fromNotes {
+      XCTAssertTrue(app.buttons["account.open"].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.openNotes())
+      let entry = button("notes.entry.design-page-note-1", in: app)
+      XCTAssertTrue(entry.waitForExistence(timeout: 5))
+      entry.tap()
+      XCTAssertTrue(element("detail.page", in: app).waitForExistence(timeout: 5))
+    } else {
+      openFirstDesignPage(in: app)
+    }
+    let title = button("detail.title", in: app)
+    makeHittable(title, in: app)
+    title.tap()
+    let draft = app.textFields["detail.title.field"]
+    XCTAssertTrue(draft.waitForExistence(timeout: 5))
+    draft.typeText(" Kept")
+    interrupt(app)
+    XCTAssertTrue(draft.waitForExistence(timeout: 5))
+    XCTAssertEqual(draft.value as? String, "Passionflowers Kept")
+    draft.typeText("\n")
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    XCTAssertEqual(title.label, "Passionflowers Kept")
+    if fromNotes {
+      let book = button("detail.page.book", in: app)
+      makeHittable(book, in: app)
+      XCTAssertTrue(book.isEnabled)
+      book.tap()
+      XCTAssertTrue(element("detail.book", in: app).waitForExistence(timeout: 5))
+      return
+    }
+    let next = button("detail.page.next", in: app)
+    makeHittable(next, in: app)
+    XCTAssertTrue(next.isEnabled)
+    next.tap()
+    let nextTitle = app.buttons.matching(
+      NSPredicate(format: "identifier == %@ AND label == %@", "detail.title", "Garden Lady")
+    ).firstMatch
+    XCTAssertTrue(nextTitle.waitForExistence(timeout: 5))
   }
 
   func testPagePhotoViewerPromotesAndDeletesAnAttachment() throws {

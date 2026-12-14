@@ -3,6 +3,7 @@ import UIKit
 
 enum AppTab: Hashable {
   case home
+  case account
   case library
   case craft(LibrarySection)
   case shelf(LibrarySection, status: String)
@@ -12,7 +13,7 @@ enum AppTab: Hashable {
   var librarySection: LibrarySection? {
     switch self {
     case .craft(let section), .shelf(let section, _): section
-    case .home, .library, .notes, .search: nil
+    case .home, .account, .library, .notes, .search: nil
     }
   }
 
@@ -32,7 +33,7 @@ enum AppTab: Hashable {
         actions.append(SidebarAnalyticsAction(event: section.filterAnalyticsEvent,
           recordType: section.analyticsCollection, filterActive: false))
       }
-    case .home, .library, .notes, .search:
+    case .home, .account, .library, .notes, .search:
       break
     }
     return actions
@@ -59,6 +60,7 @@ struct AppShellView: View {
 
   @State private var selectedTab: AppTab = .home
   @State private var notesLogEditor: LibraryItemDetailModel?
+  @State private var notesPath: [LibraryItem] = []
   @State private var homePath: [LibraryItem] = []
   @State private var homeLogEditor: LibraryItemDetailModel?
   @State private var homePendingLoggedItemID: LibraryItem.ID?
@@ -107,13 +109,17 @@ struct AppShellView: View {
             loggedItemID: homeRevealedLoggedItemID,
             refreshGeneration: homeRefreshGeneration,
             craftingStreak: craftingStreakMode.wrappedValue == .home ? streakView(for: .home) : nil,
+            introduction: HomeIntroduction(
+              model: model, preferences: accountPreferences, library: library,
+              isHomeVisible: selectedTab == .home && homePath.isEmpty && !isShowingAccount
+                && !model.hasPendingAccountEmailLink && !formDrawer.isPresenting),
             onLibraryRequest: openLibrary,
-            onNotesRequest: { selectedTab = .notes },
+            onCreated: { item in
+              libraryRefresh.bump()
+              homePath.append(item)
+            },
             onSessionExpired: { await model.expireSession() }
           )
-          .safeAreaInset(edge: .bottom) {
-            HomeIntroduction(model: model, preferences: accountPreferences, library: library)
-          }
           .navigationDestination(isPresented: isShowingAccount(in: .regular)) { accountView }
           .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -153,6 +159,11 @@ struct AppShellView: View {
       // tab with a craft picker. `defaultVisibility(_:for:)` doesn't hide tabs
       // on iPhone.
       if sizeClass == .regular {
+        Tab("Account", systemImage: "person.crop.circle", value: .account) {
+          tabContent(NavigationStack { accountView })
+        }
+        .defaultVisibility(.hidden, for: .tabBar)
+
         ForEach(LibrarySection.available(for: accountPreferences.verticals)) { section in
           craftSidebarSection(section)
         }
@@ -163,12 +174,13 @@ struct AppShellView: View {
       }
 
       Tab("Notes", systemImage: "note.text", value: .notes) {
-        tabContent(NavigationStack {
+        tabContent(NavigationStack(path: $notesPath) {
           NotesFeedView(
             library: library,
             verticals: accountPreferences.verticals,
             craftingStreak: craftingStreakMode.wrappedValue == .notes ? streakView(for: .notes) : nil,
-            onAddNote: presentNoteTargetPicker
+            onAddNote: { presentNoteTargetPicker(initialDay: nil, source: $0) },
+            openItem: { notesPath.append($0) }
           )
           .navigationDestination(for: LibraryItem.self) { item in
             LibraryItemDetailDestination(
@@ -193,6 +205,7 @@ struct AppShellView: View {
     .onChange(of: selectedTab, initial: true) { _, tab in
       let screen: String = switch tab {
       case .home: "home"
+      case .account: "account"
       case .library, .craft: "library"
       case .shelf: "shelf"
       case .notes: "notes"
@@ -203,7 +216,10 @@ struct AppShellView: View {
     .onChange(of: isShowingAccount) { _, presented in
       if presented { model.analytics.capture(.screenViewed, properties: ["screen": "account"]) }
     }
-    .formDrawerHost(formDrawer)
+    .formDrawerHost(formDrawer, emailLinkWaiting: model.hasPendingAccountEmailLink)
+    .onChange(of: formDrawer.isPresenting && sizeClass != .regular, initial: true) { _, presented in
+      model.setEditorSheetPresented(presented)
+    }
     .onChange(of: sizeClass) { _, sizeClass in
       switch (sizeClass, selectedTab) {
       case (.regular, .library):
@@ -212,6 +228,9 @@ struct AppShellView: View {
         }
       case (.compact, .craft), (.compact, .shelf):
         selectedTab = .library
+      case (.compact, .account):
+        selectedTab = .home
+        isShowingAccount = true
       default:
         break
       }
@@ -337,12 +356,12 @@ struct AppShellView: View {
     presentNoteTargetPicker(initialDay: nil)
   }
 
-  private func presentNoteTargetPicker(initialDay: String?) {
+  private func presentNoteTargetPicker(initialDay: String?, source: NotesSourceID? = nil) {
     formDrawer.present(detents: [.medium, .large]) {
       NoteTargetPicker(
         library: library,
         verticals: accountPreferences.verticals,
-        initialDay: initialDay,
+        initialDay: initialDay, source: source,
         onSaved: { libraryRefresh.bump() })
     }
   }

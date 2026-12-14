@@ -100,6 +100,26 @@ struct ColoringBookTagRecord: Codable, Hashable, Sendable {
   let expand: Expand?
 }
 
+/// The mobile snapshot has no revision. Compare the relevant value from the
+/// editor before using the current online revision for a guarded write.
+enum BookWriteCondition: Sendable {
+  case lastUpdated(String)
+  case cover(String)
+  case reviewed(Int)
+}
+
+struct BookVersion: Decodable, Sendable {
+  let book: ColoringBookRecord
+  let revision: Int
+
+  private enum CodingKeys: CodingKey { case revision }
+
+  init(from decoder: Decoder) throws {
+    book = try ColoringBookRecord(from: decoder)
+    revision = try decoder.container(keyedBy: CodingKeys.self).decode(Int.self, forKey: .revision)
+  }
+}
+
 struct ColoringBookRecord: Codable, Hashable, Identifiable, Sendable {
   let id: String
   let user: String

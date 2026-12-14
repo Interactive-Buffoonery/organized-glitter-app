@@ -10,6 +10,7 @@ final class LibrarySession {
   let scope: LocalAccountScope
   let store: LocalLibraryStore
   private let coordinator: LocalSyncCoordinator
+  private var latestPageUndo: PageStatusUndo?
   private var syncTask: Task<Void, Error>?
   private var isReadRetry = false
   private var retryTask: Task<Void, Never>?
@@ -74,6 +75,10 @@ final class LibrarySession {
     mutationSyncMessage ?? (refreshGraceTask != nil && pendingCount == 0 ? nil : refreshFailureMessage)
   }
 
+  var showingStaleSnapshot: Bool {
+    hasSnapshot && refreshFailureMessage != nil && refreshGraceTask == nil
+  }
+
   var syncNotice: String? { syncNotice(includesPendingCount: true) }
   var syncAnnouncement: String? { syncNotice(includesPendingCount: false) }
 
@@ -123,6 +128,19 @@ final class LibrarySession {
   func captureAnalytics(_ event: AnalyticsEvent, properties: [String: Any] = [:]) {
     guard active else { return }
     analytics?.capture(event, properties: properties, accountID: userID)
+  }
+
+  func statsFinishes(in month: StatsMonth, craft: CraftScope) async throws -> [StatsFinish] {
+    try checkActive()
+    do {
+      let finishes = try await client.statsFinishes(in: month, craft: craft, userID: userID)
+      try checkActive()
+      return finishes
+    } catch {
+      try checkActive()
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
   }
 
   func statsReports(selection: StatsSelection) async throws -> [StatsReport] {
@@ -330,7 +348,7 @@ final class LibrarySession {
       try checkActive()
       do { try await loadLocal() }
       catch { throw LibraryRefreshFailure(.projection, error) }
-      await coordinator.confirmProjection()
+      latestPageUndo = await coordinator.confirmProjection()
       try checkActive()
 
       lastLibraryCheck = clock.now
@@ -519,8 +537,17 @@ final class LibrarySession {
     }
   }
 
+  func pageStatusUndo(for operationID: UUID, pageID: String) -> PageStatusUndo? {
+    guard let undo = latestPageUndo, undo.operationID == operationID, undo.pageID == pageID,
+      let entry = entries.first(where: { $0.item.localRecordKey == LocalRecordKey(kind: .page, id: pageID) }),
+      !entry.pending, entry.conflict == nil, entry.item.updated == undo.updated
+    else { return nil }
+    return undo
+  }
+
   func update<Record: Codable & Sendable>(
-    collection: String, id: String, body: some Encodable & Sendable
+    collection: String, id: String, body: some Encodable & Sendable,
+    operationID: UUID = UUID(), expectedPageUpdate: String? = nil
   ) async throws -> Record {
     try checkWritable()
     guard let kind = LocalRecordKind(rawValue: collection) else {
@@ -536,7 +563,7 @@ final class LibrarySession {
     localWrites += 1
     defer { localWrites -= 1; resumeWriteWaitersIfIdle() }
     let entry = try await store.queueEdit(
-      scope: scope, key: LocalRecordKey(kind: kind, id: id), patch: patch)
+      scope: scope, key: key, patch: patch, operationID: operationID, expectedPageUpdate: expectedPageUpdate)
     try checkActive()
     loadGeneration &+= 1
     appliedLoadGeneration = loadGeneration
@@ -621,6 +648,36 @@ final class LibrarySession {
       filter: PocketBaseFilter.equals(.user, userID), sort: "+name,+id", requiringUserID: userID)
     try checkActive()
     return entries
+  }
+
+  // Mobile sync includes the credit name but leaves the website on its list entry.
+  func website(for credit: NamedRelationRecord, kind: ListKind) async -> URL? {
+    struct Entry: Decodable, Sendable {
+      let id: String
+      let user: String
+      let name: String
+      let websiteURL: String?
+
+      enum CodingKeys: String, CodingKey {
+        case id, user, name
+        case websiteURL = "website_url"
+      }
+    }
+    guard connectionAvailable != false, kind == .company || kind == .publisher else { return nil }
+    do {
+      try checkActive()
+      let result: RecordList<Entry> = try await client.list(
+        collection: kind.collection, perPage: 1,
+        filter: PocketBaseFilter.all([PocketBaseFilter.equals(.user, userID), PocketBaseFilter.equals(.id, credit.id)]),
+        fields: "id,user,name,website_url", requiringUserID: userID)
+      try checkActive()
+      guard let saved = result.items.first, saved.id == credit.id,
+        saved.user == userID, saved.name == credit.name else { return nil }
+      return saved.websiteURL.flatMap(DiamondProjectDraft.websiteLink)
+    } catch {
+      await recoverSessionIfUnauthenticated(after: error)
+      return nil
+    }
   }
 
   func createOrReuseTag(kind: ListKind, name: String) async throws -> NamedRelationRecord {
@@ -728,8 +785,19 @@ final class LibrarySession {
     return saved
   }
 
+  private func bookRevision(
+    collection: String, id: String, condition: BookWriteCondition?
+  ) async throws -> Int? {
+    guard let condition else { return nil }
+    guard collection == "coloring_books" else { throw APIError.conflict }
+    let revision = try await client.bookRevision(id: id, userID: userID, matching: condition)
+    try checkWritable()
+    return revision
+  }
+
   func updateOnline<Record: Decodable & Sendable>(
-    collection: String, id: String, body: some Encodable & Sendable
+    collection: String, id: String, body: some Encodable & Sendable,
+    checkingBook condition: BookWriteCondition? = nil
   ) async throws -> Record {
     var beganWrite = false
     defer { if beganWrite { endOnlineWrite() } }
@@ -744,7 +812,8 @@ final class LibrarySession {
       reserved = try await reserveOnlineRecord(collection: collection, id: id)
       previousStatus = items.first { $0.localRecordKey.kind.rawValue == collection && $0.recordID == id }?.status
       patch = (try? JSONDecoder().decode([String: LocalJSONValue].self, from: JSONEncoder().encode(body))) ?? [:]
-      saved = try await client.update(collection: collection, id: id, body: body)
+      let revision = try await bookRevision(collection: collection, id: id, condition: condition)
+      saved = try await client.update(collection: collection, id: id, body: body, expectedRevision: revision)
     } catch {
       captureOnlineFailure(error, operation: updateOperation(collection), collection: collection)
       throw error
@@ -1046,7 +1115,8 @@ final class LibrarySession {
   }
 
   func update<Record: Decodable & Sendable>(
-    collection: String, id: String, multipart: PocketBaseMultipartForm
+    collection: String, id: String, multipart: PocketBaseMultipartForm,
+    checkingBook condition: BookWriteCondition? = nil
   ) async throws -> Record {
     var beganWrite = false
     defer { if beganWrite { endOnlineWrite() } }
@@ -1057,7 +1127,8 @@ final class LibrarySession {
       try await beginOnlineWrite()
       beganWrite = true
       reserved = try await reserveOnlineRecord(collection: collection, id: id)
-      saved = try await client.update(collection: collection, id: id, multipart: multipart)
+      let revision = try await bookRevision(collection: collection, id: id, condition: condition)
+      saved = try await client.update(collection: collection, id: id, multipart: multipart, expectedRevision: revision)
     } catch {
       captureOnlineFailure(error, operation: .addPhoto, collection: collection)
       throw error
@@ -1070,6 +1141,19 @@ final class LibrarySession {
         properties: ["record_type": collection, "save_destination": "server"], accountID: userID)
     }
     return saved
+  }
+
+  func bookForReview(id: String) async throws -> BookVersion {
+    try checkActive()
+    do {
+      let version = try await client.bookVersion(id: id, userID: userID, includeRelations: true)
+      try checkActive()
+      return version
+    } catch {
+      try checkActive()
+      await recoverHistoryAuthentication(after: error)
+      throw error
+    }
   }
 
   func coverAlbum(projectID: String) async throws -> CoverAlbumState {
