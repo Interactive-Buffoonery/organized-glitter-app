@@ -26,7 +26,7 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
 ```
 
 Check light and dark entry screens, login, library shelves, photo zoom and quick
-logging. Use the top-right account menu for settings, lists, stats and Randomizer.
+logging. Use the More tab for settings, lists, stats and Randomizer.
 
 ## Private phone build
 

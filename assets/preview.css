@@ -19,7 +19,7 @@ body { -webkit-tap-highlight-color: transparent; }
 button, nav, h1, h2 { -webkit-user-select: none; touch-action: manipulation; }
 input:not([type=checkbox],[type=radio]), textarea { font-size: max(16px, 1rem); }
 [aria-label="Site header"] > div { padding-block: 5px; }
-[aria-label="Open account menu"] > span:last-child { display: none; }
+
 
 .preview-tabs {
   position: fixed;
@@ -37,7 +37,7 @@ input:not([type=checkbox],[type=radio]), textarea { font-size: max(16px, 1rem); 
   border-radius: 40px;
   box-shadow: 0 5px 22px #26052622, inset 0 1px #ffffff55;
 }
-.preview-tabs a {
+.preview-tabs a, .preview-more {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -48,20 +48,11 @@ input:not([type=checkbox],[type=radio]), textarea { font-size: max(16px, 1rem); 
   border-radius: 30px;
   font: 600 11px/1.1 -apple-system, sans-serif;
 }
-.preview-tabs a[aria-current], .preview-log, .preview-tools {
+.preview-tabs a[aria-current], .preview-more[data-active="true"], .preview-log, .preview-tools {
   color: var(--accent-ink);
   background: hsl(var(--primary) / .12);
 }
-.preview-tabs [data-bottom-nav-add] {
-  background: hsl(var(--primary));
-  color: hsl(var(--primary-foreground));
-  width: 46px;
-  height: 46px;
-  margin-inline: 4px;
-}
-.preview-tabs [data-bottom-nav-add] span { display: none; }
-.preview-tabs [data-bottom-nav-add] svg { margin: 0; }
-.preview-tabs a:active, .preview-log:active, .preview-result:active, .preview-shelf:active { opacity: .6; }
+.preview-more:active, .preview-tabs a:active, .preview-log:active, .preview-result:active, .preview-shelf:active { opacity: .6; }
 [data-quick-log], .preview-result, .preview-search, .preview-photo-controls {
   display: flex;
   align-items: center;
@@ -175,7 +166,7 @@ h2 + .preview-covers button[id^=library-item-kit-card] [data-testid=grid-metadat
     border-radius: 24px;
     gap: 4px;
   }
-  .preview-tabs a, .preview-tabs [data-bottom-nav-add] {
+  .preview-tabs a, .preview-more {
     width: 100%;
     min-height: 48px;
     border-radius: 16px;
@@ -185,8 +176,6 @@ h2 + .preview-covers button[id^=library-item-kit-card] [data-testid=grid-metadat
     padding-inline: 14px;
     font-size: 16px;
   }
-  .preview-tabs [data-bottom-nav-add] { order: 1; }
-  .preview-tabs [data-bottom-nav-add] span { display: block; font-size: 16px; }
 }
 
 [data-sonner-toaster][data-y-position=top] {
