@@ -120,7 +120,7 @@ private struct LibraryItemDetailScreen: View {
       }
       ToolbarItemGroup(placement: .topBarTrailing) {
         Button("Edit") { presentEditor() }
-        .disabledWhileFormPresented(formDrawer, or: model.isMutating || hasMediumRecovery)
+        .disabledWhileFormPresented(formDrawer, or: model.isMutating || model.unresolvedCoverWrite || hasMediumRecovery)
         .accessibilityIdentifier("detail.edit")
 
         if model.item.canDeleteFromDetail {
@@ -133,7 +133,7 @@ private struct LibraryItemDetailScreen: View {
           } label: {
             Label("More", systemImage: "ellipsis.circle")
           }
-          .disabledWhileFormPresented(formDrawer, or: model.isMutating)
+          .disabledWhileFormPresented(formDrawer, or: model.isMutating || model.unresolvedCoverWrite)
           .accessibilityIdentifier("detail.more")
         }
       }

@@ -106,6 +106,12 @@ and the [design audit](mockups/redesign-audit.md).
   separately. Open either preview to see that set of photos and notes above
   the symbol key. At large accessibility sizes the switch becomes a menu.
   Finish a draft or cancel it before switching sets.
+- **Progress photos.** Choose From progress notes in the kit album or page
+  photos to browse by date and caption. Preview the full photo before
+  setting it as the cover or main photo. The note menu offers the same
+  action with a confirmation. When editing a note, show the saved photo
+  alongside the caption and date. Keep saved photo discards a proposed
+  replacement. Confirm before replacing the attachment.
 - **Saved notes.** Put notes about a kit above its journal and notes about a
   book above its pages. Show more expands a long note. Edit notes opens
   the regular editor with the notes field first.
