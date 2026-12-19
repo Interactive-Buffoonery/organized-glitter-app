@@ -1,4 +1,4 @@
-"""One serialized poll of the private Glitter Dev build and delivery queue."""
+"""One serialized poll of the private device build and delivery queue."""
 import datetime
 import fcntl
 import json
@@ -20,6 +20,9 @@ PHONE = os.environ['GLITTER_DEVICE']
 ENDPOINT = os.environ['GLITTER_DEV_URL']
 if not PHONE or not ENDPOINT.startswith('https://') or not DATA.is_absolute():
     raise ValueError('Check private device configuration')
+PRODUCTION = ENDPOINT == 'https://data.organizedglitter.app'
+DISPLAY_NAME = 'OG Dev' if PRODUCTION else 'Glitter Dev'
+BUNDLE_ID = 'com.interactivebuffoonery.' + ('organizedglitter' if PRODUCTION else 'ogpreview')
 QUEUE.mkdir(mode=0o700, parents=True, exist_ok=True)
 os.chdir(ROOT)
 os.umask(0o077)
@@ -40,7 +43,7 @@ def update(stage, **changes):
 
 def notify(message):
     subprocess.run(['osascript', '-e', 'display notification "' + message +
-                    '" with title "Glitter Dev"'], timeout=10, check=False)
+                    '" with title "' + DISPLAY_NAME + '"'], timeout=10, check=False)
 
 
 def output(*args):
@@ -82,11 +85,17 @@ def build(target):
 
 def verify(target):
     output('codesign', '--verify', '--deep', '--strict', APP)
-    for key, expected in [('CFBundleDisplayName', 'Glitter Dev'),
-                          ('CFBundleIdentifier', 'com.interactivebuffoonery.ogpreview')]:
+    for key, expected in [('CFBundleDisplayName', DISPLAY_NAME),
+                          ('CFBundleIdentifier', BUNDLE_ID)]:
         if output('plutil', '-extract', key, 'raw', APP / 'Info.plist') != expected:
             raise ValueError('Unexpected phone package')
     output('grep', '-qlF', ENDPOINT, *(APP / 'public/assets').glob('*.js'))
+    if PRODUCTION:
+        output('grep', '-qlF', 'glitterLogin', *(APP / 'public/assets').glob('*.js'))
+        entitlements = subprocess.check_output(['codesign', '-d', '--entitlements', ':-', APP],
+                                               stderr=subprocess.DEVNULL)
+        if b'webcredentials:data.organizedglitter.app' not in entitlements:
+            raise ValueError('Missing OAuth association')
     styles = b''.join(path.read_bytes() for path in (APP / 'public/assets').glob('*.css'))
     if not all(selector in styles for selector in (b'.flex{', b'.items-center{', b'.sr-only{', b'.size-10{')):
         raise ValueError('Missing layout utilities')
