@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Capacitor
 import SwiftUI
 import WebKit
@@ -89,6 +90,10 @@ private final class PreviewController: CAPBridgeViewController {
     refresh.addTarget(self, action: #selector(refreshLibrary), for: .valueChanged)
     webView.scrollView.refreshControl = refresh
     webView.configuration.userContentController.add(Feedback(), name: "previewFeedback")
+    if Bundle.main.bundleIdentifier == "com.interactivebuffoonery.organizedglitter" {
+      webView.configuration.userContentController.addScriptMessageHandler(
+        LoginSheet(), contentWorld: .page, name: "glitterLogin")
+    }
   }
 
   @objc private func refreshLibrary() {
@@ -113,6 +118,60 @@ private final class Feedback: NSObject, WKScriptMessageHandler {
     case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
     case "selection": UISelectionFeedbackGenerator().selectionChanged()
     default: break
+    }
+  }
+}
+
+@MainActor
+private final class LoginSheet: NSObject, WKScriptMessageHandlerWithReply,
+  ASWebAuthenticationPresentationContextProviding
+{
+  private var session: ASWebAuthenticationSession?
+  private var anchor: UIWindow?
+
+  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+    anchor!
+  }
+
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping @MainActor (Any?, String?) -> Void
+  ) {
+    let origin = message.frameInfo.securityOrigin
+    let host = "data.organizedglitter.app"
+    let path = "/api/oauth2-redirect"
+    guard session == nil, message.frameInfo.isMainFrame,
+      origin.protocol == "capacitor", origin.host == "localhost",
+      let window = message.webView?.window, let value = message.body as? String,
+      let url = URL(string: value), url.scheme == "https", url.port == nil,
+      url.user == nil, url.password == nil, url.fragment == nil,
+      (url.host == "discord.com" && url.path == "/api/oauth2/authorize")
+        || (url.host == "accounts.google.com" && url.path == "/o/oauth2/v2/auth"),
+      let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+      items.filter({ $0.name == "redirect_uri" }).map(\.value) == ["https://" + host + path]
+    else { return replyHandler(nil, "Sign-in unavailable") }
+
+    anchor = window
+    let login = ASWebAuthenticationSession(url: url, callback: .https(host: host, path: path)) {
+      [weak self] callback, error in
+      Task { @MainActor in
+        self?.session = nil
+        self?.anchor = nil
+        if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
+          replyHandler(NSNull(), nil)
+        } else if error == nil, let callback {
+          replyHandler(callback.absoluteString, nil)
+        } else {
+          replyHandler(nil, "Sign-in failed")
+        }
+      }
+    }
+    session = login
+    login.presentationContextProvider = self
+    if !login.start() {
+      session = nil
+      anchor = nil
+      replyHandler(nil, "Sign-in unavailable")
     }
   }
 }

@@ -36,7 +36,12 @@ Use a separate checkout for device builds. Supply `DEVELOPMENT_TEAM` and
 and a matching signing profile. The feedback endpoint requires a signed-in
 Tailscale client on the Mac. Registration is hidden for this build.
 
-The Debug app can send screenshots and uses real development records. Keep
+With `GLITTER_DEV_URL=https://data.organizedglitter.app`, the build is
+OG Dev. It uses the original native app ID and production web credentials
+entitlement for Discord and Google. It updates Glitter Login in place.
+Other private servers continue to use the separate Glitter Dev app ID.
+
+The Debug app can send screenshots and uses real records on the selected server. Keep
 it private. Never distribute this build or submit it to TestFlight. Rebuild
 the simulator bundle before switching back to samples. See the
 [automation guide](../scripts/README.md) for unattended installs.
