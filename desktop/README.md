@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 pnpm start
 ```
 
-The default web checkout is organized-glitter-web beside organized-glitter-app. For worktrees, set `OG_WEB_ROOT` to the absolute path of the trusted web checkout before starting. The shell loads its Vite configuration and dependencies directly. Use web revision `f636ce51` or a checkout containing its `data-photo-source` markers for the native menu.
+The default web checkout is organized-glitter-web beside organized-glitter-app. For worktrees, set `OG_WEB_ROOT` to the absolute path of the trusted web checkout before starting. The shell loads its Vite configuration and dependencies directly. The native photo menu needs the `data-photo-source` markers in web `dev`.
 
 For subsequent launches, start the existing database with `LOCAL_POCKETBASE_HTTP_HOST=127.0.0.1 LOCAL_POCKETBASE_PORT=18091 pnpm pb:local` instead of bootstrapping again.
 

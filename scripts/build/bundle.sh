@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
-export PREVIEW_SOURCE="$root"
 export GLITTER_DATA="${GLITTER_DATA:-$root/.tmp}"
 (
   cd "${OG_WEB_ROOT:?Set OG_WEB_ROOT to an absolute web checkout path}"
