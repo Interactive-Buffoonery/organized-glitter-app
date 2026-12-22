@@ -52,8 +52,8 @@ customer data.
 - Treat cancellation as normal.
 - Use partial updates and refresh after writes.
 - Use native controls and include accessibility labels.
-- Keep server records in memory. Don’t add offline writes or a persistent
-  record cache.
+- In the archived SwiftUI client, read and write library records through
+  `LibrarySession`. Keep creates, deletes, notes and uploads online.
 - Match the existing indentation and formatting.
 
 If `archive/swiftui-prototype/project.yml` changes, run `xcodegen generate` from `archive/swiftui-prototype/` and include the generated
