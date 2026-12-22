@@ -16,9 +16,9 @@ WEB = Path(os.environ['OG_WEB_ROOT'])
 ORIGIN = 'https://github.com/Interactive-Buffoonery/organized-glitter-web.git'
 STATE = QUEUE / 'status.json'
 APP_ORIGIN = ORIGIN.replace('-web.git', '-app.git')
-PHONE = os.environ['GLITTER_DEVICE']
+DEVICES = os.environ['GLITTER_DEVICE'].split(',')
 ENDPOINT = os.environ['GLITTER_DEV_URL']
-if not PHONE or not ENDPOINT.startswith('https://') or not DATA.is_absolute():
+if not all(DEVICES) or not ENDPOINT.startswith('https://') or not DATA.is_absolute():
     raise ValueError('Check private device configuration')
 PRODUCTION = ENDPOINT == 'https://data.organizedglitter.app'
 DISPLAY_NAME = 'OG Dev' if PRODUCTION else 'Glitter Dev'
@@ -88,7 +88,7 @@ def verify(target):
     for key, expected in [('CFBundleDisplayName', DISPLAY_NAME),
                           ('CFBundleIdentifier', BUNDLE_ID)]:
         if output('plutil', '-extract', key, 'raw', APP / 'Info.plist') != expected:
-            raise ValueError('Unexpected phone package')
+            raise ValueError('Unexpected app package')
     output('grep', '-qlF', ENDPOINT, *(APP / 'public/assets').glob('*.js'))
     if PRODUCTION:
         output('grep', '-qlF', 'glitterLogin', *(APP / 'public/assets').glob('*.js'))
@@ -105,7 +105,9 @@ def verify(target):
 
 def poll():
     target = latest()
-    if state.get('installed') == target:
+    delivered = state.setdefault('delivered', {})
+    pending = [device for device in DEVICES if delivered.get(device) != target]
+    if not pending:
         if state.get('stage') != 'installed':
             update('installed', target=target)
         return
@@ -130,21 +132,24 @@ def poll():
     if (QUEUE / 'paused').exists():
         return
     verify(target)
-    update('installing', target=target)
-    try:
-        with (QUEUE / 'install.log').open('w') as log:
-            subprocess.run(['xcrun', 'devicectl', 'device', 'install', 'app', '--device', PHONE,
-                            '--timeout', '90', APP], stdout=log, stderr=subprocess.STDOUT,
-                           timeout=110, check=True)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        if state.get('waiting') != target:
-            update('waiting for phone', waiting=target)
-            notify('Update queued. Keep the paired iPhone nearby and unlocked.')
-        else:
-            update('waiting for phone')
+    with (QUEUE / 'install.log').open('w') as log:
+        for device in pending:
+            update('installing', target=target)
+            try:
+                subprocess.run(['xcrun', 'devicectl', 'device', 'install', 'app', '--device', device,
+                                '--timeout', '90', APP], stdout=log, stderr=subprocess.STDOUT,
+                               timeout=110, check=True)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                continue
+            delivered[device] = target
+            update('installed')
+            notify('Installed ' + stamp(target) + ' on a paired device.')
+    if all(delivered.get(device) == target for device in DEVICES):
         return
-    update('installed', installed=target, waiting=None)
-    notify('Installed ' + stamp(target) + ' on the paired iPhone.')
+    first = state.get('waiting') != target
+    update('waiting for device', waiting=target)
+    if first:
+        notify('Update queued. Keep paired devices nearby and unlocked.')
 
 
 if __name__ == '__main__' and not (QUEUE / 'paused').exists():
