@@ -16,7 +16,7 @@ WEB = Path(os.environ['OG_WEB_ROOT'])
 ORIGIN = 'https://github.com/Interactive-Buffoonery/organized-glitter-web.git'
 STATE = QUEUE / 'status.json'
 APP_ORIGIN = ORIGIN.replace('-web.git', '-app.git')
-DEVICES = os.environ['GLITTER_DEVICE'].split(',')
+DEVICES = list(dict.fromkeys(map(str.strip, os.environ['GLITTER_DEVICE'].split(','))))
 ENDPOINT = os.environ['GLITTER_DEV_URL']
 if not all(DEVICES) or not ENDPOINT.startswith('https://') or not DATA.is_absolute():
     raise ValueError('Check private device configuration')
@@ -129,11 +129,11 @@ def poll():
         if latest() != target:
             update('superseded')
             return
-    if (QUEUE / 'paused').exists():
-        return
     verify(target)
     with (QUEUE / 'install.log').open('w') as log:
         for device in pending:
+            if (QUEUE / 'paused').exists():
+                break
             update('installing', target=target)
             try:
                 subprocess.run(['xcrun', 'devicectl', 'device', 'install', 'app', '--device', device,
@@ -142,9 +142,10 @@ def poll():
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 continue
             delivered[device] = target
-            update('installed')
+            update('installing')
             notify('Installed ' + stamp(target) + ' on a paired device.')
     if all(delivered.get(device) == target for device in DEVICES):
+        update('installed')
         return
     first = state.get('waiting') != target
     update('waiting for device', waiting=target)
