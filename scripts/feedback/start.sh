@@ -2,7 +2,8 @@
 set -eu
 cd "$(dirname "$0")/../.."
 export GLITTER_DATA="${GLITTER_DATA:-$PWD/.tmp}"
-if lsof -nP -iTCP:18174 -sTCP:LISTEN >/dev/null || tailscale serve status | grep -q ':8443'; then
+tailscale=/Applications/Tailscale.app/Contents/MacOS/tailscale
+if lsof -nP -iTCP:18174 -sTCP:LISTEN >/dev/null || "$tailscale" serve status | grep -q ':8443'; then
   echo 'Feedback port already in use. Leave the existing listener alone.'
   exit 1
 fi
@@ -16,11 +17,11 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM HUP
-for i in {1..50}; do
+for _ in {1..50}; do
   if lsof -nP -a -p "$receiver" -iTCP:18174 -sTCP:LISTEN >/dev/null; then break; fi
   sleep 0.1
 done
 lsof -nP -a -p "$receiver" -iTCP:18174 -sTCP:LISTEN >/dev/null
-/Applications/Tailscale.app/Contents/MacOS/tailscale serve --https=8443 http://127.0.0.1:18174 &
+"$tailscale" serve --https=8443 http://127.0.0.1:18174 &
 proxy=$!
 while kill -0 "$receiver" && kill -0 "$proxy"; do sleep 3; done
