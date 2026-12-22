@@ -25,7 +25,7 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath .tmp/DerivedData build
 ```
 
-Check light and dark entry screens, login, library shelves, photo zoom and quick
+Check light and dark entry screens, login, library, photo zoom and quick
 logging. Use the More tab for settings, lists, stats and Randomizer.
 
 ## Private phone build
